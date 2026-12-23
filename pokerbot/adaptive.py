@@ -159,7 +159,8 @@ class AdaptiveBot:
         # Folding depends on what the other actions are worth, so it needs the same evidence.
         evidence[evidence == 0] = evidence.max()
         # A raise over a bet starts a big pot, and one step of looking ahead overrates it by far. So
-        # the bot may raise over bets less often than the baseline, but never more often.
+        # the bot may raise over bets less often than the baseline, but never more often. This also
+        # covers the button's first raise, because the small blind still has chips to call.
         allowed = np.array([action.kind != "raise" or not view.to_call for action in base.actions])
         probabilities = shift(np.array(base.probabilities), learned.chips, usual.chips,
                               evidence, model.trust, self.settings, allowed)

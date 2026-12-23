@@ -15,7 +15,7 @@ from pokerbot.practice import (
 from pokerbot.sessions import (
     Setup, average_gain, by_progress, compare, opponent_groups, play_session, report, summary,
     t_quantile)
-from pokerbot.table import CALL, CHECK, FOLD, Action, Hand
+from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
 from test_opponent_model import make_prior
 
 
@@ -86,6 +86,42 @@ def test_every_set_of_opponents_is_separate():
     assert len(PRACTICE) == len(TUNING) + len(HELD_OUT) + len(CONFIRM)
     assert set(WRONG_MODEL) == set(PRACTICE)
     assert all(name != wrong for name, wrong in WRONG_MODEL.items())
+
+
+@pytest.mark.parametrize("name, kind, streets", [
+    ("leaky-raises-calls", "raise", STREETS), ("leaky-raises-folds", "raise", STREETS),
+    ("leaky-raises-late", "raise", ("turn", "river")), ("leaky-calls-a-little", "passive", STREETS),
+    ("leaky-folds-a-little", "fold", STREETS),
+    ("leaky-slows-down", "passive", ("flop", "turn", "river"))])
+def test_new_leaky_opponents_have_the_leak_they_are_named_for(name, kind, streets, stub_strategy):
+    leaky = CONFIRM[name](stub_strategy, 100)
+    extra = {street: [] for street in STREETS}
+    rng = Random(4)
+    for number in range(150):
+        hand = Hand.deal(rng, number % 2)
+        while not hand.finished:
+            base, changed = stub_strategy.decide(hand.view()), leaky.decide(hand.view())
+            kinds = ["passive" if a.kind in ("check", "call") else a.kind for a in base.actions]
+            extra[hand.street].append(sum(
+                new - old for k, new, old in zip(kinds, changed.probabilities, base.probabilities)
+                if k == kind))
+            hand.act(rng.choice([a for a in base.actions if a.kind != "fold"]))
+    for street, changes in extra.items():
+        assert min(changes) >= -1e-9
+        assert (max(changes) > 0.02) == (street in streets)
+
+
+def test_new_leaky_switcher_starts_calling_and_ends_raising(stub_strategy):
+    bot = CONFIRM["leaky-switches"](stub_strategy, 100)
+    assert (bot.first.target, bot.second.target, bot.after) == ("passive", "raise", 50)
+    assert bot.first.share > 0 and bot.second.share > 0
+
+
+def test_each_set_plays_its_own_opponents():
+    assert sessions.opponents_in("tuning") == list(TUNING)
+    assert sessions.opponents_in("held-out") == [*HELD_OUT, "itself"]
+    assert sessions.opponents_in("confirm") == [*CONFIRM, "itself"]
+    assert sessions.opponents_in("all") == list(PRACTICE)
 
 
 # Sessions

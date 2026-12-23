@@ -253,6 +253,12 @@ def load(path: Path) -> dict:
             for opponent, played in saved["chips_per_hand_by_session_and_quarter"].items()}
 
 
+def opponents_in(name: str) -> list[str]:
+    """The opponents that `--set name` plays."""
+    return list({"tuning": TUNING, "held-out": [*HELD_OUT, "itself"],
+                 "confirm": [*CONFIRM, "itself"], "all": PRACTICE}[name])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -276,9 +282,7 @@ def main():
         return
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
-    names = args.opponent or list(
-        {"tuning": TUNING, "held-out": [*HELD_OUT, "itself"],
-         "confirm": [*CONFIRM, "itself"], "all": PRACTICE}[args.set])
+    names = args.opponent or opponents_in(args.set)
     strategy = GtoStrategy(gaps=args.gaps, thin_raises=args.thin_raises)
     setup = Setup(strategy, load_prior(strategy, prior_path(args.gaps, args.thin_raises)),
                   hands=args.hands, seed=args.seed)

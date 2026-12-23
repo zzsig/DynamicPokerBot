@@ -33,7 +33,8 @@ fades, and a run of bad predictions wipes most of it.
 against a player with the baseline's habits. It moves toward the action that gains most from
 the difference, if that action also looks better in itself.
 The move grows with the evidence and the expected gain, and never passes 80% of the way.
-It never raises over a bet more often than the baseline.
+It never raises more often than the baseline when there are chips to call. That includes the button's
+first raise before the flop.
 
 **Limits.** The estimate looks one action ahead and then assumes both players check and call. It does
 not search the rest of the hand. How much a player who knows the method could win
@@ -210,7 +211,9 @@ number is the gain over the baseline.
 | solid | +69.9 ± 16.1 | +63.6 ± 16.9 | +55.4 ± 15.1 |
 
 Fix 2 is in place: when facing a bet the bot may raise less often than the baseline, but never more
-often. It gives up some gain against players who call too much. Two stronger versions of fix 1 did no
+often. The rule applies whenever there are chips to call, so it also stops the button from opening
+more hands before the flop. In the reviewer's check, allowing that would have won 4.1 ± 3.4 bb/100
+more against `folds-too-much`. The fix also gives up some gain against players who call too much. Two stronger versions of fix 1 did no
 better on `leaky-aggressive`. A version of fix 2 that still raised strong hands lost 10.0 ± 7.4 to
 it. Runs A and B used the bot from before the fix.
 
