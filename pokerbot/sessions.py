@@ -7,6 +7,11 @@
 - opens-more: adapting, but the button may also open more hands than the baseline.
 - average-model: does not learn; uses one model of all the tuning opponents together.
 
+`--try cap=0.6 worthwhile=100` adds a fifth, candidate: adapting, with those settings changed.
+
+The opponents that play a strategy with a fault use the bot's own stored strategy. To compare bots
+that play different strategies, give them the same opponents with `--opponents-from published`.
+
 A session is played by two separate copies of the player, one for each side of every deal, so
 neither sees a deal twice. Sessions are independent, so the 95% range is worked out over
 sessions and never over hands.
@@ -16,7 +21,7 @@ import argparse
 import copy
 import json
 import os
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from random import Random
 
@@ -24,18 +29,30 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, prior_path
+from pokerbot.calibrate import load_prior, stored
 from pokerbot.cards import DECK
-from pokerbot.cli import add_strategy_options, check_file, commit, make_strategy
+from pokerbot.cli import (
+    add_strategy_options, check_file, check_strategy, commit, make_strategy, strategy_details,
+    strategy_label)
 from pokerbot.match import Result, play_hand, run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings, OpponentModel
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import (
     CONFIRM, EASIEST, HELD_OUT, NEAR_BASELINE, OPENINGS, PRACTICE, TUNING)
 from pokerbot.public import HandRecord
+from pokerbot.strategy import GtoStrategy
 from pokerbot.table import Hand
 
-PLAYERS = ("baseline", "adapting", "average-model", "opens-more")
+# Each entry makes a new player from the `Setup`.
+PLAYERS = {
+    "baseline": lambda s: GtoBot(s.strategy),
+    "adapting": lambda s: AdaptiveBot.fresh(s.strategy, s.prior, s.adapt, s.learning),
+    "average-model": lambda s: AdaptiveBot(s.strategy, copy.deepcopy(s.average), s.adapt,
+                                           learning=False),
+    "opens-more": lambda s: AdaptiveBot.fresh(s.strategy, s.prior,
+                                              replace(s.adapt, opens_more=True), s.learning),
+    "candidate": lambda s: AdaptiveBot.fresh(s.strategy, s.prior, *s.candidate),
+}
 
 
 def record_hand(hand: Hand, seat: int) -> HandRecord:
@@ -84,28 +101,26 @@ class Setup:
     hands: int = 1000
     seed: int = 1
     average: OpponentModel | None = None  # the fixed model that average-model uses
+    candidate: tuple[AdaptSettings, LearningSettings] | None = None
+    # What the opponents play that follow a strategy: the bot's own stored one unless given. They
+    # never solve, which would be slow.
+    opponent_strategy: object = None
+
+    def __post_init__(self):
+        if self.opponent_strategy is None:
+            self.opponent_strategy = stored(self.strategy)
 
     def train_average_model(self) -> None:
         makers = [self._opponent(name) for name in TUNING if name != "itself"]
         opponents = [make() for make in makers]
-        self.average = train(OpponentModel(self.prior, self.learning), self.strategy,
+        self.average = train(OpponentModel(self.prior, self.learning), stored(self.strategy),
                              lambda: _Rotation(opponents), self.hands, f"{self.seed}-average")
 
     def _opponent(self, name):
-        return lambda: PRACTICE[name](self.strategy, self.hands)
-
-    def _player(self, player: str):
-        if player == "baseline":
-            return GtoBot(self.strategy)
-        if player == "adapting":
-            return AdaptiveBot.fresh(self.strategy, self.prior, self.adapt, self.learning)
-        if player == "opens-more":
-            return AdaptiveBot.fresh(self.strategy, self.prior,
-                                     replace(self.adapt, opens_more=True), self.learning)
-        return AdaptiveBot(self.strategy, copy.deepcopy(self.average), self.adapt, learning=False)
+        return lambda: PRACTICE[name](self.opponent_strategy, self.hands)
 
     def session(self, player: str, opponent: str, index: int) -> np.ndarray:
-        return play_session(lambda: self._player(player), self._opponent(opponent),
+        return play_session(lambda: PLAYERS[player](self), self._opponent(opponent),
                             self.hands, self.seed, index)
 
 
@@ -210,7 +225,7 @@ def _pairs(players) -> list[tuple[str, str]]:
     """Every comparison worth reporting: adapting with all, and the others with the baseline."""
     pairs = [("adapting", over) for over in ("baseline", "average-model")]
     pairs += [("average-model", "baseline"), ("opens-more", "baseline"),
-              ("opens-more", "adapting")]
+              ("opens-more", "adapting"), ("candidate", "baseline"), ("candidate", "adapting")]
     return [(player, over) for player, over in pairs if player in players and over in players]
 
 
@@ -235,6 +250,27 @@ def load(path: Path) -> dict:
             for opponent, played in saved["chips_per_hand_by_session_and_quarter"].items()}
 
 
+def changed_settings(changes) -> tuple[AdaptSettings, LearningSettings]:
+    """The normal settings with changes such as "cap=0.6", for the candidate."""
+    result = []
+    changes = dict(change.partition("=")[::2] for change in changes)
+    for normal in (AdaptSettings(), LearningSettings()):
+        mine = {}
+        for field in fields(normal):
+            if field.name in changes:
+                text = changes.pop(field.name)
+                if isinstance(getattr(normal, field.name), bool):
+                    if text not in ("true", "false"):
+                        raise ValueError(f"{field.name} must be true or false")
+                    mine[field.name] = text == "true"
+                else:
+                    mine[field.name] = type(getattr(normal, field.name))(text)
+        result.append(replace(normal, **mine))
+    if changes:
+        raise ValueError(f"unknown settings: {', '.join(changes)}")
+    return tuple(result)
+
+
 def opponents_in(name: str) -> list[str]:
     """The opponents that `--set name` plays."""
     return list({"tuning": TUNING, "held-out": [*HELD_OUT, "itself"],
@@ -249,7 +285,12 @@ def main():
                         default="tuning", help="all but tuning also play the baseline itself")
     parser.add_argument("--opponent", choices=PRACTICE, action="append",
                         help="play only this opponent; may be repeated")
-    parser.add_argument("--players", choices=PLAYERS, nargs="+", default=PLAYERS)
+    parser.add_argument("--players", choices=PLAYERS, nargs="+",
+                        help="all but candidate by default")
+    parser.add_argument("--try", dest="changes", nargs="+", metavar="NAME=VALUE",
+                        help="also play the candidate, which has these settings changed")
+    parser.add_argument("--opponents-from", choices=("own", "published"), default="own",
+                        help="the strategy that the opponents with a fault play")
     parser.add_argument("--sessions", type=int, default=40)
     parser.add_argument("--hands", type=int, default=1000, help="deals in each session")
     parser.add_argument("--seed", type=int, default=1)
@@ -264,18 +305,32 @@ def main():
         return
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
+    check_strategy(parser, args)
+    players = args.players or [name for name in PLAYERS if name != "candidate"]
+    candidate = None
+    if args.changes:
+        try:
+            candidate = changed_settings(args.changes)
+        except ValueError as error:
+            parser.error(f"--try: {error}")
+        players = [*dict.fromkeys([*players, "candidate"])]
+    elif "candidate" in players:
+        parser.error("the candidate needs --try")
     names = args.opponent or opponents_in(args.set)
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
-    setup = Setup(strategy, load_prior(strategy, prior_path(args.gaps)), hands=args.hands,
-                  seed=args.seed)
-    if "average-model" in args.players:
+    setup = Setup(strategy, load_prior(strategy, strategy_label(args, solve=False)),
+                  hands=args.hands, seed=args.seed, candidate=candidate,
+                  opponent_strategy=GtoStrategy() if args.opponents_from == "published" else None)
+    if "average-model" in players:
         setup.train_average_model()
-    results = compare(setup, names, args.players, args.sessions, args.workers)
+    results = compare(setup, names, players, args.sessions, args.workers)
     print(report(results))
     if args.save:
-        save(args.save, setup, results, gaps=args.gaps)
+        details = {"candidate": [asdict(part) for part in candidate]} if candidate else {}
+        save(args.save, setup, results, **strategy_details(args),
+             opponents_from=args.opponents_from, **details)
 
 
 if __name__ == "__main__":

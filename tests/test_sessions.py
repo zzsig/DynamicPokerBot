@@ -1,5 +1,6 @@
 import json
 import sys
+from pathlib import Path
 from random import Random
 
 import numpy as np
@@ -7,15 +8,22 @@ import pytest
 
 from conftest import StubStrategy
 from pokerbot import calibrate, cli, sessions
-from pokerbot.opponent_model import Prior
+from pokerbot.adaptive import AdaptiveBot, AdaptSettings
+from pokerbot.opponent_model import LearningSettings, Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.practice import (
     CONFIRM, HELD_OUT, OPENINGS, PRACTICE, TUNING, LeakyBot, SwitchingBot)
+from pokerbot.search import SearchStrategy
+from pokerbot.search import Settings as SearchSettings
 from pokerbot.sessions import (
-    Setup, average_gain, by_progress, compare, opponent_groups, play_session, report, summary,
+    Setup, average_gain, by_progress, changed_settings, compare, opponent_groups, play_session, report, summary,
     t_quantile)
 from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
+from pokerbot.trained import TrainedStrategy
 from test_opponent_model import make_prior
+
+
+EVERYONE = list(sessions.PLAYERS)
 
 
 class Folder:
@@ -40,7 +48,8 @@ class Folder:
 
 @pytest.fixture
 def setup(stub_strategy):
-    return Setup(stub_strategy, make_prior(), hands=12, seed=3)
+    return Setup(stub_strategy, make_prior(), hands=12, seed=3,
+                 candidate=changed_settings(["cap=0.5"]))
 
 
 # Practice opponents
@@ -154,7 +163,8 @@ def test_all_players_get_the_same_cards(monkeypatch, setup):
         def hand_over(self, record):
             seen.append(record.hole)
 
-    monkeypatch.setattr(setup, "_player", lambda player: Seen())
+    for player in ("baseline", "adapting"):
+        monkeypatch.setitem(sessions.PLAYERS, player, lambda setup: Seen())
     setup.session("baseline", "maniac", 0)
     setup.session("adapting", "folds-too-much", 0)
     assert seen[:24] == seen[24:]
@@ -162,11 +172,11 @@ def test_all_players_get_the_same_cards(monkeypatch, setup):
 
 def test_same_result_with_any_number_of_workers(setup):
     setup.train_average_model()
-    args = (["maniac", "itself"], sessions.PLAYERS, 2)
+    args = (["maniac", "itself"], EVERYONE, 2)
     one = compare(setup, *args, 1)
     two = compare(setup, *args, 2)
     for opponent, played in one.items():
-        assert set(played) == set(sessions.PLAYERS)
+        assert set(played) == set(EVERYONE)
         for player, winnings in played.items():
             assert winnings.shape == (2, 12)
             assert (winnings == two[opponent][player]).all()
@@ -180,10 +190,10 @@ def test_the_average_model_learns_from_every_tuning_opponent(monkeypatch, setup)
                             lambda s, n, name=name, real=real: met.append(name) or real(s, n))
     setup.train_average_model()
     assert set(met) == set(TUNING) - {"itself"}
-    fixed, adapting = setup._player("average-model"), setup._player("adapting")
+    fixed, adapting = (sessions.PLAYERS[name](setup) for name in ("average-model", "adapting"))
     assert not fixed.learning and fixed.model.hands == 12 and fixed.model is not setup.average
     assert adapting.learning and adapting.model.hands == 0
-    candidate = setup._player("opens-more")
+    candidate = sessions.PLAYERS["opens-more"](setup)
     assert candidate.settings.opens_more and not adapting.settings.opens_more
     assert candidate.learning and candidate.model.hands == 0
 
@@ -278,9 +288,10 @@ def test_groups_keep_leaky_and_scripted_opponents_apart():
 
 def test_report_names_every_comparison(setup):
     setup.train_average_model()
-    text = report(compare(setup, ["maniac"], sessions.PLAYERS, 2, 1))
+    text = report(compare(setup, ["maniac"], EVERYONE, 2, 1))
     for line in ("adapting over baseline", "adapting over average-model",
-                 "opens-more over adapting", "average-model over baseline", "second half", "quarter"):
+                 "opens-more over adapting", "candidate over baseline", "candidate over adapting",
+                 "average-model over baseline", "second half", "quarter"):
         assert line in text
     assert "over baseline" not in report(compare(setup, ["maniac"], ["baseline"], 2, 1))
 
@@ -314,18 +325,97 @@ def test_both_seats_are_recorded(stub_strategy):
 
 
 def test_a_changed_baseline_needs_new_habits(tmp_path, stub_strategy, monkeypatch):
-    path = tmp_path / "habits.json"
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
     for gaps in ("nearest", "uniform"):  # the message must name the options in use
         stub_strategy.gaps = gaps
         with pytest.raises(FileNotFoundError, match=f"calibrate --gaps {gaps}"):
-            calibrate.load_prior(stub_strategy, path)
+            calibrate.load_prior(stub_strategy)
     prior = make_prior()
     prior.fingerprint = calibrate.fingerprint(stub_strategy)
-    prior.save(path)
-    assert isinstance(calibrate.load_prior(stub_strategy, path), Prior)
+    prior.save(calibrate.prior_path())
+    assert isinstance(calibrate.load_prior(stub_strategy), Prior)
     monkeypatch.setattr(sys, "platform", "darwin")
     with pytest.raises(ValueError, match="changed.*--gaps nearest --workers 1"):
-        calibrate.load_prior(StubStrategy(weak=(0.1, 0.8, 0.1)), path)
+        calibrate.load_prior(StubStrategy(weak=(0.1, 0.8, 0.1)))
+
+
+def test_each_strategy_has_its_own_habits(tmp_path, stub_strategy, monkeypatch):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+    prior = make_prior()
+    prior.fingerprint = calibrate.fingerprint(stub_strategy)
+    prior.save(calibrate.prior_path("trained-ours"))
+    assert isinstance(calibrate.load_prior(stub_strategy, "trained-ours"), Prior)
+    with pytest.raises(FileNotFoundError):
+        calibrate.load_prior(stub_strategy)
+
+
+def test_missing_habits_of_a_trained_strategy_name_its_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+    trained = object.__new__(TrainedStrategy)
+    trained.folder = Path("/my strategies/ours")
+    with pytest.raises(FileNotFoundError, match="--trained '/my strategies/ours'`"):
+        calibrate.load_prior(trained, "trained-ours")
+
+
+def test_a_solving_bot_starts_from_the_habits_of_its_stored_strategy(
+        tmp_path, stub_strategy, monkeypatch):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+    prior = make_prior()
+    prior.fingerprint = calibrate.fingerprint(stub_strategy)
+    prior.save(calibrate.prior_path())
+    solving = SearchStrategy(stub_strategy)
+    monkeypatch.setattr(solving, "decide", None)  # nothing may be solved just to load them
+    assert isinstance(calibrate.load_prior(solving), Prior)
+    assert calibrate.stored(solving) is calibrate.stored(stub_strategy) is stub_strategy
+
+
+# Settings and strategies to compare
+
+
+def test_candidate_settings():
+    adapt, learning = changed_settings(["cap=0.6", "opens_more=true", "trust_needed=5"])
+    assert adapt == AdaptSettings(cap=0.6, opens_more=True)
+    assert learning == LearningSettings(trust_needed=5.0)
+    assert changed_settings(["opens_more=false"]) == (AdaptSettings(), LearningSettings())
+
+
+@pytest.mark.parametrize("change, message", [
+    ("cup=1", "unknown settings: cup"), ("cap=much", "much"), ("cap", "convert"),
+    ("opens_more=1", "true or false")])
+def test_bad_candidate_settings(change, message):
+    with pytest.raises(ValueError, match=message):
+        changed_settings([change])
+
+
+def test_the_candidate_differs_only_in_its_settings(setup):
+    candidate = sessions.PLAYERS["candidate"](setup)
+    assert candidate.settings == AdaptSettings(cap=0.5)
+    assert candidate.strategy is setup.strategy and candidate.model.hands == 0
+    assert sessions.PLAYERS["adapting"](setup).settings == AdaptSettings()
+
+
+def test_opponents_play_the_stored_strategy_or_the_one_given(stub_strategy):
+    solving, other = SearchStrategy(stub_strategy), StubStrategy()
+    own = Setup(solving, make_prior())
+    assert own._opponent("itself")().strategy is stub_strategy
+    assert sessions.PLAYERS["adapting"](own).strategy is solving
+    fixed = Setup(solving, make_prior(), opponent_strategy=other)
+    assert fixed._opponent("leaky-folds")().strategy is other
+
+
+def test_a_solving_bot_adapts_over_a_whole_session(stub_strategy):
+    quick = SearchStrategy(stub_strategy, SearchSettings(turn_rounds=1, turn_cards=1,
+                                                         river_rounds=1))
+    bots = []
+    prior = calibrate.measure_prior(stub_strategy, 40)
+
+    def make():
+        bots.append(AdaptiveBot.fresh(quick, prior))
+        return bots[-1]
+
+    play_session(make, OPPONENTS["always-calls"], 10, 1, 0)
+    assert all(bot.sources["river", "solved"] for bot in bots)
+    assert all(bot.model.hands == 10 and bot.model.trust > 0 for bot in bots)
 
 
 # Command lines
@@ -362,3 +452,64 @@ def test_commands(monkeypatch, capsys, tmp_path):
         run(sessions, "--opponent", "maniac")
     with pytest.raises(SystemExit):
         run(sessions, "--sessions", "1")
+
+
+@pytest.fixture
+def command(monkeypatch, capsys, tmp_path):
+    made = []
+
+    def make(kind):
+        return lambda *args, **options: made.append((kind, *args)) or StubStrategy()
+
+    monkeypatch.setattr(cli, "GtoStrategy", make("own"))
+    monkeypatch.setattr(cli, "TrainedStrategy", make("trained"))
+    monkeypatch.setattr(sessions, "GtoStrategy", make("published for opponents"))
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path / "data"))
+    (tmp_path / "data").mkdir()
+
+    def run(module, *args):
+        monkeypatch.setattr(sys, "argv", ["pokerbot", *args])
+        module.main()
+        return capsys.readouterr().out
+
+    run.made = made
+    return run
+
+
+SHORT = ["--opponent", "leaky-folds", "--sessions", "2", "--hands", "4", "--workers", "1"]
+
+
+def test_adapting_on_a_trained_strategy(command, tmp_path):
+    folder, saved = tmp_path / "ours", tmp_path / "result.json"
+    command(calibrate, "--trained", str(folder), "--hands", "40", "--workers", "1")
+    assert calibrate.prior_path("trained-ours").exists()
+    command.made.clear()
+    output = command(sessions, *SHORT, "--trained", str(folder), "--players", "adapting",
+                     "--try", "cap=0.6", "--opponents-from", "published", "--save", str(saved))
+    assert command.made == [("trained", folder), ("published for opponents",)]
+    assert "candidate over adapting" in output and "average-model" not in output
+    kept = json.loads(saved.read_text())
+    assert kept["trained"] == str(folder) and not kept["solve"]
+    assert kept["opponents_from"] == "published" and kept["candidate"][0]["cap"] == 0.6
+    command.made.clear()
+    command(sessions, *SHORT, "--trained", str(folder), "--players", "baseline")
+    assert command.made == [("trained", folder)]
+
+
+@pytest.mark.parametrize("args, message", [
+    (["--players", "candidate"], "needs --try"), (["--try", "cup=1"], "unknown settings"),
+    (["--trained", "ours", "--gaps", "uniform"], "only works with")])
+def test_bad_options_are_refused_before_loading(command, capsys, args, message):
+    with pytest.raises(SystemExit):
+        command(sessions, *SHORT, *args)
+    assert message in capsys.readouterr().err and not command.made
+
+
+def test_the_candidate_only_plays_when_asked(command):
+    command(calibrate, "--hands", "40", "--workers", "1")
+    assert "candidate" not in command(sessions, *SHORT)
+
+
+def test_calibrating_cannot_solve(command, capsys):
+    with pytest.raises(SystemExit):
+        command(calibrate, "--solve")

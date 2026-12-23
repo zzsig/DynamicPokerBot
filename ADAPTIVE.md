@@ -46,6 +46,26 @@ from it has not been measured. The strength model's rules look like the scripted
 those easier to read than a real player. The leaky opponents play the baseline with one planted
 fault, so they are the fairer test.
 
+## Running it on another strategy
+
+```sh
+python -m pokerbot.calibrate --trained FOLDER     # once for each strategy and training stage
+python -m pokerbot match --adapt --trained FOLDER
+python -m pokerbot match --adapt --trained FOLDER --solve
+python -m pokerbot.sessions --trained FOLDER --opponents-from published
+python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed settings
+```
+
+- Every stored strategy has its own file of habits. The bot refuses to start if the strategy has
+  changed since they were measured.
+- With `--solve`, opponent models start from the habits of the stored strategy below the solving.
+  Measuring a bot that solves would take hours. On the turn and river those habits are therefore
+  not quite the solving bot's own.
+- Opponents with a planted fault play the bot's own stored strategy, without solving. They change
+  with the strategy, so results on two strategies are not comparable unless both use
+  `--opponents-from published`.
+- The normal settings were chosen on the published strategy. They have not been tuned for another.
+
 ## How it is measured
 
 A session is many hands in a row against one opponent. Each session is played twice with the cards

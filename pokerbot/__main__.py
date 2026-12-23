@@ -12,8 +12,10 @@ import numpy as np
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.attack import Attacker, measure
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, prior_path
-from pokerbot.cli import add_strategy_options, check_folder, commit, make_strategy
+from pokerbot.calibrate import load_prior
+from pokerbot.cli import (
+    add_strategy_options, check_folder, check_strategy, commit, make_strategy, strategy_details,
+    strategy_label)
 from pokerbot.match import play_match, run_parallel
 from pokerbot.mislead import HABITS, Attack
 from pokerbot.opponents import OPPONENTS, GtoBot
@@ -22,7 +24,7 @@ from pokerbot.strategy import GtoStrategy
 from pokerbot.table import STREETS, Hand, PlayerActed
 
 # "original" is the strategy exactly as published, with random play in its gaps.
-# "default-bot" is the bot with default options, to compare other options with.
+# "default-bot" is the bot with default options, to compare other strategies with.
 OPPONENT_NAMES = [*OPPONENTS, "itself", "default-bot", "original"]
 
 
@@ -42,10 +44,10 @@ def save(args, strategy, name: str, **details) -> None:
     """Keep the raw results, so that anyone can work out the numbers again."""
     if args.save is None:
         return
-    record = {"name": name, "seed": args.seed, "gaps": args.gaps, "adapt": args.adapt,
+    record = {"name": name, "seed": args.seed, **strategy_details(args), "adapt": args.adapt,
               "commit": commit(), "strategy_sha256": strategy.checksums(), **details}
     adapt = "-adapt" if args.adapt else ""
-    (args.save / f"{name}-{args.gaps}{adapt}-seed-{args.seed}.json").write_text(
+    (args.save / f"{name}-{strategy_label(args)}{adapt}-seed-{args.seed}.json").write_text(
         json.dumps(record) + "\n")
 
 
@@ -64,7 +66,7 @@ def make_opponent(name: str, strategy):
 
 
 def make_prior(args, strategy):
-    return load_prior(strategy, prior_path(args.gaps))
+    return load_prior(strategy, strategy_label(args, solve=False))
 
 
 def session_count(args) -> int:
@@ -205,6 +207,7 @@ def main():
                          help="also save the raw results as JSON")
 
     args = parser.parse_args()
+    check_strategy(parser, args)
     smallest = 1 if args.function is watch else 4
     if args.hands < smallest:
         parser.error(f"--hands must be at least {smallest}")
