@@ -86,6 +86,10 @@ HELD_OUT = {
         LeakyBot(s, "passive", "fold", 0.7), LeakyBot(s, "fold", "passive", 0.6), n // 2),
 }
 PRACTICE = TUNING | HELD_OUT
+# The fairest test: these play the baseline itself with one fault.
+NEAR_BASELINE = [name for name in PRACTICE if name.startswith("leaky-")]
+# Beating these says little, because almost any change to the baseline wins more from them.
+EASIEST = ("random", "always-calls")
 # The model from this other opponent is used to check that reading the right one matters.
 WRONG_MODEL = {name: "folds-too-much" for name in PRACTICE} | {
     "folds-too-much": "maniac", "very-tight": "maniac", "leaky-folds": "maniac",

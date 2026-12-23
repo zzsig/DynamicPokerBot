@@ -11,7 +11,9 @@ from pokerbot import calibrate, sessions
 from pokerbot.opponent_model import Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.practice import HELD_OUT, PRACTICE, TUNING, WRONG_MODEL, LeakyBot, SwitchingBot
-from pokerbot.sessions import Setup, average_gain, by_progress, compare, play_session, report, summary
+from pokerbot.sessions import (
+    Setup, average_gain, by_progress, compare, opponent_groups, play_session, report, summary,
+    t_quantile)
 from pokerbot.table import CALL, CHECK, FOLD, Action, Hand
 from test_opponent_model import make_prior
 
@@ -142,32 +144,121 @@ def test_fixed_players_use_the_model_they_are_named_for(setup):
     assert adapting.learning and adapting.model.hands == 0
 
 
+def test_the_average_model_learns_from_every_tuning_opponent(monkeypatch, setup):
+    met = []
+    for name in TUNING:
+        real = TUNING[name]
+        monkeypatch.setitem(PRACTICE, name,
+                            lambda s, n, name=name, real=real: met.append(name) or real(s, n))
+    setup.prepare_models([], 1)
+    assert set(met) == set(TUNING) - {"itself"}
+
+
+def test_rotation_deals_one_hand_to_each_in_turn():
+    turns = []
+
+    class Turn(Folder):
+        def new_hand(self):
+            turns.append(self)
+
+    first, second = Turn(), Turn()
+    rotation = sessions._Rotation([first, second])
+    for _ in range(4):
+        rotation.new_hand()
+    assert turns == [first, second, first, second]
+
+
+def test_the_bot_and_the_opponent_draw_separate_random_numbers():
+    draws = {"bot": [], "opponent": []}
+
+    class Draws(Folder):
+        def __init__(self, name):
+            super().__init__()
+            self.name = name
+
+        def act(self, view, rng):
+            draws[self.name].append(rng.random())
+            return view.passive
+
+    play_session(lambda: Draws("bot"), lambda: Draws("opponent"), 5, 1, 0)
+    assert len(set(draws["bot"] + draws["opponent"])) == len(draws["bot"]) * 2
+
+
+def test_the_opponents_luck_does_not_depend_on_the_bot():
+    def draws(extra):
+        seen = []
+
+        class Greedy(Folder):
+            def act(self, view, rng):
+                for _ in range(extra):
+                    rng.random()
+                return view.passive
+
+        class Watching(Folder):
+            def act(self, view, rng):
+                seen.append(rng.random())
+                return view.passive
+
+        play_session(Greedy, Watching, 5, 1, 0)
+        return seen
+
+    assert draws(0) == draws(3)
+
+
 def test_range_is_worked_out_over_sessions():
     # Two sessions that disagree completely, however many hands each has.
     winnings = np.array([[100.0] * 500, [-100.0] * 500])
     result = summary(winnings)
     assert result.rate == 0 and result.hands == 2000
-    assert result.margin == pytest.approx(196)
+    assert result.margin == pytest.approx(12.706 * 100)
     parts = by_progress(np.tile([0.0] * 6 + [100.0] * 6, (3, 1)), 2)
     assert [part.rate for part in parts] == [0, 100]
 
 
+@pytest.mark.parametrize("degrees, value", [
+    (1, 12.706), (4, 2.776), (5, 2.571), (10, 2.228), (23, 2.069), (100, 1.984)])
+def test_t_quantile_matches_the_tables(degrees, value):
+    assert t_quantile(degrees) == pytest.approx(value, abs=0.01)
+
+
 def test_average_gain_weighs_opponents_equally():
     zero = np.zeros((3, 4))
-    results = {"a": {"adapting": zero + 100, "baseline": zero},
-               "b": {"adapting": zero - 50, "baseline": zero},
+    results = {"maniac": {"adapting": zero + 100, "baseline": zero},
+               "solid": {"adapting": zero - 50, "baseline": zero},
+               "random": {"adapting": zero + 550, "baseline": zero},
                "itself": {"adapting": zero - 999, "baseline": zero}}
-    assert average_gain(results, "baseline", ["a", "b"]).rate == 25
-    assert "average over 2 opponents" in report(results) and "+25.0" in report(results)
+    assert average_gain(results, "adapting", "baseline", ["maniac", "solid"]).rate == 25
+    text = report(results)
+    assert "average of 3 opponents: all\n  adapting over baseline:   +200.0" in text
+    assert "average of 2 opponents: with rules of their own, without the easiest" in text
+
+
+def test_groups_keep_leaky_and_scripted_opponents_apart():
+    groups = opponent_groups([*HELD_OUT, "itself"])
+    assert groups["near the baseline, with one leak"] == [
+        "leaky-calls", "leaky-gives-up", "leaky-aggressive"]
+    assert "itself" not in groups["all"] and len(groups["all"]) == len(HELD_OUT)
+    assert not {"random", "always-calls", "leaky-calls"} & set(
+        groups["with rules of their own, without the easiest"])
 
 
 def test_report_names_every_comparison(setup):
     setup.prepare_models(["maniac"], 1)
     text = report(compare(setup, ["maniac"], sessions.PLAYERS, 2, 1))
-    for player in ("baseline", "wrong-model", "average-model"):
-        assert f"gain over {player}" in text
-    assert "quarter" in text
-    assert "gain" not in report(compare(setup, ["maniac"], ["baseline"], 2, 1))
+    for line in ("adapting over baseline", "adapting over wrong-model",
+                 "adapting over average-model", "wrong-model over baseline",
+                 "average-model over baseline", "second half", "quarter"):
+        assert line in text
+    assert "over baseline" not in report(compare(setup, ["maniac"], ["baseline"], 2, 1))
+
+
+def test_saved_results_give_the_same_report(setup, tmp_path):
+    results = compare(setup, ["maniac", "traps"], ["baseline", "adapting"], 3, 1)
+    sessions.save(tmp_path / "saved.json", setup, results, gaps="nearest")
+    saved = json.loads((tmp_path / "saved.json").read_text())
+    assert saved["strategy_sha256"] == {"meta.json": "stub"} and "commit" in saved
+    assert (saved["seed"], saved["hands"], saved["gaps"]) == (3, 12, "nearest")
+    assert report(sessions.load(tmp_path / "saved.json")) == report(results)
 
 
 # Calibration
@@ -224,10 +315,11 @@ def test_commands(monkeypatch, capsys, tmp_path):
     saved = tmp_path / "out" / "result.json"
     output = run(sessions, "--opponent", "maniac", "--sessions", "2", "--hands", "8",
                  "--workers", "1", "--thin-raises", "call", "--save", str(saved))
-    assert "maniac" in output and "gain over average-model" in output
+    assert "maniac" in output and "adapting over average-model" in output
     kept = json.loads(saved.read_text())["chips_per_hand_by_session_and_quarter"]
     assert np.array(kept["maniac"]["adapting"]).shape == (2, 4)
     assert made == [("nearest", "call")] * 2
+    assert run(sessions, "--report", str(saved)) == output
     with pytest.raises(FileNotFoundError):  # the default play has habits of its own
         run(sessions, "--opponent", "maniac")
     with pytest.raises(SystemExit):

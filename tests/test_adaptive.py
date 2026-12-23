@@ -4,6 +4,7 @@ from random import Random
 import numpy as np
 import pytest
 
+from pokerbot import adaptive
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings, action_values, shift
 from pokerbot.match import play_hand
 from pokerbot.opponent_model import OpponentModel
@@ -163,6 +164,17 @@ def test_an_action_that_only_got_less_bad_is_not_enough():
     assert shift(MIX, learned, usual, PLENTY, 1, SETTINGS) is MIX
 
 
+def test_a_reraise_is_never_called_for_more_than_the_stack():
+    hand = Hand("Ac Ah Ks Kh Ad As 9h 9s 3c".split(), 1)  # four aces cannot lose
+    hand.act(Action("raise", 4000))
+    hand.act(CALL)
+    for _ in range(2):
+        hand.act(CHECK)
+        hand.act(CHECK)
+    values = action_values(hand.view(), (Action("raise", 5000),), Rates(0, 0, 1)).chips
+    assert values[0] == pytest.approx(STACK, rel=1e-3)
+
+
 # The bot
 
 
@@ -185,6 +197,30 @@ def test_bluffs_more_against_a_folder_and_less_against_a_caller(stub_strategy):
         chance[name] = sum(decision.probabilities[i] for i in raises)
     usual = sum(base.probabilities[i] for i in raises)
     assert chance["caller"] < usual < chance["folder"]
+
+
+def test_values_are_compared_with_the_baselines_own_habits(stub_strategy, monkeypatch):
+    asked = []
+    real = adaptive.action_values
+    monkeypatch.setattr(adaptive, "action_values", lambda view, actions, beliefs, settings:
+                        asked.append(beliefs) or real(view, actions, beliefs, settings))
+    bot = trained(stub_strategy, Fixed(0.9, 0.0), 40)
+    asked.clear()
+    bot.decide(river_view())
+    assert asked == [bot.model, bot.model.prior]
+
+
+def test_folding_counts_the_evidence_of_the_other_actions(stub_strategy, monkeypatch):
+    given = []
+    real = adaptive.shift
+    monkeypatch.setattr(adaptive, "shift", lambda *args: given.append(args[3]) or real(*args))
+    bot = trained(stub_strategy, Fixed(0.0, 0.6), 60)
+    given.clear()
+    hand = Hand("7s 2h Ks Kh As Qd 9h Js 3c".split(), 1)
+    hand.act(Action("raise", 300))
+    decision = bot.decide(hand.view())
+    fold = decision.actions.index(FOLD)
+    assert given[0][fold] == given[0].max() > 0
 
 
 @pytest.mark.parametrize("name", ["maniac", "random", "always-all-in"])

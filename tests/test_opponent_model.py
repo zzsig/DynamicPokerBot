@@ -290,3 +290,52 @@ def test_shown_cards_are_kept_at_a_showdown():
     model = OpponentModel(make_prior())
     model.learn(record)
     assert all(math.isfinite(gain) for gain in model.gains.values())
+
+
+@pytest.mark.parametrize("better", ["habits", "strength"])
+def test_the_model_that_predicts_better_is_used(better):
+    model = OpponentModel(make_prior())
+    other = {"habits": "strength", "strength": "habits"}[better]
+    model.gains = {better: 2.0, other: 1.0}
+    assert model.best == better and model.trust == pytest.approx(2 / 3)
+    state = PublicState(1)
+    table = board_table(())
+    assert (model.chances(state, 1, EVEN, table)
+            == model.models[better].chances(state, 1, EVEN, table)).all()
+    for _ in range(3):
+        model.models["strength"].seen["facing a bet"] += 10
+    assert model.evidence("preflop blind") == model.models[better].evidence("preflop blind")
+
+
+def test_each_kind_of_opponent_is_read_by_the_model_that_suits_it():
+    strict, blind = OpponentModel(make_prior()), OpponentModel(make_prior())
+    for record in hands_against(StyleBot(0.6, 0.9, 0, 0.75), 120):
+        strict.learn(record)
+    assert strict.best == "strength" and strict.gains["strength"] > strict.gains["habits"]
+    for record in hands_against(Fixed(0.2, 0.5), 120):
+        blind.learn(record)
+    assert blind.gains["habits"] > 0 and blind.trust > 0
+
+
+def test_a_higher_price_makes_more_hands_fold():
+    model = StrengthModel()
+    state = PublicState(0)
+    state.street, state.board = "river", ("2c", "7d", "9h", "Js", "3c")
+    state.bets, state.paid = [0, 0], [300, 300]
+    table = board_table(state.board)
+    weights = table.possible / table.possible.sum()
+    folds = [weights @ model.chances(state.after_raise(0, bet), 1, weights, table)[:, 0]
+             for bet in (100, 600, 3000)]
+    assert folds[0] < folds[1] < folds[2]
+
+
+def test_a_fold_when_checking_is_free_does_not_break_the_model():
+    hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 0)
+    hand.act(CALL)
+    hand.act(FOLD)  # legal, though checking costs nothing
+    model = OpponentModel(make_prior())
+    model.learn(record_hand(hand, 0))
+    assert all(math.isfinite(gain) for gain in model.gains.values())
+    for record in hands_against(Fixed(0.9, 0.0), 60):
+        model.learn(record)
+    assert model.trust == 1

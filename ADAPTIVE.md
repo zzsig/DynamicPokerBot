@@ -35,8 +35,8 @@ the difference, if that action also looks better in itself.
 The move grows with the evidence and the expected gain, and never passes 80% of the way.
 
 **Limits.** The estimate looks one action ahead and then assumes both players check and call. It does
-not search the rest of the hand. Nothing here proves how much a player who knows the method could
-win from it. The strength model's rules look like the scripted opponents' own rules, which makes
+not search the rest of the hand. How much a player who knows the method could win
+from it has not been measured. The strength model's rules look like the scripted opponents' own rules, which makes
 those easier to read than a real player. The leaky opponents play the baseline with one planted
 fault, so they are the fairer test.
 
@@ -91,3 +91,20 @@ Pass marks, all for run A:
    to show that the loss is under 1 bb/100, only to catch a large one.
 5. In the second half of the sessions against `switches-to-maniac` and `baits-then-calls`, it is not
    clearly worse than the baseline.
+
+### Changes after the first review
+
+Made while run A was playing and before any of its results were seen:
+
+- **Main result:** the average gain over the three leaky held-out opponents, reported apart from the
+  scripted ones. Only if that average is above zero with 95% confidence does this show that adapting
+  works on players near the baseline.
+- **Easy opponents:** the average is also shown without `random` and `always-calls`, which could carry
+  it alone.
+- **Fixed models:** `wrong-model` and `average-model` are also compared with the baseline. Most wrong
+  models are close to the opposite of the opponent, which makes them easy to beat, so any claim that
+  the bot reads its opponent rests on `average-model`.
+- **Run B** also plays `average-model`.
+- **Ranges** use Student's t, because 24 sessions are few.
+- Passing marks 2 and 5 does not rule out a real loss. The ranges are about ± 20, so only a large
+  loss would show.

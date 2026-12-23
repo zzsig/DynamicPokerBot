@@ -92,6 +92,10 @@ def follow(beliefs: Beliefs, history, button: int, seat: int, hole):
             joint = weights * beliefs.chances(state, event.seat, weights,
                                               board_table(state.board))[:, action]
             chance = float(joint.sum())
+            if chance <= 0:
+                # A fold when checking is free is legal but senseless, so no belief expects it.
+                # It ends the hand and says nothing about the cards.
+                continue
             decisions.append((state.copy(), weights, action, chance))
             weights = joint / chance
     return weights, decisions

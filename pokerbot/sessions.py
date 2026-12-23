@@ -16,7 +16,8 @@ import argparse
 import copy
 import json
 import os
-from dataclasses import dataclass
+import subprocess
+from dataclasses import dataclass, replace
 from pathlib import Path
 from random import Random
 
@@ -33,7 +34,8 @@ from pokerbot.cards import DECK
 from pokerbot.match import Result, play_hand, run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings, OpponentModel
 from pokerbot.opponents import GtoBot
-from pokerbot.practice import HELD_OUT, PRACTICE, TUNING, WRONG_MODEL
+from pokerbot.practice import (
+    EASIEST, HELD_OUT, NEAR_BASELINE, PRACTICE, TUNING, WRONG_MODEL)
 from pokerbot.public import HandRecord
 from pokerbot.strategy import GAPS, THIN_RAISES, GtoStrategy
 from pokerbot.table import Hand
@@ -156,9 +158,19 @@ def compare(setup: Setup, opponents, players, sessions: int, workers: int) -> di
     return results
 
 
+def t_quantile(degrees: int) -> float:
+    """How many standard errors a 95% range needs when the spread itself is estimated."""
+    if degrees < 5:
+        return {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776}[degrees]
+    z, n = 1.96, degrees  # an expansion around the normal value, good to 0.01 from here on
+    return (z + (z**3 + z) / (4 * n) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * n**2)
+            + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * n**3))
+
+
 def summary(winnings: np.ndarray) -> Result:
     """The win rate, with the range worked out over sessions."""
-    return summarize(winnings.mean(axis=1).tolist(), 2 * winnings.shape[1])
+    result = summarize(winnings.mean(axis=1).tolist(), 2 * winnings.shape[1])
+    return replace(result, margin=result.margin * t_quantile(len(winnings) - 1) / 1.96)
 
 
 def by_progress(gain: np.ndarray, parts: int = 4) -> list[Result]:
@@ -166,13 +178,25 @@ def by_progress(gain: np.ndarray, parts: int = 4) -> list[Result]:
     return [summary(part) for part in np.array_split(gain, parts, axis=1)]
 
 
-def average_gain(results: dict, player: str, opponents) -> Result:
-    """The gain over `player`, averaged over the opponents with equal weight.
+def average_gain(results: dict, player: str, over: str, opponents) -> Result:
+    """The gain of `player` over another one, averaged over opponents with equal weight.
 
     Different opponents share the same cards in a session, so sessions stay the unit.
     """
-    gains = [results[name]["adapting"] - results[name][player] for name in opponents]
-    return summary(np.mean(gains, axis=0))
+    return summary(np.mean([results[name][player] - results[name][over] for name in opponents],
+                           axis=0))
+
+
+def opponent_groups(names) -> dict[str, list[str]]:
+    """The averages to report. Playing itself is a test of safety, so it counts toward none."""
+    others = [name for name in names if name != "itself"]
+    leaky = [name for name in others if name in NEAR_BASELINE]
+    simple = [name for name in others if name not in NEAR_BASELINE]
+    return {"near the baseline, with one leak": leaky,
+            "with rules of their own": simple,
+            "with rules of their own, without the easiest": [
+                name for name in simple if name not in EASIEST],
+            "all": others}
 
 
 def report(results: dict) -> str:
@@ -181,22 +205,52 @@ def report(results: dict) -> str:
         lines.append(opponent)
         for player, winnings in played.items():
             lines.append(f"  {player:14}{summary(winnings)}")
-        if "adapting" not in played:
-            continue
-        for player, winnings in played.items():
-            if player != "adapting":
-                lines.append(f"  gain over {player:14}{summary(played['adapting'] - winnings)}")
-        if "baseline" in played:
+        for player, over in _pairs(played):
+            lines.append(f"  {player} over {over}: {summary(played[player] - played[over])}")
+        if {"adapting", "baseline"} <= set(played):
             parts = by_progress(played["adapting"] - played["baseline"])
-            lines.append("  gain over baseline by quarter of the session: "
+            lines.append("  adapting over baseline by quarter of the session: "
                          + ", ".join(f"{part.rate:+.0f} ± {part.margin:.0f}" for part in parts))
-    # Playing itself is a test of safety, so it does not count toward the average.
-    names = [name for name in results if name != "itself"]
-    if len(names) > 1 and "adapting" in results[names[0]]:
-        lines.append(f"average over {len(names)} opponents, without itself")
-        lines += [f"  gain over {player:14}{average_gain(results, player, names)}"
-                  for player in results[names[0]] if player != "adapting"]
+            half = by_progress(played["adapting"] - played["baseline"], 2)[1]
+            lines.append(f"  adapting over baseline in the second half: {half}")
+    for title, names in opponent_groups(results).items():
+        if len(names) > 1:
+            lines.append(f"average of {len(names)} opponents: {title}")
+            lines += [f"  {player} over {over}: {average_gain(results, player, over, names)}"
+                      for player, over in _pairs(results[names[0]])]
     return "\n".join(lines)
+
+
+def _pairs(players) -> list[tuple[str, str]]:
+    """Every comparison worth reporting: adapting with all, and each fixed model alone."""
+    pairs = [("adapting", over) for over in players if over != "adapting"]
+    pairs += [(fixed, "baseline") for fixed in ("wrong-model", "average-model")]
+    return [(player, over) for player, over in pairs if player in players and over in players]
+
+
+def save(path: Path, setup: Setup, results: dict, **details) -> None:
+    """Keep every session's result by quarter, so that anyone can work out the numbers again."""
+    folder = Path(__file__).resolve().parent.parent
+    commit = subprocess.run(["git", "-C", folder, "describe", "--always", "--dirty"],
+                            capture_output=True, text=True).stdout.strip()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "commit": commit or None, "strategy_sha256": setup.strategy.checksums(),
+        "baseline_fingerprint": setup.prior.fingerprint, "seed": setup.seed,
+        "hands": setup.hands, **details,
+        "chips_per_hand_by_session_and_quarter": {
+            opponent: {player: [[float(part.mean()) for part in np.array_split(row, 4)]
+                                for row in winnings] for player, winnings in played.items()}
+            for opponent, played in results.items()}}) + "\n")
+
+
+def load(path: Path) -> dict:
+    """Saved results, ready for `report`. Every hand gets its quarter's average."""
+    saved = json.loads(path.read_text())
+    sizes = [len(part) for part in np.array_split(np.zeros(saved["hands"]), 4)]
+    return {opponent: {player: np.repeat(np.array(rows), sizes, axis=1)
+                       for player, rows in played.items()}
+            for opponent, played in saved["chips_per_hand_by_session_and_quarter"].items()}
 
 
 def main():
@@ -214,7 +268,12 @@ def main():
     parser.add_argument("--thin-raises", choices=THIN_RAISES, default="keep")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FILE", help="save every session as JSON")
+    parser.add_argument("--report", type=Path, metavar="FILE",
+                        help="print the results in a saved file and play nothing")
     args = parser.parse_args()
+    if args.report:
+        print(report(load(args.report)))
+        return
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
     names = args.opponent or list(
@@ -227,15 +286,7 @@ def main():
     results = compare(setup, names, args.players, args.sessions, args.workers)
     print(report(results))
     if args.save:
-        args.save.parent.mkdir(parents=True, exist_ok=True)
-        args.save.write_text(json.dumps({
-            "seed": args.seed, "hands": args.hands, "gaps": args.gaps,
-            "thin_raises": args.thin_raises, "sessions": args.sessions,
-            "baseline_fingerprint": setup.prior.fingerprint,
-            "chips_per_hand_by_session_and_quarter": {
-                opponent: {player: [[float(part.mean()) for part in np.array_split(row, 4)]
-                                    for row in winnings] for player, winnings in played.items()}
-                for opponent, played in results.items()}}) + "\n")
+        save(args.save, setup, results, gaps=args.gaps, thin_raises=args.thin_raises)
 
 
 if __name__ == "__main__":
