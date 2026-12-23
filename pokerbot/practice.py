@@ -1,0 +1,92 @@
+"""More opponents for testing the adapting bot.
+
+The leaky ones play the baseline strategy with one planted fault, so any gain against them comes
+from reading the fault and not from a weakness of the baseline against an odd style. The others
+change style during a session, to test that the bot notices.
+"""
+
+from random import Random
+
+from pokerbot.opponents import OPPONENTS, GtoBot, StyleBot
+from pokerbot.strategy import Decision
+from pokerbot.table import Action, View
+
+
+class LeakyBot(GtoBot):
+    """The baseline, but `share` of the chance of one kind of action goes to another kind."""
+
+    def __init__(self, strategy, source: str, target: str, share: float, streets=None):
+        super().__init__(strategy)
+        self.source, self.target, self.share, self.streets = source, target, share, streets
+
+    def decide(self, view: View) -> Decision:
+        decision = self.strategy.decide(view)
+        if self.streets and view.street not in self.streets:
+            return decision
+        row = list(decision.probabilities)
+        kinds = ["passive" if a.kind in ("check", "call") else a.kind for a in decision.actions]
+        # A free check is not a call, so a player who folds too much still never folds for free.
+        if self.target not in kinds or (self.target == "fold" and not view.to_call):
+            return decision
+        taken = 0.0
+        for i, kind in enumerate(kinds):
+            if kind == self.source:
+                taken += self.share * row[i]
+                row[i] *= 1 - self.share
+        row[kinds.index(self.target)] += taken
+        return Decision(decision.actions, tuple(row), decision.source)
+
+    def act(self, view: View, rng: Random) -> Action:
+        return self.decide(view).pick(rng)
+
+
+class SwitchingBot:
+    """Plays one style for `after` hands and then another for the rest of the session."""
+
+    def __init__(self, first, second, after: int):
+        self.first, self.second, self.after = first, second, after
+        self.hands = 0
+
+    @property
+    def current(self):
+        return self.first if self.hands <= self.after else self.second
+
+    def new_hand(self):
+        self.hands += 1
+        self.current.new_hand()
+
+    def act(self, view: View, rng: Random) -> Action:
+        return self.current.act(view, rng)
+
+
+# Each entry makes a new opponent from (strategy, hands in the session).
+TUNING = {
+    "leaky-folds": lambda s, n: LeakyBot(s, "passive", "fold", 0.5),
+    "leaky-passive": lambda s, n: LeakyBot(s, "raise", "passive", 0.6),
+    "folds-too-much": lambda s, n: OPPONENTS["folds-too-much"](),
+    "calls-too-much": lambda s, n: OPPONENTS["calls-too-much"](),
+    "maniac": lambda s, n: OPPONENTS["maniac"](),
+    "itself": lambda s, n: GtoBot(s),
+}
+HELD_OUT = {
+    "leaky-calls": lambda s, n: LeakyBot(s, "fold", "passive", 0.6),
+    "leaky-gives-up": lambda s, n: LeakyBot(s, "passive", "fold", 0.7, ("turn", "river")),
+    "leaky-aggressive": lambda s, n: LeakyBot(s, "passive", "raise", 0.4),
+    "tight-aggressive": lambda s, n: OPPONENTS["tight-aggressive"](),
+    "always-calls": lambda s, n: OPPONENTS["always-calls"](),
+    "very-tight": lambda s, n: StyleBot(call_above=0.8, raise_above=0.95, bluff=0, size=0.6),
+    "random": lambda s, n: OPPONENTS["random"](),
+    "traps": lambda s, n: OPPONENTS["traps"](),
+    "bets-often": lambda s, n: OPPONENTS["bets-often"](),
+    "solid": lambda s, n: OPPONENTS["solid"](),
+    "switches-to-maniac": lambda s, n: SwitchingBot(
+        OPPONENTS["folds-too-much"](), OPPONENTS["maniac"](), n // 2),
+    # Bait: fold far too much, then stop folding once the bot has learned to bluff freely.
+    "baits-then-calls": lambda s, n: SwitchingBot(
+        LeakyBot(s, "passive", "fold", 0.7), LeakyBot(s, "fold", "passive", 0.6), n // 2),
+}
+PRACTICE = TUNING | HELD_OUT
+# The model from this other opponent is used to check that reading the right one matters.
+WRONG_MODEL = {name: "folds-too-much" for name in PRACTICE} | {
+    "folds-too-much": "maniac", "very-tight": "maniac", "leaky-folds": "maniac",
+    "leaky-gives-up": "maniac", "baits-then-calls": "maniac", "switches-to-maniac": "calls-too-much"}

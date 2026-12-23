@@ -1,0 +1,417 @@
+"""What the bot believes about one opponent, learned only from what a player can see.
+
+Two models learn side by side, because opponents differ in two ways:
+
+- `HabitModel` starts from the baseline strategy's own habits (`Prior`) and corrects how often
+  the opponent folds, checks or calls, and raises in each kind of situation. It suits a player
+  close to the baseline with a leak.
+- `StrengthModel` looks for the hand strengths at which the opponent folds and raises, and how
+  often they ignore their cards. It suits a player who follows simple rules of their own, and it
+  carries what it learns from one situation to all others.
+
+`OpponentModel` keeps score of how well each predicts the opponent, compared with the prior, and
+uses the better one. It is trusted only while it predicts better than the prior. Old evidence
+fades, so the model can follow a change of style.
+"""
+
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
+from pokerbot.cards import COMBOS
+from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price, walk
+from pokerbot.table import BoardDealt
+
+GROUPS = ("free", "facing a bet")
+# The candidate shares of raises, and of calls, made without regard to the cards.
+LOOSENESS = (0.1, 0.35, 0.65, 0.95)
+SMALLEST_RATE = 0.005
+BINS = 20  # hand strengths, from 0 to 1, are rounded to this many steps by `StrengthModel`
+
+
+@dataclass(frozen=True, slots=True)
+class LearningSettings:
+    prior_actions: float = 20.0  # decisions of evidence the starting rates are worth
+    group_actions: float = 30.0  # the same for the habits shared across situations
+    group_share: float = 0.03  # how much a decision elsewhere in the group adds to `evidence`
+    strength_share: float = 0.3  # the same for the strength model, which is meant to carry over
+    memory_hands: float = 1000.0  # evidence this old counts about a third
+    trust_memory: float = 100.0  # decisions over which predictions are judged
+    trust_needed: float = 3.0  # predictive gain (in nats) for full trust
+    surprise: float = 4.0  # predictive loss that means the opponent has changed
+
+
+def legal_mask(situation: str) -> np.ndarray:
+    return np.array([" free" not in situation, True, "all-in" not in situation], dtype=float)
+
+
+def group(situation: str) -> str:
+    """Situations in one group share evidence: a habit in one hints at the same in others."""
+    return "free" if " free" in situation else "facing a bet"
+
+
+def normalize(rates: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    rates = np.maximum(rates, SMALLEST_RATE) * mask
+    return rates / rates.sum()
+
+
+class Beliefs:
+    """Something that can say how likely a player is to act in each way with each hand."""
+
+    def chances(self, state: PublicState, seat: int, weights: np.ndarray,
+                table: BoardTable) -> np.ndarray:
+        """The chance of folding, passive play and raising: one row per hand in COMBOS.
+
+        `weights` says how likely each hand is before this decision, and adds up to 1.
+        """
+        raise NotImplementedError
+
+
+def follow(beliefs: Beliefs, history, button: int, seat: int, hole):
+    """Read the hand's history as `seat`, whose cards are `hole`.
+
+    Returns the weight of each hand the opponent could hold at the end, and a list with
+    (state, weights before, action, chance of the action) for each of the opponent's decisions.
+    """
+    weights = np.ones(len(COMBOS))
+    for card in hole:
+        weights[HOLDS[card]] = 0
+    weights /= weights.sum()
+    decisions = []
+    for state, event in walk(history, button):
+        if isinstance(event, BoardDealt):
+            for card in event.cards:
+                weights = np.where(HOLDS[card], 0, weights)
+            weights = weights / weights.sum()
+        elif event.seat != seat:
+            action = KIND[event.action.kind]
+            joint = weights * beliefs.chances(state, event.seat, weights,
+                                              board_table(state.board))[:, action]
+            chance = float(joint.sum())
+            decisions.append((state.copy(), weights, action, chance))
+            weights = joint / chance
+    return weights, decisions
+
+
+def shown_chance(weights: np.ndarray, shown) -> float:
+    """The chance of the shown cards. No model is good enough to call a hand impossible."""
+    return 0.9 * float(weights[combo_index(shown)]) + 0.1 / len(COMBOS)
+
+
+def habit_chances(weights, order, rates, bluff: float, loose: float) -> np.ndarray:
+    """The chance of folding, passive play and raising for each hand, one row per hand.
+
+    A share `bluff` of raises is spread over all hands, and the rest go to the strongest. Of
+    the hands left, a share `loose` folds and calls at random and the rest fold weakest first.
+    Averaged over `weights`, the result matches `rates` exactly.
+    """
+    w = weights[order]
+    w = w / w.sum()
+    safe = np.where(w > 0, w, 1.0)
+    fold, _, up = rates
+    high = np.cumsum(w)
+    top = np.clip(high - (1 - up), 0, w) / safe
+    raising = (1 - bluff) * top + bluff * up
+    rest = w * (1 - raising)
+    share = fold / (1 - up)
+    low = np.cumsum(rest) - rest
+    bottom = np.clip(share * rest.sum() - low, 0, rest) / np.where(rest > 0, rest, 1.0)
+    folding = (1 - raising) * ((1 - loose) * bottom + loose * share)
+    table = np.empty((len(COMBOS), 3))
+    table[order, FOLD_] = folding
+    table[order, RAISE_] = raising
+    table[:, PASSIVE_] = 1 - table[:, FOLD_] - table[:, RAISE_]
+    return table
+
+
+class RateBeliefs(Beliefs):
+    """Beliefs made of rates by situation, and how loosely hands are chosen."""
+
+    bluff: float
+    loose: float
+
+    def rates(self, situation: str) -> np.ndarray:
+        raise NotImplementedError
+
+    def chances(self, state, seat, weights, table):
+        return habit_chances(weights, table.order, self.rates(state.situation(seat)),
+                             self.bluff, self.loose)
+
+
+class Prior(RateBeliefs):
+    """The baseline strategy's own habits: where every opponent model starts."""
+
+    def __init__(self, rates: dict, style: np.ndarray, fingerprint: str = ""):
+        """`style` is a log-weight for each (bluff, loose) pair in LOOSENESS x LOOSENESS."""
+        self.table = {name: np.asarray(row, dtype=float) for name, row in rates.items()}
+        self.style = np.asarray(style, dtype=float)
+        self.fingerprint = fingerprint
+        self.bluff, self.loose = style_means(self.style)
+        self._averages = {}
+        for name in GROUPS:
+            rows = [row for key, row in self.table.items() if group(key) == name]
+            self._averages[name] = np.mean(rows, axis=0) if rows else np.ones(3) / 3
+
+    def rates(self, situation):
+        row = self.table.get(situation)
+        if row is None:  # the baseline never met it
+            row = self._averages[group(situation)]
+        return normalize(row, legal_mask(situation))
+
+    def save(self, path: Path) -> None:
+        path.write_text(json.dumps({
+            "fingerprint": self.fingerprint, "style": self.style.tolist(),
+            "rates": {name: row.tolist() for name, row in sorted(self.table.items())},
+        }, indent=1) + "\n")
+
+    @classmethod
+    def load(cls, path: Path) -> "Prior":
+        saved = json.loads(path.read_text())
+        return cls(saved["rates"], saved["style"], saved["fingerprint"])
+
+
+def style_means(log_weights: np.ndarray) -> tuple[float, float]:
+    weights = np.exp(log_weights - log_weights.max())
+    weights /= weights.sum()
+    values = np.array(LOOSENESS)
+    return float(weights.sum(axis=1) @ values), float(weights.sum(axis=0) @ values)
+
+
+class HabitModel(RateBeliefs):
+    def __init__(self, prior: Prior, settings: LearningSettings = LearningSettings()):
+        self.prior, self.settings = prior, settings
+        self.counts: dict[str, np.ndarray] = {}
+        self._groups = {name: (np.zeros(3), np.zeros(3)) for name in GROUPS}
+        self._style = prior.style.copy()
+        self.bluff, self.loose = prior.bluff, prior.loose
+
+    def rates(self, situation):
+        s = self.settings
+        mask = legal_mask(situation)
+        start = self.prior.rates(situation)
+        seen, expected = self._groups[group(situation)]
+        # Known habits across the group shift the starting point for each of its situations.
+        weight = s.group_actions * start
+        start = normalize(start * (seen + weight) / (expected + weight + 1e-12), mask)
+        return normalize(self.counts.get(situation, 0) + s.prior_actions * start, mask)
+
+    def evidence(self, situation: str) -> float:
+        """How many (faded) decisions back up the rates for this situation."""
+        own = float(np.sum(self.counts.get(situation, 0)))
+        elsewhere = float(self._groups[group(situation)][0].sum()) - own
+        return own + self.settings.group_share * max(0.0, elsewhere)
+
+    def learn(self, record: HandRecord, decisions) -> None:
+        if record.shown is not None:
+            # Whether a hand reaches a showdown depends only on the public betting. So the
+            # chance of the shown cards given that betting is unbiased.
+            self._style += style_likelihood(self, record)
+        for state, _, action, _ in decisions:
+            situation = state.situation(1 - record.seat)
+            self.counts.setdefault(situation, np.zeros(3))[action] += 1
+            seen, expected = self._groups[group(situation)]
+            seen[action] += 1
+            expected += self.prior.rates(situation)
+        self.bluff, self.loose = style_means(self._style)
+
+    def fade(self, keep: float) -> None:
+        for counts in self.counts.values():
+            counts *= keep
+        for seen, expected in self._groups.values():
+            seen *= keep
+            expected *= keep
+        self._style = self.prior.style + keep * (self._style - self.prior.style)
+        self.bluff, self.loose = style_means(self._style)
+
+
+class _Style(RateBeliefs):
+    """The same rates with another way of choosing hands."""
+
+    def __init__(self, beliefs: RateBeliefs, bluff: float, loose: float):
+        self.rates, self.bluff, self.loose = beliefs.rates, bluff, loose
+
+
+def style_likelihood(beliefs: RateBeliefs, record: HandRecord) -> np.ndarray:
+    """The log chance of the shown cards for each (bluff, loose) pair."""
+    return np.array([[
+        math.log(shown_chance(follow(_Style(beliefs, bluff, loose), record.history,
+                                     record.button, record.seat, record.hole)[0], record.shown))
+        for loose in LOOSENESS] for bluff in LOOSENESS])
+
+
+def _step(strengths, cut) -> np.ndarray:
+    """Close to 0 below `cut` and close to 1 above it."""
+    return 1 / (1 + np.exp(np.clip((cut - strengths) / 0.02, -50, 50)))
+
+
+class StrengthModel(Beliefs):
+    """A belief over simple rules: raise above one strength, fold below another.
+
+    The fold limit may rise with the price of calling. Part of the time the player raises, or
+    folds and calls, without regard to the cards. Every combination of the values below is a
+    candidate, weighted by how well it explains what was seen. Strength is the share of possible
+    hands this one is better than, as in `BoardTable`.
+    """
+
+    RAISE_ABOVE = (0.5, 0.6, 0.7, 0.8, 0.87, 0.93, 0.97, 1.2)
+    RANDOM_RAISES = (0.01, 0.1, 0.25, 0.45)
+    FOLD_BELOW = (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+    PRICE_EFFECT = (0.0, 0.3, 0.6)
+    RANDOM_FOLDS = (0.02, 0.2, 0.5)  # and as many random calls
+
+    def __init__(self, settings: LearningSettings = LearningSettings()):
+        self.settings = settings
+        self._middle = (np.arange(BINS) + 0.5) / BINS
+        self._raising = np.array([random + (1 - random) * _step(self._middle, cut)
+                                  for cut in self.RAISE_ABOVE for random in self.RANDOM_RAISES])
+        self._fold_rules = [(cut, slope, random) for cut in self.FOLD_BELOW
+                            for slope in self.PRICE_EFFECT for random in self.RANDOM_FOLDS]
+        self._folding = {}
+        # Log weights: raise rules without a bet to call, and raise x fold rules with one.
+        self._free = np.zeros(len(self._raising))
+        self._facing = np.zeros((len(self._raising), len(self._fold_rules)))
+        self.seen = dict.fromkeys(GROUPS, 0.0)
+        self._cache = {}
+
+    def evidence(self, situation: str) -> float:
+        return self.settings.strength_share * self.seen[group(situation)]
+
+    def _fold_table(self, cost: float) -> np.ndarray:
+        """The chance that each fold rule folds each strength, if it does not raise."""
+        if cost not in self._folding:
+            self._folding[cost] = np.array([
+                random / 2 + (1 - random) * (1 - _step(self._middle, cut + slope * cost))
+                for cut, slope, random in self._fold_rules])
+        return self._folding[cost]
+
+    def _by_strength(self, situation: str, cost: float) -> np.ndarray:
+        """The three chances for each step of strength, averaged over the rules."""
+        key = legal_mask(situation).tobytes(), cost
+        if key not in self._cache:
+            free, can_raise = " free" in situation, "all-in" not in situation
+            rules = _softmax(self._free if free else self._facing)
+            raise_rules = rules if free else rules.sum(axis=1)
+            up = raise_rules @ self._raising if can_raise else np.zeros(BINS)
+            if free:
+                fold = np.zeros(BINS)
+            elif can_raise:
+                fold = np.einsum("rf,rs,fs->s", rules, 1 - self._raising,
+                                 self._fold_table(cost), optimize=True)
+            else:
+                fold = rules.sum(axis=0) @ self._fold_table(cost)
+            self._cache[key] = np.stack([fold, 1 - fold - up, up], axis=1)
+        return self._cache[key]
+
+    def chances(self, state, seat, weights, table):
+        return self._by_strength(state.situation(seat), _rounded_price(state, seat))[
+            _bins(table)]
+
+    def learn(self, record: HandRecord, decisions) -> None:
+        for state, weights, action, _ in decisions:
+            situation = state.situation(1 - record.seat)
+            bins = _bins(board_table(state.board))
+            if record.shown is not None:  # now the hand is known, not just its likely range
+                strengths = np.zeros(BINS)
+                strengths[bins[combo_index(record.shown)]] = 1
+            else:
+                strengths = np.bincount(bins, weights=weights, minlength=BINS)
+            self._learn_action(situation, _rounded_price(state, 1 - record.seat), action,
+                               strengths)
+            self.seen[group(situation)] += 1
+        self._cache = {}
+
+    def _learn_action(self, situation, cost, action, strengths) -> None:
+        can_raise = "all-in" not in situation
+        raising = self._raising if can_raise else np.zeros_like(self._raising)
+        if " free" in situation:
+            up = raising @ strengths
+            self._free += np.log(up if action == RAISE_ else 1 - up)
+        elif action == RAISE_:
+            self._facing += np.log(raising @ strengths)[:, None]
+        else:
+            folding = self._fold_table(cost)
+            chosen = folding if action == FOLD_ else 1 - folding
+            self._facing += np.log(((1 - raising) * strengths) @ chosen.T)
+
+    def fade(self, keep: float) -> None:
+        self._free *= keep
+        self._facing *= keep
+        self._free -= self._free.max()
+        self._facing -= self._facing.max()
+        for name in self.seen:
+            self.seen[name] *= keep
+        self._cache = {}
+
+
+def _bins(table: BoardTable) -> np.ndarray:
+    return np.minimum((table.strength * BINS).astype(int), BINS - 1)
+
+
+def _rounded_price(state: PublicState, seat: int) -> float:
+    return round(20 * price(state, seat)) / 20
+
+
+class OpponentModel(Beliefs):
+    """The learned models of one opponent, and how far they can be trusted."""
+
+    def __init__(self, prior: Prior, settings: LearningSettings = LearningSettings()):
+        self.prior, self.settings = prior, settings
+        self.models = {"habits": HabitModel(prior, settings), "strength": StrengthModel(settings)}
+        # How much better than the prior each model has predicted lately, in nats.
+        self.gains = dict.fromkeys(self.models, 0.0)
+        self.hands = 0
+        self.resets = 0
+
+    @property
+    def best(self) -> str:
+        return max(self.gains, key=self.gains.get)
+
+    @property
+    def trust(self) -> float:
+        """0 to 1: whether the better model has predicted this opponent better than the prior."""
+        return min(1.0, max(0.0, self.gains[self.best] / self.settings.trust_needed))
+
+    def chances(self, state, seat, weights, table):
+        return self.models[self.best].chances(state, seat, weights, table)
+
+    def evidence(self, situation: str) -> float:
+        return self.models[self.best].evidence(situation)
+
+    def learn(self, record: HandRecord) -> None:
+        """Take in one finished hand."""
+        self.hands += 1
+        usual = _scores(self.prior, record)[0]
+        for name, model in self.models.items():
+            model.fade(math.exp(-1 / self.settings.memory_hands))
+            # Judge the prediction first, and only then learn from the hand.
+            scores, decisions = _scores(model, record)
+            self._judge(name, scores - usual)
+            model.learn(record, decisions)
+
+    def _judge(self, name: str, gains: np.ndarray) -> None:
+        for gain in gains:
+            self.gains[name] = (self.gains[name] * math.exp(-1 / self.settings.trust_memory)
+                                + float(gain))
+        if self.gains[name] < -self.settings.surprise:
+            # The opponent does not play as learned, or no longer does: mostly start again.
+            self.models[name].fade(0.1)
+            self.gains[name] = 0.0
+            self.resets += 1
+
+
+def _scores(beliefs: Beliefs, record: HandRecord):
+    """The log chance of each of the opponent's actions and of any shown cards."""
+    weights, decisions = follow(beliefs, record.history, record.button, record.seat, record.hole)
+    chances = [chance for *_, chance in decisions]
+    if record.shown is not None:
+        chances.append(shown_chance(weights, record.shown))
+    return np.log(chances), decisions
+
+
+def _softmax(values: np.ndarray) -> np.ndarray:
+    weights = np.exp(values - values.max())
+    return weights / weights.sum()
