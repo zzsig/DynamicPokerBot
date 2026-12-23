@@ -10,7 +10,7 @@ from pokerbot import solver
 from pokerbot.boards import board_table
 from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.solver import (
-    ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, Sizes, Solution, build,
+    ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, Habits, Sizes, Solution, build,
 )
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
@@ -302,6 +302,48 @@ def test_the_bot_makes_the_most_of_habits_on_the_river_to_come():
         pairs += sum(not set(COMBOS[j]) & set(COMBOS[i]) for j in np.flatnonzero(theirs))
     assert total / pairs > 3000
     assert solution.value(0) == pytest.approx(total / pairs, rel=0.01)
+
+
+def test_a_player_plans_for_their_own_later_habits():
+    # Seat 0 has the best hand. After a check, seat 1 always goes all in, but then seat 0 folds
+    # 42% of the time by habit: 0.42 * -1,000 + 0.58 * 10,000 = 5,380. Going all in is called half
+    # of the time by habit, and otherwise folded to: 0.5 * 10,000 + 0.5 * 1,000 = 5,500.
+    ranges = [only(("AcAd", 1)), only(("KcQd", 1))]
+    situation = ("Ah", "Kh", "8c", "5d", "2s"), build(1000, 0, CHECK_ONLY), ranges, 2000
+    habit_of = {(): (0, 0), (CALL_MOVE, 9000): (0.42, 0), (CALL_MOVE,): (1, 1), (9000,): (0.5, 1)}
+
+    def ask(node, before, chances, strength):
+        share, move = habit_of[node.path]
+        habit = np.zeros_like(chances)
+        habit[move] = 1
+        return share, habit
+
+    first, second = (Solution(*situation).habits(player, ask) for player in (0, 1))
+    solution = Solution(*situation, habits=Habits(
+        first.shares + second.shares, first.table + second.table, None))
+    assert solution.strategy(())[number("AcAd"), 1] == pytest.approx(1, abs=0.02)
+    assert solution.value(0) == pytest.approx(5500, abs=50)
+
+
+def test_every_river_card_has_its_own_habits():
+    # Seat 0 can only win by bluffing the river. Seat 1 folds on spades and calls on the rest.
+    ranges = [only(("4c3d", 1)), only(("AcAd", 1))]
+    situation = TURN, build(500, 0, CHECK_ONLY, CHECK_ONLY), ranges, 200, 48
+    rivers = [card for card in DECK if card not in TURN]
+
+    def ask(node, before, chances, strength):
+        habit = np.zeros_like(chances)
+        habit[node.moves.index(CALL_MOVE)] = 1
+        if before is not None and FOLD_MOVE in node.moves:
+            spades = [card[1] == "s" for card in rivers]
+            habit[:, spades] = 0
+            habit[node.moves.index(FOLD_MOVE), spades] = 1
+        return 1.0, habit
+
+    habits = Solution(*situation, keep_rivers=True).habits(1, ask)
+    solution = Solution(*situation, keep_rivers=True, habits=habits)
+    # 12 of the 44 cards that can come are spades.
+    assert solution.value(0) == pytest.approx(500 * (12 - 32) / 44, abs=15)
 
 
 def test_no_habits_change_nothing():

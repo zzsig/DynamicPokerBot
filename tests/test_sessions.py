@@ -663,3 +663,24 @@ def test_the_current_folder_has_a_name_too(tmp_path, monkeypatch):
     args = Namespace(trained=Path("."), gaps="nearest", solve=True)
     assert cli.strategy_label(args) == "trained-ours-solve"
     assert cli.strategy_label(args, solve=False) == "trained-ours"
+
+
+def test_slow_players_only_play_when_asked_for(stub_strategy, monkeypatch):
+    class Stop(Exception):
+        pass
+
+    chosen = []
+
+    def compare(setup, opponents, players, *rest):
+        chosen.append(list(players))
+        raise Stop
+
+    monkeypatch.setattr(sessions, "compare", compare)
+    monkeypatch.setattr(sessions, "make_strategy", lambda args: stub_strategy)
+    monkeypatch.setattr(sessions, "load_prior", lambda *args: Prior({}, np.zeros((4, 4))))
+    monkeypatch.setattr(sessions, "train", lambda model, *args: model)
+    for extra in ([], ["--players", "adapting", "exploiting"]):
+        monkeypatch.setattr("sys.argv", ["sessions", "--opponent", "maniac", "--workers", "1", *extra])
+        with pytest.raises(Stop):
+            sessions.main()
+    assert chosen == [["baseline", "adapting", "average-model"], ["adapting", "exploiting"]]

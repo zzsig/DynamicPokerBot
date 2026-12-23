@@ -9,6 +9,7 @@ import pytest
 
 from conftest import StubStrategy
 from pokerbot import late
+from pokerbot.boards import combo_index
 from pokerbot.cards import COMBOS
 from pokerbot.opponent_model import LOOSENESS, Prior
 from pokerbot.opponents import GtoBot
@@ -93,6 +94,19 @@ def test_the_opponent_gets_cards_that_fit_their_betting():
         rivers.add(deal.runout[4])
         assert len({*deal.holes[0], *deal.holes[1], *deal.runout}) == 9
     assert len(rivers) > 20
+
+
+def test_likelier_cards_come_more_often():
+    observer = late.Observer(late.KnownStrategy(GtoBot(StubStrategy())))
+    hand = play(*TO_TURN)
+    observer.watch(hand)
+    often, seldom = (combo_index(hole) for hole in (("Qd", "Qs"), ("3c", "8d")))
+    observer.weights[:] = 0
+    observer.weights[[often, seldom]] = 9, 1
+    rng = Random(2)
+    drawn = [observer.another_deal(hand, rng).holes[1] for _ in range(400)]
+    assert drawn.count(COMBOS[often]) / 400 == pytest.approx(0.9, abs=0.05)
+    assert set(drawn) == {COMBOS[often], COMBOS[seldom]}
 
 
 def test_a_showdown_counts_as_the_average_over_the_opponents_hands():
@@ -200,6 +214,16 @@ def test_the_attacker_faces_a_misled_bot_and_plain_solving(prior, monkeypatch):
     assert misled.reading.model.hands == 20  # it learned, and then stopped
     again = late.attack_session(StubStrategy(), prior, "folds", 20, 3, 1, 1, solving=QUICK)
     assert (again != results).any()
+
+
+def test_every_session_attacks_new_hands(prior, monkeypatch):
+    played = []
+    monkeypatch.setattr(late, "attack_hand", lambda attacker, seed, number: (
+        played.append((type(attacker.strategy).__name__, number)), 0.0)[1])
+    for index in range(3):
+        late.attack_session(StubStrategy(), prior, "folds", 1, 4, 1, index, solving=QUICK)
+    for target in ("SearchStrategy", "ExploitStrategy"):
+        assert [number for name, number in played if name == target] == list(range(12))
 
 
 def test_the_attack_report_shows_the_cost():

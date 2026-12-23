@@ -29,7 +29,7 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, stored, stored
+from pokerbot.calibrate import load_prior, stored
 from pokerbot.cards import DECK
 from pokerbot.cli import (
     add_strategy_options, check_file, check_strategy, commit, make_strategy, strategy_details,
