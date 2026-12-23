@@ -11,7 +11,7 @@ import pytest
 from conftest import StubStrategy
 from pokerbot import calibrate, cli, sessions
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
-from pokerbot.opponent_model import LearningSettings, Prior
+from pokerbot.opponent_model import LearningSettings, OpponentModel, Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.practice import (
     CONFIRM, HELD_OUT, OPENINGS, PRACTICE, RETUNED, TUNING, LeakyBot, SwitchingBot)
@@ -196,9 +196,6 @@ def test_the_average_model_learns_from_every_tuning_opponent(monkeypatch, setup)
     fixed, adapting = (sessions.PLAYERS[name](setup) for name in ("average-model", "adapting"))
     assert not fixed.learning and fixed.model.hands == 12 and fixed.model is not setup.average
     assert adapting.learning and adapting.model.hands == 0
-    candidate = sessions.PLAYERS["opens-more"](setup)
-    assert candidate.settings.opens_more and not adapting.settings.opens_more
-    assert candidate.learning and candidate.model.hands == 0
 
 
 def test_rotation_deals_one_hand_to_each_in_turn():
@@ -293,7 +290,7 @@ def test_report_names_every_comparison(setup):
     setup.train_average_model()
     text = report(compare(setup, ["maniac"], EVERYONE, 2, 1))
     for line in ("adapting over baseline", "adapting over average-model",
-                 "opens-more over adapting", "candidate over baseline", "candidate over adapting",
+                 "candidate over baseline", "candidate over adapting",
                  "average-model over baseline", "second half", "quarter"):
         assert line in text
     assert "over baseline" not in report(compare(setup, ["maniac"], ["baseline"], 2, 1))
@@ -393,15 +390,15 @@ def test_the_average_model_is_trained_without_solving(stub_strategy, monkeypatch
 
 
 def test_candidate_settings():
-    adapt, learning = changed_settings(["cap=0.6", "opens_more=true", "trust_needed=5"])
-    assert adapt == AdaptSettings(cap=0.6, opens_more=True)
+    adapt, learning = changed_settings(["cap=0.6", "trust_needed=5"])
+    assert adapt == AdaptSettings(cap=0.6)
     assert learning == LearningSettings(trust_needed=5.0)
-    assert changed_settings(["opens_more=false"]) == (AdaptSettings(), LearningSettings())
+    assert changed_settings([]) == (AdaptSettings(), LearningSettings())
 
 
 @pytest.mark.parametrize("change, message", [
     ("cup=1", "unknown settings: cup"), ("cap=much", "much"), ("cap", "convert"),
-    ("opens_more=1", "true or false"), ("cap=1.5", "0 to 1"), ("cap=nan", "0 to 1"),
+    ("cap=1.5", "0 to 1"), ("cap=nan", "0 to 1"),
     ("cap=-0.1", "0 to 1")])
 def test_bad_candidate_settings(change, message):
     with pytest.raises(ValueError, match=message):
@@ -593,6 +590,45 @@ def test_players_saved_apart_are_reported_together(setup, tmp_path):
                   compare(setup, ["maniac", "traps"], ["candidate"], 3, 1))
     with pytest.raises(ValueError, match="number of sessions"):
         sessions.load_together([first, tmp_path / "longer"])
+
+
+@pytest.mark.parametrize("key", ["strategy_sha256", "seed", "hands", "learn_first",
+                                 "opponents_from", "solve", "gaps"])
+def test_results_that_differ_in_anything_are_not_compared(setup, tmp_path, key):
+    for name, player in (("first", "adapting"), ("second", "candidate")):
+        sessions.save(tmp_path / name, setup, compare(setup, ["maniac"], [player], 2, 1),
+                      opponents_from="own", solve=False, gaps="nearest")
+    paths = [tmp_path / "first", tmp_path / "second"]
+    sessions.load_together(paths)
+    saved = json.loads(paths[1].read_text())
+    saved[key] = 8 if key == "hands" else "another"
+    paths[1].write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match=f"same cards.*: {key}"):
+        sessions.load_together(paths)
+
+
+def test_results_from_different_code_give_a_warning(setup, tmp_path, capsys):
+    for name, player in (("first", "adapting"), ("second", "candidate")):
+        sessions.save(tmp_path / name, setup, compare(setup, ["maniac"], [player], 2, 1))
+    paths = [tmp_path / "first", tmp_path / "second"]
+    sessions.load_together(paths)
+    assert not capsys.readouterr().err
+    paths[1].write_text(json.dumps(json.loads(paths[1].read_text()) | {"commit": "older"}))
+    sessions.load_together(paths)
+    assert "different code" in capsys.readouterr().err
+
+
+def test_learning_first_uses_other_cards_on_each_side_and_spares_fixed_models(
+        setup, monkeypatch):
+    seeds, made = [], []
+    real, average = sessions.train, sessions.PLAYERS["average-model"]
+    monkeypatch.setattr(sessions, "train", lambda *args: seeds.append(args[-1]) or real(*args))
+    monkeypatch.setitem(sessions.PLAYERS, "average-model",
+                        lambda s: made.append(average(s)) or made[-1])
+    setup = replace(setup, average=OpponentModel(setup.prior), learn_first=6)
+    setup.session("average-model", "maniac", 0)
+    assert len(set(seeds)) == 2
+    assert [bot.model.hands for bot in made] == [0, 0]
 
 
 def test_learn_first_option(command, tmp_path, capsys):

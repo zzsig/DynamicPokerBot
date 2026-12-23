@@ -1,13 +1,12 @@
 """Measure the adapting bot over whole sessions, where it can learn from hand to hand.
 
-`python -m pokerbot.sessions --set tuning` compares four players on the same cards:
+`python -m pokerbot.sessions --set tuning` compares three players on the same cards:
 
 - baseline: the near-GTO strategy, which never changes.
 - adapting: starts knowing nothing about the opponent and learns during the session.
-- opens-more: adapting, but the button may also open more hands than the baseline.
 - average-model: does not learn; uses one model of all the tuning opponents together.
 
-`--try cap=0.6 worthwhile=100` adds a fifth, candidate: adapting, with those settings changed.
+`--try cap=0.6 worthwhile=100` adds a fourth, candidate: adapting, with those settings changed.
 
 The opponents that play a strategy with a fault use the bot's own stored strategy. To compare bots
 that play different strategies, give them the same opponents with `--opponents-from published`.
@@ -21,6 +20,7 @@ import argparse
 import copy
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from random import Random
@@ -49,8 +49,6 @@ PLAYERS = {
     "adapting": lambda s: AdaptiveBot.fresh(s.strategy, s.prior, s.adapt, s.learning),
     "average-model": lambda s: AdaptiveBot(s.strategy, copy.deepcopy(s.average), s.adapt,
                                            learning=False),
-    "opens-more": lambda s: AdaptiveBot.fresh(s.strategy, s.prior,
-                                              replace(s.adapt, opens_more=True), s.learning),
     "candidate": lambda s: AdaptiveBot.fresh(s.strategy, s.prior, *s.candidate),
 }
 
@@ -106,7 +104,8 @@ class Setup:
     # never solve, which would be slow.
     opponent_strategy: object = None
     # Deals played before each session on the stored strategy, which is quick, and not counted. A
-    # bot that solves can then start its slow deals with something learned.
+    # bot that solves can then start its slow deals with something learned. The bot plays them with
+    # the normal `AdaptSettings`, also when it is a candidate with others.
     learn_first: int = 0
 
     def __post_init__(self):
@@ -239,9 +238,8 @@ def report(results: dict) -> str:
 
 def _pairs(players) -> list[tuple[str, str]]:
     """Every comparison worth reporting: adapting with all, and the others with the baseline."""
-    pairs = [("adapting", over) for over in ("baseline", "average-model")]
-    pairs += [("average-model", "baseline"), ("opens-more", "baseline"),
-              ("opens-more", "adapting"), ("candidate", "baseline"), ("candidate", "adapting")]
+    pairs = [("adapting", "baseline"), ("adapting", "average-model"),
+             ("average-model", "baseline"), ("candidate", "baseline"), ("candidate", "adapting")]
     return [(player, over) for player, over in pairs if player in players and over in players]
 
 
@@ -268,8 +266,13 @@ def load(path: Path) -> dict:
 
 def load_together(paths) -> dict:
     """Saved results of different players on the same cards, as if they had been one run."""
-    alike = ("strategy_sha256", "seed", "hands", "learn_first", "opponents_from", "solve")
+    alike = ("strategy_sha256", "seed", "hands", "learn_first", "opponents_from", "solve",
+             "gaps")
     details = [json.loads(path.read_text()) for path in paths]
+    commits = {detail["commit"] for detail in details}
+    if len(commits) > 1:
+        print(f"Warning: these results come from different code: {', '.join(map(str, commits))}",
+              file=sys.stderr)
     results = load(paths[0])
     for path, detail in zip(paths[1:], details[1:]):
         more = load(path)
@@ -296,13 +299,7 @@ def changed_settings(changes) -> tuple[AdaptSettings, LearningSettings]:
         mine = {}
         for field in fields(normal):
             if field.name in changes:
-                text = changes.pop(field.name)
-                if isinstance(getattr(normal, field.name), bool):
-                    if text not in ("true", "false"):
-                        raise ValueError(f"{field.name} must be true or false")
-                    mine[field.name] = text == "true"
-                else:
-                    mine[field.name] = type(getattr(normal, field.name))(text)
+                mine[field.name] = float(changes.pop(field.name))
         result.append(replace(normal, **mine))
     if changes:
         raise ValueError(f"unknown settings: {', '.join(changes)}")

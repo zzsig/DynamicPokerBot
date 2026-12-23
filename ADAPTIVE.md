@@ -302,7 +302,8 @@ clearly worse than the baseline there. The leaky average is also shown without i
 - **Near-GTO players:** the gain is real but small. Without the best opponent it is +4.4 ± 3.6.
 - **Reading the opponent:** the condition set before the run is met. But the average model did
   5.8 ± 6.8 worse than the baseline on the leaky opponents, so the +11.8 over it overstates what
-  reading is worth. The figure to quote for near-GTO players is +6.0 ± 3.9 over the baseline.
+  reading is worth. The figure for near-GTO players is +6.0 ± 3.9 over the baseline, but run D did not
+  repeat it.
 - **Simple players:** nearly all of the large gains still come from opponents with rules of their own.
 
 ## Plan for run D: opening more hands
@@ -322,6 +323,37 @@ deals each, seed 2033. The candidate becomes the bot's normal play only if it me
 3. Against `leaky-reraises-first` and `reraiser` the best estimate of that gain is above -10.
 4. Against `itself`, the range of that gain does not lie wholly below -1 bb/100.
 
+## Results of run D
+
+**Opening more hands won nothing, so the rule stays.** `opens-more` missed mark 1: its average gain over
+the adapting bot was -0.4 ± 0.9. It met the other three. The setting was removed again. Commit c94bd72,
+seed 2033, in bb/100. Each cell compares the same 40,000 hands.
+
+| Opponent | Baseline | Adapting | Adapting over baseline | Opens-more over adapting |
+| --- | --- | --- | --- | --- |
+| leaky-folds-first | +24.8 | +24.8 | -0.1 ± 5.5 | -4.9 ± 4.2 |
+| leaky-reraises-first | +30.4 | +23.6 | -6.8 ± 7.4 | +1.3 ± 4.0 |
+| leaky-calls-first | +20.6 | +17.4 | -3.1 ± 9.5 | +1.2 ± 3.9 |
+| leaky-folds-flop | +38.3 | +39.9 | +1.5 ± 3.0 | -0.9 ± 1.4 |
+| leaky-raises-flop | +9.9 | +7.8 | -2.1 ± 3.3 | -0.1 ± 1.4 |
+| leaky-calls-late | +32.2 | +29.2 | -3.0 ± 4.7 | -0.5 ± 2.0 |
+| nit | +22.3 | +34.4 | +12.1 ± 3.6 | +1.9 ± 1.6 |
+| sticky | -56.3 | +81.7 | +138.0 ± 11.0 | +0.5 ± 0.9 |
+| reraiser | +48.0 | +67.8 | +19.8 ± 9.1 | -0.9 ± 3.2 |
+| half-bluffer | +26.2 | +30.5 | +4.3 ± 4.1 | -1.9 ± 2.2 |
+| itself | +5.1 | +4.1 | -1.0 ± 3.2 | -0.1 ± 1.2 |
+
+| Average | Adapting over baseline | Opens-more over adapting |
+| --- | --- | --- |
+| **6 leaky opponents** | -2.3 ± 3.3 | -0.7 ± 1.4 |
+| 4 with rules of their own | +43.6 ± 3.6 | -0.1 ± 1.2 |
+| all 10 | +16.1 ± 2.5 | -0.4 ± 0.9 |
+
+**This weakens the result of run C.** There, adapting gained +6.0 ± 3.9 on seven near-GTO players with one
+leak. Here it gained nothing on six others, whose leaks are on one or two streets only. Over all
+thirteen that is about +2.2 ± 2.6, so a gain on near-GTO players is not shown. The large gains on
+players with simple rules of their own appear again.
+
 ## Plan for run E: misleading the bot on purpose
 
 Written before the run, and changed once after the reviewer's comments, also before the run.
@@ -334,7 +366,7 @@ by now. The bot keeps learning. A fourth attacker shows no false habit and attac
 
 Each of the four attacks on every street and from the turn on, in 10 sessions of 300 deals, seed 2034.
 That is 6,000 hands against the adapting bot and the same 6,000 against the baseline. The bot is
-the one that run D leaves as normal: if opening more hands passes, run E attacks that version.
+the one that run D left as normal, without the extra openings.
 
 A cost is what the attacker wins from the adapting bot, less what it wins from the baseline.
 
@@ -344,6 +376,9 @@ A cost is what the attacker wins from the adapting bot, less what it wins from t
 2. The same average over the whole session, misleading included. It fails in the same way.
 3. The best attack on the adapting bot does not win over 20 bb/100 more over the whole session than
    the best attack on the baseline, by the best estimate.
+
+All six attacks use the same deals, so their costs are averaged within each session first. The range
+then comes from the 10 session averages.
 
 Passing does not make the bot safe. The result must name the largest loss that the ranges leave
 possible. The attacker is not perfect either: it looks one action ahead, and it reads hands that the
@@ -412,6 +447,10 @@ the settings that would be used:
 4. Against `itself`, the range of the gain does not lie wholly below -1 bb/100.
 5. New settings also need an average gain over the present ones, over all ten, that is above zero with
    95% confidence. Otherwise the present settings stay.
+
+Run D found no gain on near-GTO players with the present settings, so mark 1 may well be missed. If it
+is, the result is reported as "no gain shown on near-GTO players" and goes to Zachary. Nothing is
+then tuned further on these ten opponents.
 
 **With solving.** If the strongest strategy uses solving, the final settings then play the same
 opponents with `--solve`, 10 sessions of 50 deals each, seed 2036. Before each session the bot learns
