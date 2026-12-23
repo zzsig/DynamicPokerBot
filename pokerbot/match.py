@@ -98,12 +98,19 @@ def run_parallel(job, count: int, workers: int) -> list:
         return pool.map(_run, range(count), chunksize=max(1, min(64, count // (4 * workers))))
 
 
-def play_match(bot, opponent, deals: int, seed: int = 1, workers: int = 1):
-    """The bot's `Result`, and how often its decisions came from each source, by street."""
+@dataclass(frozen=True)
+class Match:
+    result: Result
+    sources: Counter  # how often the bot's decisions came from each source, by street
+    samples: list[float]  # the bot's average winnings per hand in each deal, in chips
+
+
+def play_match(bot, opponent, deals: int, seed: int = 1, workers: int = 1) -> Match:
     def job(index):
         bot.sources = Counter()
         return play_deal(bot, opponent, seed, index), bot.sources
 
     played = run_parallel(job, deals, workers)
     sources = sum((counts for _, counts in played), Counter())
-    return summarize([value for value, _ in played], hands_per_sample=2), sources
+    samples = [value for value, _ in played]
+    return Match(summarize(samples, hands_per_sample=2), sources, samples)

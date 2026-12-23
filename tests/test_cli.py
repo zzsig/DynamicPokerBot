@@ -1,3 +1,4 @@
+import json
 import sys
 from collections import Counter
 
@@ -23,6 +24,19 @@ def run(monkeypatch, capsys):
 def test_match_against_everyone(run):
     output = run("match", "--hands", "8", "--workers", "1")
     assert all(name in output for name in [*cli.OPPONENTS, "itself"])
+
+
+def test_saved_results_can_be_recomputed(run, tmp_path):
+    from pokerbot.match import summarize
+
+    common = ["--hands", "8", "--seed", "5", "--workers", "1", "--save", str(tmp_path)]
+    run("match", "--opponent", "maniac", *common)
+    run("attack", *common)
+    for name in ("match-maniac", "attack-from-preflop"):
+        saved = json.loads((tmp_path / f"{name}.json").read_text())
+        result = summarize(saved["chips_per_hand_by_pair"], 2)
+        assert (saved["big_blinds_per_100"], saved["margin_95"]) == (result.rate, result.margin)
+        assert (saved["hands"], saved["seed"]) == (8, 5)
 
 
 def test_attack(run):

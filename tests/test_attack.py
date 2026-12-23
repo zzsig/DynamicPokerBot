@@ -22,7 +22,7 @@ def prepared(strategy, deck, actions, button=0, **options):
 def test_beats_a_player_who_always_folds():
     folder = StubStrategy(strong=(1, 0, 0), weak=(1, 0, 0))
     # It wins the big blind on the button and the small blind otherwise.
-    assert measure(Attacker(folder), 40).rate == pytest.approx(75)
+    assert measure(Attacker(folder), 40)[0].rate == pytest.approx(75)
 
 
 def test_never_bluffs_a_player_who_never_folds():
@@ -118,16 +118,15 @@ def test_attacks_the_real_format(toy):
         assert abs(attack_hand(Attacker(strategy), 1, index)) <= STACK
 
 
-def test_fold_is_chosen_when_it_loses_least():
+def test_folds_a_weak_hand_to_a_raise_only_strong_hands_make():
     honest = StubStrategy(strong=(0, 0, 1), weak=(1, 0, 0))
-    attacker, hand = prepared(honest, "7s 2h As Ad 2c 7d 9h Js 3c", [Action("raise", 5000)], 1)
-    honest.spot = lambda view, spot=honest.spot: _with_size(spot(view), 5000)
+    attacker, hand = prepared(honest, "7s 2h As Ad 2c 7d 9h Js 3c", [Action("raise", 300)], 1)
     assert attacker.act(hand.view(), Random(1)) == FOLD
 
 
-def _with_size(spot, amount):
-    from dataclasses import replace
-
-    if spot.view.min_raise_to is None or spot.view.min_raise_to > amount:
-        return spot
-    return replace(spot, actions=(*spot.actions[:2], Action("raise", amount)))
+def test_finds_a_planted_weakness():
+    """Folding half of all hands to any bet is a far bigger mistake than calling with them."""
+    sticky = StubStrategy(strong=(0, 0.8, 0.2), weak=(0, 1, 0))
+    timid = StubStrategy(strong=(0, 0.8, 0.2), weak=(1, 0, 0))
+    found = [measure(Attacker(bot), 200)[0] for bot in (sticky, timid)]
+    assert found[1].rate - found[1].margin > 0

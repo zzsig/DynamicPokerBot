@@ -36,12 +36,12 @@ def test_summary_of_known_numbers():
 
 
 def test_always_folding_first_loses_the_blinds():
-    result, _ = play_match(Folder(), AllInBot(), 50)
+    result = play_match(Folder(), AllInBot(), 50).result
     assert result.rate == -75 and result.margin == 0
 
 
 def test_identical_players_come_out_exactly_even():
-    result, _ = play_match(AllInBot(), AllInBot(), 30)
+    result = play_match(AllInBot(), AllInBot(), 30).result
     assert result.rate == 0 and result.margin == 0
 
 
@@ -91,7 +91,7 @@ def test_run_parallel_keeps_the_order():
 
 
 def test_sources_are_counted(stub_strategy):
-    _, sources = play_match(GtoBot(stub_strategy), OPPONENTS["always-calls"](), 20, workers=2)
+    sources = play_match(GtoBot(stub_strategy), OPPONENTS["always-calls"](), 20, workers=2).sources
     assert isinstance(sources, Counter) and set(s for _, s in sources) == {"exact"}
     assert sources["preflop", "exact"] >= 40
 

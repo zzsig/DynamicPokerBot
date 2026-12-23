@@ -205,8 +205,12 @@ def attack_hand(attacker: Attacker, seed: int, index: int) -> float:
     return attacker.expected_showdown(hand, seat, board, play)
 
 
-def measure(attacker: Attacker, hands: int, seed: int = 1, workers: int = 1) -> Result:
-    """The attacker's win rate. Pairs of hands, one from each position, are the samples."""
+def measure(attacker: Attacker, hands: int, seed: int = 1,
+            workers: int = 1) -> tuple[Result, list[float]]:
+    """The attacker's win rate, and its average winnings in each pair of hands in chips.
+
+    A pair is one hand from each position.
+    """
     results = run_parallel(lambda i: attack_hand(attacker, seed, i), hands - hands % 2, workers)
     pairs = [math.fsum(pair) / 2 for pair in zip(results[::2], results[1::2])]
-    return summarize(pairs, hands_per_sample=2)
+    return summarize(pairs, hands_per_sample=2), pairs
