@@ -296,6 +296,32 @@ def test_only_the_last_hands_are_listed(game):
     assert [hand["won"] for hand in recent] == game.results[:2:-1]
 
 
+def test_the_adjusted_result_leaves_out_the_board_cards_luck(game):
+    play_hands(game, 40)
+    hands, state = play.read_hands(game.file), game.state()
+    assert state["results"] == [hand.winnings()[YOU] for hand in hands]
+    assert state["adjusted"] == [round(hand.winnings()[YOU] - play.board_luck(hand))
+                                 for hand in hands]
+    assert state["adjusted"] != state["results"]
+    assert state["adjusted_rate"] == play.rate(state["adjusted"])
+
+
+def test_the_adjusted_result_says_nothing_during_a_hand(game):
+    """It uses the bot's cards, so it may only change once the hand is over."""
+    rng = Random(9)
+    before = {"adjusted": [], "adjusted_rate": None}
+    for number in range(1, 41):
+        while not game.hand.finished:
+            state = game.state()
+            for part in ("adjusted", "adjusted_rate"):
+                assert state[part] == before[part]
+            view = game.hand.view()
+            act(game, "fold" if view.to_call and rng.random() < 0.2 else view.passive.kind)
+        before = json.loads(json.dumps(game.state()))
+        assert len(before["adjusted"]) == number
+        game.next_hand(game.number)
+
+
 # Keeping the hands
 
 def test_the_bot_remembers_you_after_a_restart(game, stub_strategy, file):
@@ -305,7 +331,7 @@ def test_the_bot_remembers_you_after_a_restart(game, stub_strategy, file):
     assert len(before["results"]) == 26 and again.number == 27 and again.hand.button == YOU
     for part in ("trust", "model", "hands", "resets"):
         assert after["read"][part] == before["read"][part]
-    for part in ("results", "recent", "habits", "rate"):
+    for part in ("results", "adjusted", "recent", "habits", "rate", "adjusted_rate"):
         assert after[part] == before[part]
     for name, model in game.bot.model.models["habits"].counts.items():
         assert np.array_equal(model, again.bot.model.models["habits"].counts[name])
@@ -337,7 +363,8 @@ def test_starting_over_keeps_the_old_hands_in_another_file(game, file):
     act(game, "fold")
     saved = file.read_text()
     game.start_over()
-    assert (game.number, game.results, game.recent, game.bot.model.hands) == (1, [], [], 0)
+    assert (game.number, game.results, game.adjusted, game.recent) == (1, [], [], [])
+    assert game.bot.model.hands == 0
     assert not game.habits and not file.exists()
     (old,) = file.parent.iterdir()
     assert old.read_text() == saved

@@ -23,6 +23,7 @@ from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior, prior_path
 from pokerbot.cards import hand_value
+from pokerbot.luck import board_luck
 from pokerbot.match import summarize
 from pokerbot.opponent_model import group
 from pokerbot.public import FOLD_, KIND, RAISE_, PublicState, walk
@@ -74,6 +75,7 @@ class Game:
     def _clear(self):
         self.bot = AdaptiveBot.fresh(self.strategy, self.prior)
         self.results: list[int] = []  # your chips won in each hand
+        self.adjusted: list[int] = []  # the same without the luck of the board cards
         self.recent: list[dict] = []
         self.moves = deque(maxlen=RECENT_DECISIONS)  # from finished hands since the start
         # For each (street, group of situations): decisions, your actions, the usual actions.
@@ -147,6 +149,7 @@ class Game:
         """Add a finished hand to the results, and let the bot learn from it."""
         self.bot.hand_over(record_hand(hand, BOT))
         self.results.append(hand.winnings()[YOU])
+        self.adjusted.append(round(self.results[-1] - board_luck(hand)))
         shown = hand.folded is None
         self.recent = [*self.recent, {
             "number": len(self.results), "cards": hand.holes[YOU], "board": hand.board,
@@ -177,7 +180,9 @@ class Game:
             "made": [made_hand(hole + hand.board) for hole in hand.holes]
                     if hand.finished and hand.folded is None else None,
             "choices": [describe_choice(choice) for choice in self.choices] if shown else [],
-            "results": self.results, "rate": rate(self.results), "recent": self.recent[::-1],
+            "results": self.results, "rate": rate(self.results),
+            "adjusted": self.adjusted, "adjusted_rate": rate(self.adjusted),
+            "recent": self.recent[::-1],
             "read": self._read(), "habits": self._habit_rows(),
         }
 
