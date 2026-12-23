@@ -34,6 +34,9 @@ from pokerbot.table import BOARD_SIZE
 REPOSITORY = "dberweger2017/deepcfr-texas-no-limit-holdem-6-players"
 RELEASE = "v0.5.3"
 COMMIT = "74f1be71c1b0f4851dac5e701862e22a1290da23"
+# Of the project's files, names included. GitHub may pack the same files differently another day,
+# so the archive itself is not a safe thing to check.
+SOURCE_SHA256 = "93da78697e7ca05568a3ecdfa17d897f8d67ebeb1e7f8697941042f509369792"
 SCHEMA = "hu100-native-reopening-ordered-history-equity-k50-menu-v2"
 ENTRIES = 97_290_578
 _MODEL = "O5B-HU100-K50-menu-v2-frozen-average-seed-2026100601.jsonl.gz"
@@ -82,9 +85,25 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def folder_sha256(folder: Path) -> str:
+    """One hash for all files in a folder, leaving out what Python adds when it runs them."""
+    digest = hashlib.sha256()
+    names = {path.relative_to(folder).as_posix(): path for path in folder.rglob("*")
+             if path.is_file() and "__pycache__" not in path.parts}
+    for name, path in sorted(names.items()):
+        digest.update(f"{file_sha256(path)}  {name}\n".encode())
+    return digest.hexdigest()
+
+
+def check_source(folder: Path) -> None:
+    if folder_sha256(folder) != SOURCE_SHA256:
+        raise ValueError(f"{folder} does not match the published code. Delete it and try again.")
+
+
 def fetch_source(data: Path) -> None:
     target = source_dir(data)
     if target.is_dir():
+        check_source(target)
         return
     url = f"https://codeload.github.com/{REPOSITORY}/tar.gz/{COMMIT}"
     with urllib.request.urlopen(url) as response:
@@ -93,6 +112,7 @@ def fetch_source(data: Path) -> None:
     shutil.rmtree(temporary, ignore_errors=True)
     archive.extractall(temporary, filter="data")
     (unpacked,) = temporary.iterdir()
+    check_source(unpacked)
     unpacked.rename(target)
     temporary.rmdir()
 
@@ -142,19 +162,21 @@ def _blocks(stream, room: Semaphore, stopped: Event):
 
 
 def _parse(block: bytes):
-    """Rows of (key, action names, probabilities, total weight, visits) as packed arrays."""
-    keys, sizes, probabilities, states, visits = bytearray(), [], [], bytearray(), []
+    """Rows of (key, action names, probabilities, total weight, visits) as packed arrays.
+
+    The visits are not kept, because nothing uses them.
+    """
+    keys, sizes, probabilities, states = bytearray(), [], [], bytearray()
     menu_ids: dict[tuple, int] = {}
     menus = bytearray()
     for line in block.splitlines():
-        key, names, row, total, visited = orjson.loads(line)
+        key, names, row, total, _ = orjson.loads(line)
         if len(key) != 32 or len(names) != len(row) or not names:
             raise ValueError("Malformed strategy row")
         keys += bytes.fromhex(key)
         menus.append(menu_ids.setdefault(tuple(names), len(menu_ids)))
         sizes.append(len(names))
         probabilities += row
-        visits.append(visited)
         # A row that is still exactly uniform was visited but never learned anything.
         states.append(ZERO_MASS if not total else UNIFORM if min(row) == max(row) else LEARNED)
     values = np.array(probabilities, dtype="<f4")
@@ -162,7 +184,7 @@ def _parse(block: bytes):
     starts = (np.cumsum(sizes) - sizes).astype(np.int64)
     if values.min() < 0 or np.abs(np.add.reduceat(values.astype("f8"), starts) - 1).max() > 1e-5:
         raise ValueError("A strategy row does not add up to 1")
-    return bytes(keys), list(menu_ids), bytes(menus), sizes, values, bytes(states), np.array(visits, "<u4")
+    return bytes(keys), list(menu_ids), bytes(menus), sizes, values, bytes(states)
 
 
 def _check_header(line: bytes) -> None:
@@ -187,14 +209,14 @@ def convert(parts, target: Path, workers: int, expected_entries: int) -> dict:
     entries = offset = 0
     last_key = b""
     counts = np.zeros(3, dtype=np.int64)
-    names = ("keys", "menus", "offsets", "probabilities", "states", "visits")
+    names = ("keys", "menus", "offsets", "probabilities", "states")
     files = {name: (target / f"{name}.bin").open("wb") for name in names}
     room, stopped = Semaphore(4 * workers), Event()
     with gzip.open(io.BufferedReader(_Joined(parts), 1 << 20)) as stream, Pool(workers) as pool:
         _check_header(stream.readline())
         reading = _blocks(stream, room, stopped)
         try:
-            for keys, menus, menu, sizes, values, states, visits in pool.imap(_parse, reading):
+            for keys, menus, menu, sizes, values, states in pool.imap(_parse, reading):
                 room.release()
                 last_key = _check_order(keys, last_key)
                 ids = np.array([all_menus.setdefault(m, len(all_menus)) for m in menus], "u1")
@@ -204,7 +226,6 @@ def convert(parts, target: Path, workers: int, expected_entries: int) -> dict:
                 files["offsets"].write(offsets.astype("<u4").tobytes())
                 files["probabilities"].write(values.tobytes())
                 files["states"].write(states)
-                files["visits"].write(visits.tobytes())
                 counts += np.bincount(np.frombuffer(states, dtype="u1"), minlength=3)
                 entries += len(sizes)
                 offset += len(values)
@@ -274,17 +295,17 @@ def prepare(data: Path, workers: int) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Download and prepare the bot's strategy.")
-    parser.add_argument("--data", type=Path, default=data_dir(), help="where to keep it")
+    parser = argparse.ArgumentParser(description="Download and prepare the bot's strategy.",
+                                     epilog="Set POKERBOT_DATA to keep it in another folder.")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--code-only", action="store_true",
                         help="only download the project's code, which the tests need")
     args = parser.parse_args()
     if args.code_only:
-        args.data.mkdir(parents=True, exist_ok=True)
-        fetch_source(args.data)
+        data_dir().mkdir(parents=True, exist_ok=True)
+        fetch_source(data_dir())
         return
-    prepare(args.data, args.workers)
+    prepare(data_dir(), args.workers)
 
 
 if __name__ == "__main__":

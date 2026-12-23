@@ -1,8 +1,9 @@
 # DynamicPokerBot
 Creating a Poker Bot that changes play based on others' play. Plays heads-up no Limit Texas Hold'em.
 
-This is the first part: a bot that plays a fixed, near-GTO strategy in simulated hands. It does
-not adapt to its opponent yet, and it does not connect to any poker site.
+It starts from a fixed, near-GTO strategy. With `--adapt` it also learns how its opponent plays and
+shifts its betting to win more from that player. It only plays simulated hands and does not connect
+to any poker site.
 
 ## Set up
 
@@ -13,12 +14,17 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[test]"
 python -m pokerbot.baseline
+python -m pokerbot.calibrate   # only needed for the adapting bot
 ```
 
-The last command downloads the strategy (4.6 GB), checks it and converts it for fast lookups.
+The `baseline` command downloads the strategy (4.6 GB), checks it and converts it for fast lookups.
 Converting took about a minute on three processor cores. Files go in `data/`; set `POKERBOT_DATA` to
-keep them somewhere else. Afterwards you can delete the three `.gz.part` files in
-`data/release-v0.5.3/`, but keep the card tables next to them.
+another folder, for every command, to keep them somewhere else. Afterwards you can delete the three `.gz.part` files in
+`data/release-v0.5.3/`, but keep the card tables next to them. The `calibrate` command
+measures the strategy's own habits, which took about a minute on four cores.
+
+The tests run on Linux. On Windows, which has not been tried, matches would run on one processor core,
+because Windows lacks a feature that sharing the work needs.
 
 ## Use
 
@@ -26,6 +32,8 @@ keep them somewhere else. Afterwards you can delete the three `.gz.part` files i
 python -m pokerbot watch --opponent maniac   # print a few hands
 python -m pokerbot match                     # play every scripted opponent
 python -m pokerbot attack                    # measure how much the bot can lose
+python -m pokerbot match --adapt             # the same with the adapting bot
+python -m pokerbot attack --adapt            # try to mislead the adapting bot, then attack it
 python -m pytest                             # run the tests
 ```
 
@@ -45,6 +53,7 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
+| `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
 | `pokerbot/attack.py` | An attacker that knows the strategy, to measure how much the bot can lose. |
 
 The strategy has a row for 97 million situations, but not for all of them. When a row is missing or
@@ -57,11 +66,9 @@ was never learned, the bot tries these in order:
 
 `--gaps uniform` switches 2 and 3 off and plays such situations at random, as the original does.
 
-The strategy also raises too freely over bets in situations it was trained on only a little (under
-3,000 visits). That is nearly every bet it faces on the turn and river. `--thin-raises` picks what
-to do there: `keep` plays the strategy's raises and is the default, `strong` raises only very strong
-hands, and `call` always calls. With `call` the bot almost never raises over a bet on the turn or
-river, even with the best hand. None of these rules looks at how the opponent plays.
+The strategy raises too freely over bets where it was trained only a little, which is nearly every
+bet it faces on the turn and river. Two repairs were tried and removed, because neither passed its
+test. `ADAPTIVE.md` explains the adapting bot.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
 
@@ -72,6 +79,8 @@ project's code, a small download: `python -m pokerbot.baseline --code-only`. Tes
 full strategy are skipped until it is there, and `pytest -rs` lists what was skipped.
 
 ## Credits and licences
+
+This project has the MIT licence, in `LICENSE`.
 
 The strategy is release v0.5.3 of
 [CFR-NLHE-6max](https://github.com/dberweger2017/deepcfr-texas-no-limit-holdem-6-players) by Davide

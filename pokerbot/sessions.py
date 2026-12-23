@@ -4,7 +4,7 @@
 
 - baseline: the near-GTO strategy, which never changes.
 - adapting: starts knowing nothing about the opponent and learns during the session.
-- wrong-model: does not learn; uses a model of a different opponent.
+- opens-more: adapting, but the button may also open more hands than the baseline.
 - average-model: does not learn; uses one model of all the tuning opponents together.
 
 A session is played by two separate copies of the player, one for each side of every deal, so
@@ -16,31 +16,26 @@ import argparse
 import copy
 import json
 import os
-import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 from random import Random
 
-# Every worker process does small sums, so extra threads in each only get in the way. This must
-# be set before numpy is loaded.
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-
-import numpy as np  # noqa: E402
+import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior, prior_path
 from pokerbot.cards import DECK
+from pokerbot.cli import add_strategy_options, check_file, commit, make_strategy
 from pokerbot.match import Result, play_hand, run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings, OpponentModel
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import (
-    CONFIRM, EASIEST, HELD_OUT, NEAR_BASELINE, PRACTICE, TUNING, WRONG_MODEL)
+    CONFIRM, EASIEST, HELD_OUT, NEAR_BASELINE, OPENINGS, PRACTICE, TUNING)
 from pokerbot.public import HandRecord
-from pokerbot.strategy import GAPS, THIN_RAISES, GtoStrategy
 from pokerbot.table import Hand
 
-PLAYERS = ("baseline", "adapting", "wrong-model", "average-model")
+PLAYERS = ("baseline", "adapting", "average-model", "opens-more")
 
 
 def record_hand(hand: Hand, seat: int) -> HandRecord:
@@ -88,39 +83,29 @@ class Setup:
     learning: LearningSettings = LearningSettings()
     hands: int = 1000
     seed: int = 1
+    average: OpponentModel | None = None  # the fixed model that average-model uses
 
-    def __post_init__(self):
-        self.models = {}
-
-    def prepare_models(self, names, workers: int) -> None:
-        """Train the fixed models that the non-learning players use."""
-        wanted = sorted({WRONG_MODEL[name] for name in names}) + ["average"]
-        self.models = dict(zip(wanted, run_parallel(
-            lambda i: self._train_fixed(wanted[i]), len(wanted), workers)))
-
-    def _train_fixed(self, name: str) -> OpponentModel:
-        model = OpponentModel(self.prior, self.learning)
-        seed = f"{self.seed}-{name}"
-        if name != "average":
-            return train(model, self.strategy, self._opponent(name), self.hands, seed)
-        makers = [self._opponent(other) for other in TUNING if other != "itself"]
+    def train_average_model(self) -> None:
+        makers = [self._opponent(name) for name in TUNING if name != "itself"]
         opponents = [make() for make in makers]
-        return train(model, self.strategy, lambda: _Rotation(opponents), self.hands, seed)
+        self.average = train(OpponentModel(self.prior, self.learning), self.strategy,
+                             lambda: _Rotation(opponents), self.hands, f"{self.seed}-average")
 
     def _opponent(self, name):
         return lambda: PRACTICE[name](self.strategy, self.hands)
 
-    def _player(self, player: str, opponent: str):
+    def _player(self, player: str):
         if player == "baseline":
             return GtoBot(self.strategy)
         if player == "adapting":
             return AdaptiveBot.fresh(self.strategy, self.prior, self.adapt, self.learning)
-        name = "average" if player == "average-model" else WRONG_MODEL[opponent]
-        return AdaptiveBot(self.strategy, copy.deepcopy(self.models[name]), self.adapt,
-                           learning=False)
+        if player == "opens-more":
+            return AdaptiveBot.fresh(self.strategy, self.prior,
+                                     replace(self.adapt, opens_more=True), self.learning)
+        return AdaptiveBot(self.strategy, copy.deepcopy(self.average), self.adapt, learning=False)
 
     def session(self, player: str, opponent: str, index: int) -> np.ndarray:
-        return play_session(lambda: self._player(player, opponent), self._opponent(opponent),
+        return play_session(lambda: self._player(player), self._opponent(opponent),
                             self.hands, self.seed, index)
 
 
@@ -222,20 +207,17 @@ def report(results: dict) -> str:
 
 
 def _pairs(players) -> list[tuple[str, str]]:
-    """Every comparison worth reporting: adapting with all, and each fixed model alone."""
-    pairs = [("adapting", over) for over in players if over != "adapting"]
-    pairs += [(fixed, "baseline") for fixed in ("wrong-model", "average-model")]
+    """Every comparison worth reporting: adapting with all, and the others with the baseline."""
+    pairs = [("adapting", over) for over in ("baseline", "average-model")]
+    pairs += [("average-model", "baseline"), ("opens-more", "baseline"),
+              ("opens-more", "adapting")]
     return [(player, over) for player, over in pairs if player in players and over in players]
 
 
 def save(path: Path, setup: Setup, results: dict, **details) -> None:
     """Keep every session's result by quarter, so that anyone can work out the numbers again."""
-    folder = Path(__file__).resolve().parent.parent
-    commit = subprocess.run(["git", "-C", folder, "describe", "--always", "--dirty"],
-                            capture_output=True, text=True).stdout.strip()
-    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
-        "commit": commit or None, "strategy_sha256": setup.strategy.checksums(),
+        "commit": commit(), "strategy_sha256": setup.strategy.checksums(),
         "baseline_fingerprint": setup.prior.fingerprint, "seed": setup.seed,
         "hands": setup.hands, **details,
         "chips_per_hand_by_session_and_quarter": {
@@ -256,22 +238,22 @@ def load(path: Path) -> dict:
 def opponents_in(name: str) -> list[str]:
     """The opponents that `--set name` plays."""
     return list({"tuning": TUNING, "held-out": [*HELD_OUT, "itself"],
-                 "confirm": [*CONFIRM, "itself"], "all": PRACTICE}[name])
+                 "confirm": [*CONFIRM, "itself"], "openings": [*OPENINGS, "itself"],
+                 "all": PRACTICE}[name])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--set", choices=("tuning", "held-out", "confirm", "all"), default="tuning",
-                        help="held-out and confirm also play the baseline itself")
+    parser.add_argument("--set", choices=("tuning", "held-out", "confirm", "openings", "all"),
+                        default="tuning", help="all but tuning also play the baseline itself")
     parser.add_argument("--opponent", choices=PRACTICE, action="append",
                         help="play only this opponent; may be repeated")
     parser.add_argument("--players", choices=PLAYERS, nargs="+", default=PLAYERS)
     parser.add_argument("--sessions", type=int, default=40)
     parser.add_argument("--hands", type=int, default=1000, help="deals in each session")
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--gaps", choices=GAPS, default="nearest")
-    parser.add_argument("--thin-raises", choices=THIN_RAISES, default="keep")
+    add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FILE", help="save every session as JSON")
     parser.add_argument("--report", type=Path, metavar="FILE",
@@ -283,15 +265,17 @@ def main():
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
     names = args.opponent or opponents_in(args.set)
-    strategy = GtoStrategy(gaps=args.gaps, thin_raises=args.thin_raises)
-    setup = Setup(strategy, load_prior(strategy, prior_path(args.gaps, args.thin_raises)),
-                  hands=args.hands, seed=args.seed)
-    if {"wrong-model", "average-model"} & set(args.players):
-        setup.prepare_models(names, args.workers)
+    if args.save:
+        check_file(args.save)
+    strategy = make_strategy(args)
+    setup = Setup(strategy, load_prior(strategy, prior_path(args.gaps)), hands=args.hands,
+                  seed=args.seed)
+    if "average-model" in args.players:
+        setup.train_average_model()
     results = compare(setup, names, args.players, args.sessions, args.workers)
     print(report(results))
     if args.save:
-        save(args.save, setup, results, gaps=args.gaps, thin_raises=args.thin_raises)
+        save(args.save, setup, results, gaps=args.gaps)
 
 
 if __name__ == "__main__":

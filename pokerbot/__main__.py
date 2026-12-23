@@ -3,18 +3,25 @@
 import argparse
 import json
 import os
-import subprocess
 from collections import Counter
 from pathlib import Path
 from random import Random
 
+import numpy as np
+
+from pokerbot.adaptive import AdaptiveBot
 from pokerbot.attack import Attacker, measure
-from pokerbot.match import play_match
+from pokerbot.boards import warm_up
+from pokerbot.calibrate import load_prior, prior_path
+from pokerbot.cli import add_strategy_options, check_folder, commit, make_strategy
+from pokerbot.match import play_match, run_parallel
+from pokerbot.mislead import HABITS, Attack
 from pokerbot.opponents import OPPONENTS, GtoBot
-from pokerbot.strategy import GAPS, THIN_RAISES, GtoStrategy
+from pokerbot.sessions import play_session, record_hand, summary
+from pokerbot.strategy import GtoStrategy
 from pokerbot.table import STREETS, Hand, PlayerActed
 
-# "original" is the strategy exactly as published: random play in its gaps, with all its raises.
+# "original" is the strategy exactly as published, with random play in its gaps.
 # "default-bot" is the bot with default options, to compare other options with.
 OPPONENT_NAMES = [*OPPONENTS, "itself", "default-bot", "original"]
 
@@ -31,29 +38,24 @@ def describe_sources(sources: Counter) -> str:
     return "; ".join(parts) or "every decision had its own row"
 
 
-def save(args, strategy, name: str, result, samples: list[float], **extra) -> None:
+def save(args, strategy, name: str, **details) -> None:
     """Keep the raw results, so that anyone can work out the numbers again."""
     if args.save is None:
         return
-    folder = Path(__file__).resolve().parent.parent
-    commit = subprocess.run(["git", "-C", folder, "describe", "--always", "--dirty"],
-                            capture_output=True, text=True).stdout.strip()
-    record = {"name": name, "seed": args.seed, "gaps": args.gaps, "thin_raises": args.thin_raises,
-              "commit": commit or None,
-              "strategy_sha256": strategy.checksums(), "big_blinds_per_100": result.rate,
-              "margin_95": result.margin, "hands": result.hands, **extra,
-              "chips_per_hand_by_pair": samples}
-    args.save.mkdir(parents=True, exist_ok=True)
-    (args.save / f"{name}-{args.gaps}-{args.thin_raises}-seed-{args.seed}.json").write_text(json.dumps(record) + "\n")
+    record = {"name": name, "seed": args.seed, "gaps": args.gaps, "adapt": args.adapt,
+              "commit": commit(), "strategy_sha256": strategy.checksums(), **details}
+    adapt = "-adapt" if args.adapt else ""
+    (args.save / f"{name}-{args.gaps}{adapt}-seed-{args.seed}.json").write_text(
+        json.dumps(record) + "\n")
 
 
-def make_strategy(args) -> GtoStrategy:
-    return GtoStrategy(gaps=args.gaps, thin_raises=args.thin_raises)
+def numbers(result) -> dict:
+    return {"big_blinds_per_100": result.rate, "margin_95": result.margin, "hands": result.hands}
 
 
-def make_opponent(name: str, bot: GtoBot):
+def make_opponent(name: str, strategy):
     if name == "itself":
-        return GtoBot(bot.strategy)
+        return GtoBot(strategy)
     if name == "default-bot":
         return GtoBot(GtoStrategy())
     if name == "original":
@@ -61,28 +63,89 @@ def make_opponent(name: str, bot: GtoBot):
     return OPPONENTS[name]()
 
 
+def make_prior(args, strategy):
+    return load_prior(strategy, prior_path(args.gaps))
+
+
+def session_count(args) -> int:
+    """Two copies of the bot play each session, one for each side of its deals."""
+    return args.hands // (2 * args.session)
+
+
 def match(args):
     names = OPPONENT_NAMES if args.opponent == "all" else [args.opponent]
+    strategy = make_strategy(args)
+    prior = make_prior(args, strategy) if args.adapt else None
+    if args.adapt:
+        warm_up()
     for name in names:
-        bot = GtoBot(make_strategy(args))
-        opponent = make_opponent(name, bot)
-        played = play_match(bot, opponent, args.hands // 2, args.seed, args.workers)
-        print(f"{name:17}{played.result}\n{'':17}{describe_sources(played.sources)}", flush=True)
-        counts = {f"{street} {source}": n for (street, source), n in played.sources.items()}
-        save(args, bot.strategy, f"match-{name}", played.result, played.samples, sources=counts)
+        opponent = make_opponent(name, strategy)
+        if args.adapt:
+            result, sources, raw = adapting_match(args, strategy, prior, opponent)
+        else:
+            played = play_match(GtoBot(strategy), opponent, args.hands // 2, args.seed,
+                                args.workers)
+            result, sources = played.result, played.sources
+            raw = {"chips_per_hand_by_pair": played.samples}
+        print(f"{name:17}{result}\n{'':17}{describe_sources(sources)}", flush=True)
+        counts = {f"{street} {source}": n for (street, source), n in sources.items()}
+        save(args, strategy, f"match-{name}", **numbers(result), sources=counts, **raw)
+
+
+def adapting_match(args, strategy, prior, opponent):
+    """The bot meets the opponent afresh in every session, and learns from hand to hand."""
+    def job(index):
+        bots = []
+
+        def make_bot():
+            bots.append(AdaptiveBot.fresh(strategy, prior))
+            return bots[-1]
+
+        # The scripted opponents remember nothing, so one can play every session.
+        winnings = play_session(make_bot, lambda: opponent, args.session, args.seed, index)
+        return winnings, sum((bot.sources for bot in bots), Counter())
+
+    played = run_parallel(job, session_count(args), args.workers)
+    winnings = np.array([row for row, _ in played])
+    raw = {"session": args.session, "chips_per_hand_by_session": winnings.mean(axis=1).tolist()}
+    return summary(winnings), sum((counts for _, counts in played), Counter()), raw
 
 
 def attack(args):
-    attacker = Attacker(make_strategy(args), args.first_street, args.unknown_sizes)
-    result, samples = measure(attacker, args.hands, args.seed, args.workers)
+    strategy = make_strategy(args)
     sizes = "-unknown-sizes" if args.unknown_sizes else ""
-    save(args, attacker.strategy, f"attack-from-{args.first_street}{sizes}", result, samples)
+    name = f"attack-from-{args.first_street}{sizes}"
+    if args.adapt:
+        attack_adapting(args, strategy, name)
+        return
+    attacker = Attacker(strategy, args.first_street, args.unknown_sizes)
+    result, samples = measure(attacker, args.hands, args.seed, args.workers)
+    save(args, strategy, name, **numbers(result), chips_per_hand_by_pair=samples)
     print(f"The attacker wins {result}. The bot can lose at least about this much.")
 
 
+def attack_adapting(args, strategy, name):
+    """Attack the adapting bot and the baseline on the same cards, with each false habit."""
+    prior = make_prior(args, strategy)
+    warm_up()
+    for habit in args.mislead or HABITS:
+        plan = Attack(strategy, prior, habit, args.session, args.first_street,
+                      args.unknown_sizes, args.seed)
+        played = run_parallel(lambda i: [plan.session(adapting, i) for adapting in (False, True)],
+                              session_count(args), args.workers)
+        baseline, adapting = np.array(played).transpose(1, 0, 2)
+        print(plan.describe(baseline, adapting), flush=True)
+        save(args, strategy, f"{name}-misled-{habit}", session=args.session,
+             misleading_deals=plan.misleading,
+             attacker_chips_by_session_and_deal={"baseline": baseline.tolist(),
+                                                 "adapting": adapting.tolist()})
+
+
 def watch(args):
-    bot = GtoBot(make_strategy(args))
-    opponent = make_opponent(args.opponent, bot)
+    strategy = make_strategy(args)
+    bot = (AdaptiveBot.fresh(strategy, make_prior(args, strategy)) if args.adapt
+           else GtoBot(strategy))
+    opponent = make_opponent(args.opponent, strategy)
     rng = Random(args.seed)
     names = ("Bot", "Opponent")
     for number in range(args.hands):
@@ -99,6 +162,9 @@ def watch(args):
             else:
                 print(f"  {event.street.capitalize()}: {' '.join(event.cards)}")
         print(f"  Bot's result: {hand.winnings()[0]:+} chips")
+        if args.adapt:
+            bot.hand_over(record_hand(hand, 0))
+            print(f"  Bot's trust in what it has learned: {bot.model.trust:.0%}")
 
 
 def main():
@@ -110,32 +176,44 @@ def main():
         sub.set_defaults(function=function)
         sub.add_argument("--hands", type=int, default=hands)
         sub.add_argument("--seed", type=int, default=1, help="the same seed repeats the result")
-        sub.add_argument("--gaps", choices=GAPS, default="nearest",
-                         help="what to do in situations the strategy does not cover")
-        sub.add_argument("--thin-raises", choices=THIN_RAISES, default="keep",
-                         help="how to raise over a bet in situations with little training")
+        add_strategy_options(sub)
+        sub.add_argument("--adapt", action="store_true",
+                         help="use the bot that adapts to its opponent")
         return sub
 
     sub = command("match", match, "play the bot against scripted opponents", 20_000)
     sub.add_argument("--opponent", choices=[*OPPONENT_NAMES, "all"], default="all")
-    sub.add_argument("--workers", type=int, default=os.cpu_count())
     sub = command("attack", attack, "measure how much the bot can lose", 2_000)
     sub.add_argument("--first-street", choices=STREETS, default="preflop",
                      help="the attacker only checks and calls before this street")
     sub.add_argument("--unknown-sizes", action="store_true",
                      help="also attack with bet sizes the strategy was not trained on (slow)")
-    sub.add_argument("--workers", type=int, default=os.cpu_count())
+    sub.add_argument("--mislead", choices=HABITS, action="append",
+                     help="with --adapt: the false habit to show first; may be repeated, and "
+                          "every one is tried by default")
     sub = command("watch", watch, "print hands as they are played", 3)
     sub.add_argument("--opponent", choices=OPPONENT_NAMES, default="itself")
 
     for name in ("match", "attack"):
-        commands.choices[name].add_argument(
-            "--save", type=Path, metavar="FOLDER", help="also save every pair's result as JSON")
+        sub = commands.choices[name]
+        sub.add_argument("--session", type=int, default=500, metavar="HANDS",
+                         help="with --adapt: hands until the bot forgets and starts again")
+        sub.add_argument("--workers", type=int, default=os.cpu_count())
+        sub.add_argument("--save", type=Path, metavar="FOLDER",
+                         help="also save the raw results as JSON")
 
     args = parser.parse_args()
     smallest = 1 if args.function is watch else 4
     if args.hands < smallest:
         parser.error(f"--hands must be at least {smallest}")
+    if args.function is attack and args.mislead and not args.adapt:
+        parser.error("--mislead needs --adapt")
+    if args.function is not watch:
+        if args.adapt and (args.session < 2 or session_count(args) < 2):
+            parser.error("--adapt needs at least two sessions, and each session takes twice "
+                         f"--session hands: here --hands must be at least {4 * args.session}")
+        if args.save:
+            check_folder(args.save)
     args.function(args)
 
 

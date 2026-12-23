@@ -11,8 +11,8 @@ from pokerbot import baseline
 NAMES = ["check", "min"]
 
 
-def row(key, values, total=1.0, visits=1):
-    return [f"{key:032x}", NAMES, values, total, visits]
+def row(key, values, total=1.0):
+    return [f"{key:032x}", NAMES, values, total, 1]
 
 
 def convert(tmp_path, rows, expected=None):
@@ -27,12 +27,12 @@ def test_rows_survive_conversion(tmp_path):
     from pokerbot.strategy import Rows
 
     # A key that ends in zero bytes and two keys that differ only in the last byte.
-    rows = [row(5 << 64, [0.25, 0.75], visits=12), row(7, [0.5, 0.5]), row(8, [0.5, 0.5], total=0.0)]
+    rows = [row(5 << 64, [0.25, 0.75]), row(7, [0.5, 0.5]), row(8, [0.5, 0.5], total=0.0)]
     meta, store = convert(tmp_path, rows)
     assert (meta["learned"], meta["never_learned"], meta["never_reached"]) == (1, 1, 1)
     stored = Rows(store, meta)
     assert len(stored) == 3
-    assert stored.find(f"{5 << 64:032x}") == (("check", "min"), [0.25, 0.75], baseline.LEARNED, 12)
+    assert stored.find(f"{5 << 64:032x}") == (("check", "min"), [0.25, 0.75], baseline.LEARNED)
     assert stored.find(f"{7:032x}")[2] == baseline.UNIFORM
     assert stored.find(f"{8:032x}")[2] == baseline.ZERO_MASS
     for absent in (0, 6, 9, 5 << 72, 2**128 - 1):
@@ -110,10 +110,36 @@ def test_source_is_unpacked_once(tmp_path, monkeypatch):
         archive.addfile(info, io.BytesIO(b"#\n"))
     monkeypatch.setattr(baseline.urllib.request, "urlopen",
                         lambda url: io.BytesIO(packed.getvalue()))
+    with pytest.raises(ValueError, match="does not match"):
+        baseline.fetch_source(tmp_path)
+    assert not baseline.source_dir(tmp_path).exists()  # nothing that could be run by mistake
+    project = tmp_path / "expected" / "src"
+    project.mkdir(parents=True)
+    (project / "hello.py").write_text("#\n")
+    monkeypatch.setattr(baseline, "SOURCE_SHA256", baseline.folder_sha256(project.parent))
     baseline.fetch_source(tmp_path)
     assert (baseline.source_dir(tmp_path) / "src" / "hello.py").read_text() == "#\n"
     monkeypatch.setattr(baseline.urllib.request, "urlopen", None)
     baseline.fetch_source(tmp_path)
+    (baseline.source_dir(tmp_path) / "src" / "extra.py").write_text("")
+    with pytest.raises(ValueError, match="does not match"):
+        baseline.fetch_source(tmp_path)
+
+
+def test_folder_hash_notices_every_change_but_not_pythons_own_files(tmp_path):
+    (tmp_path / "a.py").write_text("1")
+    first = baseline.folder_sha256(tmp_path)
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "a.pyc").write_text("x")
+    assert baseline.folder_sha256(tmp_path) == first
+    (tmp_path / "a.py").rename(tmp_path / "b.py")
+    renamed = baseline.folder_sha256(tmp_path)
+    (tmp_path / "b.py").write_text("2")
+    assert len({first, renamed, baseline.folder_sha256(tmp_path)}) == 3
+
+
+def test_the_real_project_code_is_the_expected_one(project_code):
+    baseline.check_source(baseline.source_dir(baseline.data_dir()))
 
 
 def test_preflop_strengths_are_sensible(monkeypatch):
@@ -176,7 +202,7 @@ def test_prepare_builds_a_strategy_that_loads(project_code, tmp_path, monkeypatc
     assert len(strategy._strength["preflop"]) == 169 and set(strategy._strength["river"]) == {7}
     before = strategy.checksums()
     assert set(before) == {"keys.bin", "menus.bin", "offsets.bin", "probabilities.bin",
-                           "states.bin", "visits.bin", "meta.json"}
+                           "states.bin", "meta.json"}
     with (strategy.folder / "meta.json").open("a") as file:
         file.write(" ")
     changed = {name for name, value in strategy.checksums().items() if value != before[name]}

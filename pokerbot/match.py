@@ -1,20 +1,21 @@
 """Play many hands between two bots and report the result in big blinds per 100 hands.
 
 Every deal is played twice with the seats and cards swapped, so both bots get the same cards.
-When the players are all in before the river, the result is averaged over many possible
-boards. Both remove luck without changing the average result.
+When the players are all in before the river, the result is averaged over every possible board,
+or over many of them before the flop. Both remove luck without changing the average result.
 """
 
 import math
 from collections import Counter
 from dataclasses import dataclass
-from multiprocessing import get_context
+from itertools import combinations
+from multiprocessing import get_all_start_methods, get_context
 from random import Random
 
 from pokerbot.cards import DECK, compare
 from pokerbot.table import BIG_BLIND, Hand
 
-ALL_IN_BOARDS = 500
+ALL_IN_BOARDS = 500  # tried before the flop, where there are too many to try them all
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,9 +60,12 @@ def average_all_in(hand: Hand, board, rng: Random) -> float:
     known = hand.holes[0] + hand.holes[1] + board
     rest = [card for card in DECK if card not in known]
     missing = 5 - len(board)
-    total = sum(compare(*hand.holes, board + tuple(rng.sample(rest, missing)))
-                for _ in range(ALL_IN_BOARDS))
-    return total / ALL_IN_BOARDS * min(hand.contributed)
+    if missing <= 2:
+        runouts = list(combinations(rest, missing))
+    else:
+        runouts = [tuple(rng.sample(rest, missing)) for _ in range(ALL_IN_BOARDS)]
+    total = sum(compare(*hand.holes, board + runout) for runout in runouts)
+    return total / len(runouts) * min(hand.contributed)
 
 
 def play_deal(bot, opponent, seed: int, index: int) -> float:
@@ -90,8 +94,11 @@ def _run(index):
 
 
 def run_parallel(job, count: int, workers: int) -> list:
-    """[job(0), job(1), ...], computed by forked processes that share the loaded strategy."""
-    if workers <= 1:
+    """[job(0), job(1), ...], computed by forked processes that share the loaded strategy.
+
+    Windows cannot fork, so there one process does all the work.
+    """
+    if workers <= 1 or "fork" not in get_all_start_methods():
         return [job(i) for i in range(count)]
     # `job` is inherited by the fork, so it does not need to be picklable.
     with get_context("fork").Pool(workers, _start, (job,)) as pool:
