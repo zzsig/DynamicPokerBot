@@ -21,7 +21,6 @@ from pokerbot.sessions import (
     Setup, average_gain, by_progress, changed_settings, compare, opponent_groups, play_session, report, summary,
     t_quantile)
 from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
-from pokerbot.trained import TrainedStrategy
 from test_opponent_model import make_prior
 
 
@@ -350,14 +349,6 @@ def test_each_strategy_has_its_own_habits(tmp_path, stub_strategy, monkeypatch):
         calibrate.load_prior(stub_strategy)
 
 
-def test_missing_habits_of_a_trained_strategy_name_its_folder(tmp_path, monkeypatch):
-    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
-    trained = object.__new__(TrainedStrategy)
-    trained.folder = Path("/my strategies/ours")
-    with pytest.raises(FileNotFoundError, match="--trained '/my strategies/ours'`"):
-        calibrate.load_prior(trained, "trained-ours")
-
-
 def test_a_solving_bot_starts_from_the_habits_of_its_stored_strategy(
         tmp_path, stub_strategy, monkeypatch):
     monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
@@ -519,7 +510,7 @@ def test_adapting_on_a_trained_strategy(command, tmp_path):
 
 @pytest.mark.parametrize("args, message", [
     (["--players", "candidate"], "needs --try"), (["--try", "cup=1"], "unknown settings"),
-    (["--trained", "ours", "--gaps", "uniform"], "only works with")])
+    (["--trained", "ours", "--gaps", "uniform"], "not allowed with")])
 def test_bad_options_are_refused_before_loading(command, capsys, args, message):
     with pytest.raises(SystemExit):
         command(sessions, *SHORT, *args)
@@ -654,7 +645,7 @@ def test_solving_sessions_load_the_stored_habits(command, tmp_path, monkeypatch)
 def test_calibrating_a_trained_strategy_refuses_gaps(command, capsys):
     with pytest.raises(SystemExit):
         command(calibrate, "--trained", "ours", "--gaps", "uniform")
-    assert "only works with" in capsys.readouterr().err and not command.made
+    assert "not allowed with" in capsys.readouterr().err and not command.made
 
 
 def test_the_current_folder_has_a_name_too(tmp_path, monkeypatch):

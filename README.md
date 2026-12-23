@@ -96,6 +96,16 @@ python -m pokerbot attack --adapt            # try to mislead the adapting bot, 
 python -m pytest                             # run the tests
 ```
 
+To use a strategy you trained yourself with
+[slumbot2019](https://github.com/ericgjackson/slumbot2019) instead of the published one, prepare its
+folder once and add `--trained` to any of these commands except `pytest`. `pokerbot/trained.py`
+says which files the folder needs. This project does not include such a strategy yet.
+
+```sh
+python -m pokerbot.trained FOLDER
+python -m pokerbot match --trained FOLDER
+```
+
 The adapting bot can run on any strategy. Add `--trained FOLDER` to `calibrate` once, and then to the
 other commands. `--solve` needs no `calibrate` of its own. ADAPTIVE.md has the details.
 
@@ -151,7 +161,7 @@ with `match`, `attack` and `watch`, and together with `--trained`:
 python -m pokerbot watch --solve --opponent maniac
 ```
 
-Every worker process solves on its own, so on a computer with 8 GB of memory add `--workers 1`.
+On a Mac, add `--workers 1` to `match` and `attack`, because macOS does not start the workers reliably.
 
 Its C part is built by `pip install`. If there was no compiler then, install one (on a Mac,
 `xcode-select --install`) and run `pip install -e .` again. [SOLVING.md](SOLVING.md) has the limits

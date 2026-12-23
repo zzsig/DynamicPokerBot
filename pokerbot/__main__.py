@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import sys
 from collections import Counter
 from pathlib import Path
 from random import Random
@@ -14,8 +15,7 @@ from pokerbot.attack import Attacker, measure
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cli import (
-    add_strategy_options, check_folder, check_strategy, commit, make_strategy, strategy_details,
-    strategy_label)
+    add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label)
 from pokerbot.match import play_match, run_parallel
 from pokerbot.mislead import HABITS, Attack
 from pokerbot.opponents import OPPONENTS, GtoBot
@@ -80,8 +80,9 @@ def match(args):
     prior = make_prior(args, strategy) if args.adapt else None
     if args.adapt:
         warm_up()
-    for name in names:
-        opponent = make_opponent(name, strategy)
+    # Made before playing, so that a missing strategy is noticed at once.
+    opponents = {name: make_opponent(name, strategy) for name in names}
+    for name, opponent in opponents.items():
         if args.adapt:
             result, sources, raw = adapting_match(args, strategy, prior, opponent)
         else:
@@ -123,7 +124,10 @@ def attack(args):
     attacker = Attacker(strategy, args.first_street, args.unknown_sizes)
     result, samples = measure(attacker, args.hands, args.seed, args.workers)
     save(args, strategy, name, **numbers(result), chips_per_hand_by_pair=samples)
-    print(f"The attacker wins {result}. The bot can lose at least about this much.")
+    if result.rate > 0:
+        print(f"The attacker wins {result}. The bot can lose at least about this much.")
+    else:
+        print(f"The attacker found no way to win: {result}. Another attack still might.")
 
 
 def attack_adapting(args, strategy, name):
@@ -207,7 +211,6 @@ def main():
                          help="also save the raw results as JSON")
 
     args = parser.parse_args()
-    check_strategy(parser, args)
     smallest = 1 if args.function is watch else 4
     if args.hands < smallest:
         parser.error(f"--hands must be at least {smallest}")
@@ -225,4 +228,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FileNotFoundError as error:  # it says what to run first
+        sys.exit(str(error))

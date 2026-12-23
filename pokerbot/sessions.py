@@ -32,8 +32,7 @@ from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior, stored
 from pokerbot.cards import DECK
 from pokerbot.cli import (
-    add_strategy_options, check_file, check_strategy, commit, make_strategy, strategy_details,
-    strategy_label)
+    add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
 from pokerbot.exploit import ExploitingBot
 from pokerbot.match import Result, play_hand, run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings, OpponentModel
@@ -353,7 +352,6 @@ def main():
         parser.error("--learn-first cannot be negative")
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
-    check_strategy(parser, args)
     players = args.players or [name for name in PLAYERS if name not in ON_REQUEST]
     candidate = None
     if args.changes:
@@ -383,4 +381,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FileNotFoundError as error:  # it says what to run first
+        sys.exit(str(error))

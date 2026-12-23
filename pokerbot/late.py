@@ -36,7 +36,7 @@ from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cards import COMBOS, DECK
 from pokerbot.cli import (
-    add_strategy_options, check_file, check_strategy, commit, make_strategy, strategy_details,
+    add_strategy_options, check_file, commit, make_strategy, strategy_details,
     strategy_label)
 from pokerbot.exploit import ExploitStrategy
 from pokerbot.match import run_parallel
@@ -202,7 +202,6 @@ def main():
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FILE", help="save every deal as JSON")
     args = parser.parse_args()
-    check_strategy(parser, args)
     if args.sessions < 2 or args.deals < 1 or args.repeats < 1 or args.learn < 0:
         parser.error("needs at least 2 sessions, 1 deal and 1 repeat")
     if bool(args.opponent) == args.attack:
