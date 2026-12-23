@@ -34,11 +34,19 @@ def project(tmp_path):
     return folder
 
 
-def double_click(project: Path) -> subprocess.CompletedProcess:
+def start(project: Path) -> subprocess.Popen:
     """Run the launcher as Terminal does: from another folder, by its full path."""
     path = f"{project.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
-    return subprocess.run([project / LAUNCHER.name], cwd="/", env=os.environ | {"PATH": path},
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    return subprocess.Popen([project / LAUNCHER.name], cwd="/", env=os.environ | {"PATH": path},
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True)
+
+
+def double_click(project: Path) -> subprocess.CompletedProcess:
+    """Run the launcher to its end, with Return pressed if it asks for that."""
+    process = start(project)
+    output, errors = process.communicate("\n", timeout=30)
+    return subprocess.CompletedProcess(process.args, process.returncode, output, errors)
 
 
 def test_it_starts_the_bot_from_the_project_folder(project):
@@ -64,6 +72,14 @@ def test_another_page_at_the_same_address_is_not_taken_for_the_bot(project):
     assert (project / "started").exists() and not (project.parent / "opened").exists()
 
 
+def test_the_check_for_a_running_bot_skips_proxies_and_does_not_hang(project):
+    write_command(project.parent / "bin/curl", f'printf "%s\\n" "$@" > "{project.parent}/asked"')
+    double_click(project)
+    asked = (project.parent / "asked").read_text().splitlines()
+    assert asked[asked.index("--noproxy") + 1] == "*"
+    assert 0 < int(asked[asked.index("--max-time") + 1]) <= 10
+
+
 def test_without_the_setup_it_points_to_the_steps(project):
     shutil.rmtree(project / ".venv")
     result = double_click(project)
@@ -82,7 +98,17 @@ def test_when_the_bot_fails_its_message_stays_on_screen(project):
     result = double_click(project)
     assert result.returncode == 1
     assert result.stdout.index("Run the setup first") < result.stdout.index("The lines above")
-    assert "Press Return" in result.stdout
+
+
+def test_the_window_waits_until_return_is_pressed(project):
+    write_command(project / ".venv/bin/python", "exit 1")
+    process = start(project)
+    while "Press Return" not in process.stdout.readline():
+        assert process.poll() is None
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.wait(timeout=1)
+    process.communicate("\n", timeout=30)
+    assert process.returncode == 1
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="needs a Mac")

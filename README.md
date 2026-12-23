@@ -54,6 +54,10 @@ and move the alias there. If you downloaded the project as a ZIP file instead of
 macOS blocks the file the first time: allow it in System Settings, under Privacy & Security, with
 **Open Anyway**.
 
+If it says that port 8000 cannot be used and the bot is not running, another program has that port. Quit
+that program, or start the bot on another port from the `DynamicPokerBot` folder in Terminal:
+`.venv/bin/python -m pokerbot.play --port 8001`.
+
 If the download stops with a message about certificates, your Python is from python.org and has not
 been given any. Open `Python 3.12` in Applications, double-click `Install Certificates.command`, and
 run `python -m pokerbot.baseline` again.
