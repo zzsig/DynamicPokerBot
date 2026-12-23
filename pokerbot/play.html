@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Play the bot</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f4f1ee, #1b1517);
+  --panel: light-dark(#ffffff, #261e21);
+  --ink: light-dark(#231519, #f3ebe8);
+  --soft: light-dark(#6b5a5e, #b8a6a9);
+  --line: light-dark(#e0d8d5, #42353a);
+  --felt: #6f1d33;
+  --felt-deep: #551426;
+  --rail: #2b1016;
+  --chip: #ffd9a0;
+  --series: light-dark(#257de0, #338ced);
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 18px; margin: 0 0 8px; }
+p { margin: 0; }
+button { font: inherit; font-weight: 600; min-height: 48px; padding: 8px 20px; border: 0; border-radius: 10px; cursor: pointer; background: #fff; color: #231519; }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 3px solid var(--series); outline-offset: 2px; }
+.quiet { background: none; color: var(--ink); border: 1px solid var(--line); min-height: 44px; font-weight: 500; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+main, header { max-width: 1320px; margin: auto; padding: 16px max(16px, 2vw); }
+main { padding-top: 0; display: grid; gap: 20px; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); align-items: start; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+.side, .below { display: grid; gap: 20px; }
+.below { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.soft { color: var(--soft); font-size: 14px; }
+
+.table { background: radial-gradient(ellipse at 50% 40%, var(--felt), var(--felt-deep)); border: 12px solid var(--rail); border-radius: 48px; color: #fff; padding: 22px 20px; display: grid; gap: 16px; justify-items: center; }
+.seat { display: flex; align-items: center; justify-content: center; gap: 18px; width: 100%; }
+.seat > div:not(.cards) { flex: 1; }
+.who { text-align: right; line-height: 1.35; }
+.who b { font-size: 18px; }
+.dealer { display: inline-block; background: #fff; color: #231519; font-size: 13px; font-weight: 700; border-radius: 50%; width: 22px; line-height: 22px; text-align: center; margin-right: 6px; }
+.said { font-weight: 600; }
+.said span { display: inline-block; background: var(--chip); color: #231519; border-radius: 99px; padding: 3px 13px; }
+.cards { display: flex; gap: 8px; }
+.card { width: clamp(46px, 6.2vw, 78px); aspect-ratio: 5 / 7; border-radius: 9px; background: #fff; color: #1d1d22; padding: 4px 8px; line-height: 1.05; font-weight: 700; font-size: clamp(21px, 2.7vw, 34px); box-shadow: 0 3px 0 #0004; }
+.card i { display: block; font-style: normal; font-family: "Segoe UI Symbol", "Apple Symbols", "DejaVu Sans", sans-serif; }
+.card.red { color: #c8102e; }
+.card.back { background: repeating-linear-gradient(45deg, #26384f 0 6px, #324a68 6px 12px); border: 4px solid #fff; }
+.card.empty { background: none; box-shadow: none; border: 2px dashed #ffffff40; }
+.pot { font-size: 22px; font-weight: 700; text-align: center; }
+.result { min-height: 26px; text-align: center; }
+
+.controls { margin-top: 14px; display: grid; gap: 12px; min-height: 138px; align-content: start; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.main button { flex: 1; min-width: 110px; background: var(--ink); color: var(--page); }
+.main #raise, .main #next { background: #a3213f; color: #fff; }
+.sizes button { min-height: 44px; padding: 6px 14px; background: none; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+#slider { flex: 1 1 140px; min-height: 44px; accent-color: #a3213f; }
+#amount { font: inherit; width: 100px; height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
+#error { color: light-dark(#a3213f, #ff9aae); font-weight: 600; }
+#error:empty { display: none; }
+
+.big { font-size: 38px; font-weight: 700; line-height: 1.15; }
+#chart { display: block; width: 100%; height: 170px; margin-top: 10px; touch-action: pan-y; }
+.meter { height: 10px; border-radius: 5px; background: var(--line); margin: 10px 0; overflow: hidden; }
+.meter div { height: 100%; border-radius: 5px; background: var(--series); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 15px; }
+th, td { text-align: right; padding: 7px 0 7px 12px; border-top: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 600; font-size: 14px; color: var(--soft); border: 0; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+.mini { font-weight: 600; }
+.mini .red { color: light-dark(#c8102e, #ff8a9b); }
+.chosen td { font-weight: 700; }
+#review h3 { font-size: 15px; margin: 14px 0 2px; }
+@media (max-width: 860px) {
+  main, .below { grid-template-columns: minmax(0, 1fr); }
+  .table { border-width: 8px; border-radius: 28px; padding: 16px 8px; }
+  .seat { gap: 10px; font-size: 14px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Play the bot</h1>
+  <button class="quiet" id="start-over">Start over</button>
+</header>
+<main>
+  <section aria-label="Table">
+    <div class="table">
+      <div class="seat"><div class="who" id="who-1"></div><div class="cards" id="cards-1"></div><div class="said" id="said-1"></div></div>
+      <div class="pot" id="pot"></div>
+      <div class="cards" id="board"></div>
+      <div class="result" id="result" aria-live="polite"></div>
+      <div class="seat"><div class="who" id="who-0"></div><div class="cards" id="cards-0"></div><div class="said" id="said-0"></div></div>
+    </div>
+    <div class="controls">
+      <p id="error" role="alert"></p>
+      <div class="row main" id="play-row">
+        <button id="fold">Fold</button><button id="passive">Check</button><button id="raise">Bet</button>
+      </div>
+      <div class="row sizes" id="size-row">
+        <input type="range" id="slider" step="1" aria-label="Bet size">
+        <input type="number" id="amount" step="1" aria-label="Bet size in chips">
+        <span id="presets" class="row"></span>
+      </div>
+      <div class="row main" id="next-row"><button id="next">Next hand</button><button id="reveal">Show the bot's cards</button></div>
+      <p class="soft">Keys: F to fold, C to check or call, R to bet or raise, N for the next hand.</p>
+    </div>
+  </section>
+
+  <div class="side">
+    <section class="panel">
+      <h2>Your result</h2>
+      <div class="big" id="total"></div>
+      <p class="soft" id="rate"></p>
+      <svg id="chart" role="img" aria-label="Your total chips won after each hand"></svg>
+      <p class="soft" id="chart-note"></p>
+    </section>
+    <section class="panel">
+      <h2>The bot's read on you</h2>
+      <p id="read"></p>
+      <div class="meter" aria-hidden="true"><div id="trust"></div></div>
+      <p class="soft" id="read-note"></p>
+    </section>
+  </div>
+
+  <div class="below">
+    <section class="panel">
+      <h2>How you play</h2>
+      <p class="soft">The number in brackets is what the bot's standard strategy does in the same kinds of spot.</p>
+      <div class="scroll"><table id="habits"></table></div>
+    </section>
+    <section class="panel">
+      <h2>The bot's decisions this hand</h2>
+      <p class="soft" id="review-note"></p>
+      <div id="review"></div>
+    </section>
+    <section class="panel" style="grid-column: 1 / -1">
+      <h2>Last hands</h2>
+      <div class="scroll"><table id="recent"></table></div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const SUITS = {c: "\u2663\uFE0E", d: "\u2666\uFE0E", h: "\u2665\uFE0E", s: "\u2660\uFE0E"};
+const STEP_MS = 650;
+const chips = n => n.toLocaleString("en-US");
+const signed = n => (n > 0 ? "+" : n < 0 ? "\u2212" : "") + chips(Math.abs(n));
+const percent = x => Math.round(100 * x) + "%";
+const capital = s => s[0].toUpperCase() + s.slice(1);
+let state = null;   // the last answer from the server
+let shown = 0;      // how many steps of this hand are on the table
+let busy = false;   // waiting for the server, or still showing steps
+
+function el(tag, text = "", className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+const isRed = card => "dh".includes(card[1]);
+const rankOf = card => card[0] === "T" ? "10" : card[0];
+
+function bigCard(card) {
+  if (!card) return el("div", "", "card empty");
+  if (card === "back") {
+    const back = el("div", "", "card back");
+    back.setAttribute("aria-label", "Hidden card");
+    return back;
+  }
+  const node = el("div", rankOf(card), isRed(card) ? "card red" : "card");
+  node.append(el("i", SUITS[card[1]]));
+  return node;
+}
+
+function miniCards(cards) {
+  const node = el("span", "", "mini");
+  for (const card of cards) node.append(el("span", rankOf(card) + SUITS[card[1]] + " ", isRed(card) ? "red" : ""));
+  return node;
+}
+
+function table(id, heads, rows) {
+  const head = el("tr");
+  head.append(...heads.map(text => el("th", text)));
+  $(id).replaceChildren(head, ...rows.map(cells => {
+    const row = el("tr");
+    row.append(...cells.map(cell => {
+      const box = el("td");
+      box.append(cell);
+      return box;
+    }));
+    return row;
+  }));
+}
+
+function drawTable() {
+  const frame = state.frames[shown - 1], done = shown === state.frames.length;
+  for (const seat of [0, 1]) {
+    const who = $("who-" + seat), name = el("div");
+    if (state.button === seat) {
+      const dealer = el("span", "D", "dealer");
+      dealer.title = "Dealer button";
+      name.append(dealer);
+    }
+    name.append(el("b", seat ? "Bot" : "You"));
+    who.replaceChildren(name, el("div", chips(frame.stacks[seat]) + " left"));
+    // The last thing each player did on this street.
+    const steps = state.frames.slice(0, shown).filter(f => f.street === frame.street && f.seat === seat);
+    let said = steps.length ? steps.at(-1).text : "";
+    if (!said && frame.bets[seat]) said = "Blind " + chips(frame.bets[seat]);
+    $("said-" + seat).replaceChildren(...(said ? [el("span", said)] : []));
+  }
+  const botCards = done && state.bot_cards || ["back", "back"];
+  $("cards-1").replaceChildren(...botCards.map(bigCard));
+  $("cards-0").replaceChildren(...state.cards.map(bigCard));
+  $("board").replaceChildren(...[0, 1, 2, 3, 4].map(i => bigCard(frame.board[i])));
+  $("pot").textContent = "Pot " + chips(frame.pot);
+  let result = "";
+  if (done && state.won !== null) {
+    result = state.won > 0 ? `You win ${chips(state.won)}` : state.won < 0 ? `The bot wins ${chips(-state.won)}` : "Split pot";
+    if (state.folded !== null) result += state.folded ? ". The bot folded." : ". You folded.";
+    else result += `. You have ${state.made[0]}, the bot has ${state.made[1]}.`;
+  }
+  $("result").textContent = result;
+}
+
+function drawControls() {
+  const turn = busy ? null : state.turn, over = !busy && state.won !== null;
+  $("play-row").style.display = over ? "none" : "";
+  $("size-row").style.display = over || (turn && turn.min === null) ? "none" : "";
+  $("next-row").style.display = over ? "" : "none";
+  $("reveal").style.display = over && !state.bot_cards ? "" : "none";
+  for (const id of ["fold", "passive", "raise", "slider", "amount"]) $(id).disabled = !turn;
+  $("start-over").disabled = busy;
+  $("presets").replaceChildren();
+  if (!turn) return;
+  const frame = state.frames.at(-1);
+  $("fold").disabled = !turn.to_call;
+  $("passive").textContent = turn.to_call ? "Call " + chips(turn.to_call) : "Check";
+  $("raise").style.display = turn.min === null ? "none" : "";
+  if (turn.min === null) return;
+  const high = Math.max(...frame.bets), pot = frame.pot + turn.to_call;
+  const clamp = n => Math.max(turn.min, Math.min(turn.max, Math.round(n)));
+  const presets = frame.street === "preflop" && high === 100
+    ? [["2.5 blinds", 250], ["3 blinds", 300], ["4 blinds", 400]]
+    : [["Half pot", high + pot / 2], ["\u00be pot", high + pot * .75], ["Pot", high + pot]];
+  for (const [name, size] of [...presets, ["All in", turn.max]]) {
+    const button = el("button", name);
+    button.onclick = () => setSize(clamp(size));
+    $("presets").append(button);
+  }
+  $("slider").min = $("amount").min = turn.min;
+  $("slider").max = $("amount").max = turn.max;
+  setSize(clamp(presets[0][1]));
+}
+
+function setSize(size) {
+  $("slider").value = size;
+  $("amount").value = size;
+  labelRaise();
+}
+
+function labelRaise() {
+  const size = Number($("amount").value), turn = state.turn;
+  const legal = Number.isInteger(size) && size >= turn.min && size <= turn.max;
+  $("raise").disabled = !legal;
+  const verb = Math.max(...state.frames.at(-1).bets) ? "Raise to " : "Bet ";
+  $("raise").textContent = legal ? (size === turn.max ? "All in, " : verb) + chips(size)
+    : `Between ${chips(turn.min)} and ${chips(turn.max)}`;
+}
+
+function drawPanels() {
+  const hands = state.results.length, total = state.results.reduce((a, b) => a + b, 0);
+  $("total").textContent = signed(total) + " chips";
+  $("rate").textContent = !hands ? "A big blind is 100 chips. Both of you start every hand with 10,000."
+    : state.rate ? `${signed(+state.rate.rate.toFixed(0))} big blinds per 100 hands, give or take ${chips(+state.rate.margin.toFixed(0))}. ` +
+        (Math.abs(state.rate.rate) < state.rate.margin ? "That could still be luck." : "That is more than luck usually explains.")
+    : `After ${hands} ${hands === 1 ? "hand" : "hands"}. This is mostly luck until you have played many more.`;
+  drawChart();
+
+  const {trust, model, hands: seen, resets} = state.read;
+  $("trust").style.width = percent(trust);
+  $("read").textContent = trust <= 0 ? "It is playing its standard strategy, because it has found nothing in your play that it can use."
+    : (trust < 1 ? `It is ${percent(trust)} sure of its read, and is starting to adjust. ` : "It trusts its read and is adjusting to you. ") +
+      (model === "habits" ? "It is using how often you fold, call and raise in each spot." : "It is using how strong your hand is when you fold, call or raise.");
+  $("read-note").textContent = `Learned from ${seen} ${seen === 1 ? "hand" : "hands"}.` +
+    (resets ? ` It has dropped a wrong read ${resets === 1 ? "once" : resets + " times"}.` : "");
+
+  const pair = (yours, usual) => `${percent(yours)} (${percent(usual)})`;
+  if (state.habits.length) table("habits", ["Spot", "Times", "You fold", "You bet or raise"], state.habits.map(h => [
+    capital(h.street) + (h.facing ? ", chips to call" : ", free to check"), chips(h.count),
+    h.facing ? pair(h.fold, h.usual_fold) : "\u2013", pair(h.raise, h.usual_raise)]));
+  else $("habits").replaceChildren();
+
+  $("review-note").textContent = state.choices.length
+    ? "How often its standard strategy picks each action with these cards, and how often it did against you."
+    : state.bot_cards ? "The bot made no decision this hand."
+    : "You can see these once the hand is over and the bot's cards are showing.";
+  $("review").replaceChildren(...state.choices.flatMap((choice, i) => {
+    const node = el("table");
+    node.id = "choice-" + i;
+    $("review").append(node);
+    table(node.id, ["Action", "Standard", "Against you"], choice.options.map(o =>
+      [o.text + (o.chosen ? " (chosen)" : ""), percent(o.usual), percent(o.played)]));
+    choice.options.forEach((o, k) => o.chosen && node.rows[k + 1].classList.add("chosen"));
+    return [el("h3", capital(choice.street)), node];
+  }));
+
+  if (state.recent.length) table("recent", ["Hand", "You", "Bot", "Board", "Result"], state.recent.map(h => [
+    String(h.number), miniCards(h.cards), h.bot_cards ? miniCards(h.bot_cards) : "hidden",
+    h.board.length ? miniCards(h.board) : "\u2013", signed(h.won)]));
+  else table("recent", ["No hands finished yet"], []);
+}
+
+function svg(tag, attributes, text = "") {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  node.textContent = text;
+  return node;
+}
+
+let plot = null;  // where the hands are on the chart, for the pointer
+function drawChart() {
+  const chart = $("chart"), width = chart.clientWidth, height = chart.clientHeight;
+  const totals = [0];
+  for (const won of state.results) totals.push(totals.at(-1) + won);
+  const low = Math.min(...totals), high = Math.max(...totals), room = 14;
+  chart.style.display = state.results.length ? "" : "none";
+  $("chart-note").textContent = state.results.length ? "Chips won in total after each hand. Point at the line for one hand." : "";
+  if (!state.results.length || !width) return;
+  const x = i => i / (totals.length - 1) * (width - 12) + 6;
+  const y = v => high === low ? height / 2 : height - room - (v - low) / (high - low) * (height - 2 * room);
+  plot = {totals, x, y, width};
+  const label = (value, dy) => svg("text", {x: 0, y: y(value) + dy, fill: "var(--soft)", "font-size": 13}, signed(value));
+  chart.replaceChildren(
+    svg("line", {x1: 0, x2: width, y1: y(0), y2: y(0), stroke: "var(--line)"}),
+    svg("path", {d: "M" + totals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("L"),
+      fill: "none", stroke: "var(--series)", "stroke-width": 2, "stroke-linejoin": "round"}),
+    ...(high > 0 ? [label(high, -3)] : []), ...(low < 0 ? [label(low, 13)] : []),
+    svg("g", {id: "pointer"}));
+}
+
+function point(event) {
+  if (!plot || !state.results.length) return;
+  const {totals, x, y, width} = plot, left = $("chart").getBoundingClientRect().left;
+  const i = Math.max(1, Math.min(totals.length - 1, Math.round((event.clientX - left - 6) / (width - 12) * (totals.length - 1))));
+  $("pointer").replaceChildren(
+    svg("line", {x1: x(i), x2: x(i), y1: 0, y2: 170, stroke: "var(--soft)"}),
+    svg("circle", {cx: x(i), cy: y(totals[i]), r: 4, fill: "var(--series)", stroke: "var(--panel)", "stroke-width": 2}));
+  $("chart-note").textContent = `Hand ${i}: ${signed(state.results[i - 1])}, total ${signed(totals[i])}`;
+}
+
+const wait = ms => new Promise(done => setTimeout(done, ms));
+
+// Show a new answer from the server: the steps one at a time, then everything else.
+async function show(next, animate) {
+  const sameHand = state && state.hand === next.hand && state.frames.length <= next.frames.length;
+  state = next;
+  shown = !animate ? next.frames.length : sameHand ? Math.min(shown, next.frames.length) : 1;
+  drawTable();
+  drawControls();
+  while (shown < state.frames.length) {
+    // Your own action needs no pause.
+    if (state.frames[shown].seat !== 0) await wait(STEP_MS);
+    shown++;
+    drawTable();
+  }
+}
+
+async function send(path, body) {
+  if (busy) return;
+  busy = true;
+  $("error").textContent = "";
+  if (state) drawControls();
+  try {
+    const answer = await fetch(path, body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const next = await answer.json();
+    if (next.error) $("error").textContent = next.error + ".";
+    if (next.frames) await show(next, answer.ok && Boolean(body));
+    else if (!next.error) $("error").textContent = "Something went wrong.";
+  } catch {
+    $("error").textContent = "No answer from the bot. Check that it is still running, then reload this page.";
+  }
+  busy = false;
+  if (state) {
+    drawControls();
+    drawPanels();
+  }
+}
+
+const act = (kind, raise_to = 0) => send("/api/act", {hand: state.hand, step: state.step, kind, raise_to});
+$("fold").onclick = () => act("fold");
+$("passive").onclick = () => act(state.turn.to_call ? "call" : "check");
+$("raise").onclick = () => act("raise", Number($("amount").value));
+$("next").onclick = () => send("/api/next", {hand: state.hand});
+$("reveal").onclick = () => send("/api/reveal", {hand: state.hand});
+$("start-over").onclick = () => {
+  if (confirm("Start over? The bot forgets how you play and your result goes back to zero.")) send("/api/start-over", {});
+};
+$("slider").oninput = () => { $("amount").value = $("slider").value; labelRaise(); };
+$("amount").oninput = () => { $("slider").value = $("amount").value; labelRaise(); };
+$("chart").onpointermove = point;
+$("chart").onpointerleave = () => state && drawChart();
+window.addEventListener("resize", () => state && drawChart());
+document.addEventListener("keydown", event => {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  const button = $({f: "fold", c: "passive", r: "raise", n: "next"}[event.key.toLowerCase()]);
+  if (button && !button.disabled && button.offsetParent) button.click();
+});
+send("/api/state");
+</script>
+</body>
+</html>
