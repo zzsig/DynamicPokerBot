@@ -272,7 +272,8 @@ def verdict(results: list[int]) -> str | None:
 
     The page is read after every hand, and a 95% range is only meant for one look. Between equal
     players it left out zero at some point in 27 to 43% of simulated 500-hand matches. With the
-    limits here that fell to 1 to 5%, and to 2 to 7% over 2,000 hands.
+    limits here that fell to 1 to 5% for most styles, but it was about 1 in 10 in one sample of a
+    player with rare, very large results.
     """
     found = rate(results)
     if found is None:
