@@ -17,12 +17,14 @@ class HandRecord:
     hole: tuple[str, ...]
     history: tuple
     shown: tuple[str, ...] | None
+    stack: int = STACK
 
 
 class PublicState:
     """Follows the betting from the public history alone."""
 
-    def __init__(self, button: int):
+    def __init__(self, button: int, stack: int = STACK):
+        self.stack = stack
         self.button = button
         self.street = "preflop"
         self.board: tuple[str, ...] = ()
@@ -32,7 +34,7 @@ class PublicState:
         self.last_raiser = None  # on the streets before this one
         self._raiser = None
         for seat, amount in ((button, SMALL_BLIND), (1 - button, BIG_BLIND)):
-            self.bets[seat] = self.paid[seat] = amount
+            self.bets[seat] = self.paid[seat] = min(amount, stack)
 
     def copy(self) -> "PublicState":
         new = object.__new__(PublicState)
@@ -61,10 +63,11 @@ class PublicState:
         return new
 
     def to_call(self, seat: int) -> int:
-        return min(max(self.bets) - self.bets[seat], STACK - self.paid[seat])
+        return min(max(self.bets) - self.bets[seat], self.stack - self.paid[seat])
 
     def can_raise(self, seat: int) -> bool:
-        return self.paid[1 - seat] < STACK and STACK - self.paid[seat] > self.to_call(seat)
+        # Stacks are equal, so if the other player is all in, calling takes everything.
+        return self.stack - self.paid[seat] > self.to_call(seat)
 
     def situation(self, seat: int) -> str:
         """The kind of decision `seat` faces. Similar decisions share one name."""
@@ -92,9 +95,9 @@ def price(state: PublicState, seat: int) -> float:
     return owed / (sum(state.paid) + owed)
 
 
-def walk(history, button: int):
+def walk(history, button: int, stack: int = STACK):
     """(state before the event, event) for every event. The states are shared: copy to keep."""
-    state = PublicState(button)
+    state = PublicState(button, stack)
     for event in history:
         yield state, event
         state.apply(event)

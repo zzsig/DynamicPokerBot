@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from pokerbot.depths import DepthStrategy, has_sizes
+from pokerbot.stacks import AnyStack
 from pokerbot.strategy import GAPS, GtoStrategy
 from pokerbot.trained import TrainedStrategy
 
@@ -16,7 +18,8 @@ def add_strategy_options(parser: argparse.ArgumentParser) -> None:
 
 def add_trained_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--trained", type=Path, metavar="FOLDER",
-                        help="play a strategy we trained ourselves instead (see pokerbot/trained.py)")
+                        help="play a strategy we trained ourselves instead: one "
+                             "stack size (pokerbot/trained.py) or several (pokerbot/depths.py)")
 
 
 def check_strategy(parser: argparse.ArgumentParser, args) -> None:
@@ -26,10 +29,12 @@ def check_strategy(parser: argparse.ArgumentParser, args) -> None:
         parser.error("--adapt only works with the published strategy")
 
 
-def make_strategy(args) -> GtoStrategy | TrainedStrategy:
-    if getattr(args, "trained", None):  # some commands do not have this option
-        return TrainedStrategy(args.trained)
-    return GtoStrategy(gaps=args.gaps)
+def make_strategy(args) -> AnyStack | DepthStrategy:
+    """The chosen strategy, able to play any stack up to 100 big blinds."""
+    folder = getattr(args, "trained", None)  # some commands do not have this option
+    if folder and has_sizes(folder):
+        return DepthStrategy(folder)
+    return AnyStack(TrainedStrategy(folder) if folder else GtoStrategy(gaps=args.gaps))
 
 
 def strategy_label(args) -> str:

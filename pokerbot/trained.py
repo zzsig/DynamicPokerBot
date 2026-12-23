@@ -233,8 +233,9 @@ def read_raise(node: Node, level: int, raised_to: int,
     """The trained raises that stand for a raise from `level` to `raised_to` chips.
 
     `stack` is what being all in takes. It need not be the trained stack: all in always stands
-    for all in. Each comes with its share, and with whether to call where the trained row folds. That is for
-    raises below the smallest trained one: the smaller they are, the less they can make us fold.
+    for all in. Each comes with its share, and with whether to call where the trained row folds.
+    That is for raises below the smallest trained one: the smaller they are, the less they can
+    make us fold.
     """
     targets = [stack if branch.is_all_in
                else min(stack, round(level * branch.level / node.level)) for branch in node.raises]
@@ -411,8 +412,8 @@ class TrainedStrategy:
         """The trained situations that stand for this one, and how they were found."""
         stack = stack_in_play(view)
         contributed = [0, 0]
-        contributed[view.button] = min(SMALL_BLIND, stack)
-        contributed[1 - view.button] = min(BIG_BLIND, stack)
+        contributed[view.button] = SMALL_BLIND
+        contributed[1 - view.button] = BIG_BLIND
         readings = starts = [Reading(self.root)]
         start_level = max(contributed)
         source = 0

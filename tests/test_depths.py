@@ -1,13 +1,16 @@
 """Strategies for other stack sizes, on tiny made-up training folders."""
 
+from argparse import Namespace
 from dataclasses import replace
 from random import Random
 
 import numpy as np
 import pytest
 
-from pokerbot import depths, trained
+from pokerbot import cli, depths, pushfold, trained
+from pokerbot.cards import COMBOS, DECK, preflop_class
 from pokerbot.depths import DepthStrategy, nearest_stack, pack
+from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, FOLD, Action, Hand
 from pokerbot.trained import TrainedStrategy, read_raise, stack_in_play
 from test_trained import Trainer, write_training
@@ -34,16 +37,12 @@ def strategy(folder):
     return DepthStrategy(folder)
 
 
-def with_stack(view, stack):
-    """The same decision with other stacks: one for both seats, or one for each."""
-    each = stack if isinstance(stack, tuple) else (stack, stack)
-    stacks = tuple(chips - paid for chips, paid in zip(each, view.contributed))
-    high = view.street_bets[view.seat] + min(each) - view.contributed[view.seat]
-    return replace(view, stacks=stacks, max_raise_to=high, min_raise_to=min(view.min_raise_to, high))
-
-
-def first_view():
-    return Hand("As Kd 7c 2h Ts 9s 2c Kh 3h".split(), 0).view()
+def hand(stack, actions=()):
+    """A hand after some actions: numbers are raises in chips, "-" is a check or call."""
+    result = Hand("As Kd 7c 2h Ts 9s 2c Kh 3h".split(), 0, stack)
+    for action in actions:
+        result.act(result.view().passive if action == "-" else Action("raise", action))
+    return result
 
 
 @pytest.mark.parametrize("stack, size", [
@@ -53,19 +52,15 @@ def test_the_nearest_size_is_measured_as_a_ratio(stack, size):
     assert nearest_stack((1_000, 2_000, 10_000), stack) == size
 
 
-@pytest.mark.parametrize("stacks, size", [
-    ((1_000, 19_000), 1_000), ((19_000, 1_000), 1_000), ((10_000, 10_000), 10_000)])
-def test_only_the_smaller_stack_counts(strategy, stacks, size):
-    view = with_stack(first_view(), stacks)
-    assert stack_in_play(view) == min(stacks)
-    assert strategy.nearest(view).stack == size
+def test_the_smaller_stack_counts():
+    """Both seats have the same stack at our own table, so make a view where they differ."""
+    view = replace(hand(1_000).view(), stacks=(19_000, 900))
+    assert stack_in_play(view) == 1_000
 
 
 def test_the_stack_in_play_stays_the_same_during_a_hand():
-    hand = Hand.deal(Random(1), 0)
-    for action in (Action("raise", 300), CALL):
-        hand.act(action)
-        assert stack_in_play(hand.view()) == 10_000
+    for actions in ((), (300,), (300, "-"), (300, "-", 400), (1_000,)):
+        assert stack_in_play(hand(1_000, actions).view()) == 1_000
 
 
 def test_packing_keeps_every_chance(strategy, trainings):
@@ -81,7 +76,7 @@ def test_packing_keeps_every_chance(strategy, trainings):
                 if not before.sum():
                     assert not after.sum()
                 else:
-                    assert after / after.sum() == pytest.approx(before / before.sum(), abs=0.01)
+                    assert after / after.sum() == pytest.approx(before / before.sum(), abs=0.5 / 255 * len(before))
 
 
 def test_packing_in_blocks_changes_nothing(trainings, folder, tmp_path, monkeypatch):
@@ -94,7 +89,10 @@ def test_packing_in_blocks_changes_nothing(trainings, folder, tmp_path, monkeypa
 def test_packing_again_replaces_the_size(trainings, tmp_path):
     (tmp_path / "10bb").mkdir()
     (tmp_path / "10bb" / "old").write_text("old")
+    (tmp_path / "partial").mkdir()  # left by a run that was stopped
+    (tmp_path / "partial" / "rest").write_text("rest")
     pack(trainings[10], tmp_path)
+    assert not (tmp_path / "10bb" / "rest").exists()
     assert not (tmp_path / "10bb" / "old").exists() and not (tmp_path / "partial").exists()
     assert list(DepthStrategy(tmp_path).sizes) == [1_000]
 
@@ -137,36 +135,109 @@ def test_missing_and_mismatched_files_are_reported(folder, tmp_path):
         DepthStrategy(tmp_path)
 
 
-def test_decisions_come_from_the_nearest_size(strategy):
-    for stack, size in ((900, 1_000), (3_000, 2_000), (10_000, 10_000)):
-        view = with_stack(first_view(), stack)
-        assert strategy.decide(view) == strategy.sizes[size].decide(view)
-        spot, group = strategy.spot(view), strategy.card_group(view.hole, view.board)
-        assert strategy.decide_for(spot, group) == strategy.decide(view)
-        actions, table = strategy.decide_all(view)
-        assert actions == spot.actions and (table == strategy.sizes[size].decide_all(view)[1]).all()
+@pytest.mark.parametrize("stack, size", [(900, 1_000), (3_000, 2_000), (10_000, 10_000)])
+def test_decisions_come_from_the_nearest_size(strategy, stack, size):
+    for actions in ((), (200,), (200, "-")):
+        view = hand(stack, actions).view()
+        # Hands of every group, so that rows of the wrong size cannot match by chance.
+        for hole in [combo for combo in COMBOS if not set(combo) & set(view.board)][::100]:
+            spot, group = strategy.spot(view), strategy.card_group(hole, view.board)
+            right = strategy.sizes[size]
+            expected = right.decide_for(right.spot(view), right.card_group(hole, view.board))
+            assert strategy.decide_for(spot, group) == expected
+    assert strategy.decide(view) == strategy.sizes[size].decide(view)
 
 
 @pytest.mark.parametrize("stack", [700, 1_337, 2_600])
 def test_all_in_uses_the_real_stack(strategy, stack):
-    spot = strategy.spot(with_stack(first_view(), stack))
+    spot = strategy.spot(hand(stack).view())
     assert spot.actions[-1] == Action("raise", stack)
     assert spot.source == "exact"
 
 
-def test_all_in_is_read_as_all_in_at_any_stack(strategy):
-    root = strategy.sizes[1_000].root  # raises to 4 and 6 of 20 small blinds
-    (node, share, never_folds), = read_raise(root, 100, 700, 700)
-    assert node.is_all_in and share == 1 and not never_folds
-    # A raise to 6 small blinds would be 300, more than the 260 chips here. All in still wins.
-    (node, share, _), = read_raise(root, 100, 260, 260)
-    assert node.is_all_in and share == 1
+@pytest.mark.parametrize("stack", [700, 1_337, 2_600])
+def test_an_all_in_is_read_as_all_in_at_any_stack(strategy, stack):
+    spot = strategy.spot(hand(stack, (stack,)).view())
+    (reading,) = spot.readings
+    assert reading.node.is_all_in and not reading.never_folds
+    assert spot.actions == (CALL, FOLD)
 
 
-def test_no_raise_is_left_when_the_call_is_all_in(strategy):
-    view = first_view()
-    view = replace(with_stack(view, 100), min_raise_to=None, max_raise_to=None)
-    assert strategy.spot(view).actions == (CALL, FOLD)
+def test_a_raise_beyond_the_stack_is_all_in(strategy):
+    root = strategy.sizes[1_000].root  # raises to 4, 6 and 20 small blinds
+    # With 260 chips, the raise to 300 is all in as well, and 250 lies between it and 200.
+    assert [node.level for node, _, _ in read_raise(root, 100, 250, 260)] == [4, 6]
+    shares = [share for _, share, _ in read_raise(root, 100, 250, 260)]
+    # 200, 250 and 260 raise by 0.5, 0.75 and 0.8 times the pot.
+    assert shares == pytest.approx([0.05 * 1.5 / (0.3 * 1.75), 1 - 0.05 * 1.5 / (0.3 * 1.75)])
+
+
+@pytest.mark.parametrize("push_fold", [0, 400])
+def test_random_hands_at_random_stacks(folder, push_fold):
+    """Every choice is legal, and blinds above the stack do not change how the betting is read."""
+    strategy, rng, sources = DepthStrategy(folder, push_fold), Random(7), set()
+    for number in range(600):
+        stack = rng.choice([rng.randint(1, 120), rng.randint(100, 3_000), rng.randint(1, 10_000)])
+        game = Hand(rng.sample(DECK, 9), number % 2, stack)
+        raised = False
+        while not game.finished:
+            view = game.view()
+            decision = strategy.decide(view)
+            assert sum(decision.probabilities) == pytest.approx(1)
+            sources.add(decision.source)
+            if not raised and decision.source != "push or fold":
+                # Blinds and calls are read exactly only while the pot is a trained one.
+                assert decision.source in ("exact", "rule") or stack < 100
+            action = decision.pick(rng)
+            if view.can_raise and rng.random() < 0.3:
+                action = view.raise_to(rng.randint(view.min_raise_to, view.max_raise_to))
+            raised |= action.kind == "raise"
+            game.act(action)  # refuses anything illegal
+    assert {"exact", "translated", "rule"} <= sources
+    assert ("push or fold" in sources) == bool(push_fold)
+
+
+def test_a_stack_below_the_big_blind_only_calls_or_folds(folder):
+    """No betting can come before this decision, so capped blinds never have to be read."""
+    game = hand(70)
+    spot = DepthStrategy(folder, push_fold=0).spot(game.view())
+    assert (spot.actions, spot.source) == ((CALL, FOLD), "exact")
+    game.act(CALL)
+    assert game.finished
+
+
+@pytest.mark.parametrize("hole", ["Ah Ad", "7h 2c", "Kh 4c"])
+def test_very_short_stacks_go_all_in_or_fold_as_solved(strategy, hole):
+    hole = tuple(hole.split())
+    place = pushfold.CLASS_INDEX[preflop_class(hole)]
+    for stack in (150, 400):
+        push, call = pushfold.solve(stack)
+        for actions, chances in (((), push), ((stack,), call)):
+            spot = strategy.spot(hand(stack, actions).view())
+            decision = strategy.decide_for(spot, strategy.card_group(hole, ()))
+            assert decision.source == "push or fold"
+            assert decision.probabilities[1] == pytest.approx(chances[place])
+    assert strategy.decide(hand(401).view()).source != "push or fold"
+    assert strategy.decide(hand(400, ("-",)).view()).source != "push or fold"
+
+
+def test_a_situation_trained_very_often_is_packed(trainings, tmp_path):
+    """The totals of one row can add up to more than 32 bits hold."""
+    for path in trainings[10].iterdir():
+        (tmp_path / path.name).symlink_to(path)
+    name = trained.SUMS.format(street=0, stage=0, player=1)
+    (tmp_path / name).unlink()
+    np.full_like(np.fromfile(trainings[10] / name, dtype="<i4"), 2_000_000_000).tofile(tmp_path / name)
+    size = DepthStrategy(pack(tmp_path, tmp_path / "packed").parent).sizes[1_000]
+    assert len(set(size._row(size.root, 2))) == 1
+    assert size._training(size.root) == 2_000_000_000 * 5 * len(size.root.branches)
+
+
+def test_the_trained_option_takes_one_size_or_several(folder, trainings):
+    several = cli.make_strategy(Namespace(trained=folder))
+    assert isinstance(several, DepthStrategy)
+    one = cli.make_strategy(Namespace(trained=trainings[100]))
+    assert isinstance(one, AnyStack) and isinstance(one.base, TrainedStrategy)
 
 
 def test_checksums_cover_every_file(strategy, folder):

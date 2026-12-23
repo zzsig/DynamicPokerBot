@@ -3,7 +3,8 @@
 Only the smaller of the two stacks can be won or lost, so that is the size that counts. Each
 trained size is a game of its own, trained with slumbot2019 (see pokerbot/trained.py). A hand
 between two sizes uses the nearest one: its bets keep their share of the pot, and all in stays
-all in.
+all in. With very few chips it goes all in or folds before the flop, as solved exactly in
+pokerbot/pushfold.py.
 
 The folder holds one `groups` folder with the card groups, which every size shares, and a folder
 such as `20bb` per size. Chances are stored in steps of 1/255, a quarter of the trainer's file
@@ -21,12 +22,15 @@ from pathlib import Path
 import numpy as np
 
 from pokerbot.baseline import file_sha256
+from pokerbot.cards import preflop_class
+from pokerbot.stacks import AnyStack, PushFoldSpot, Settings
 from pokerbot.strategy import Decision
 from pokerbot.table import BIG_BLIND, SMALL_BLIND, View
 from pokerbot.trained import (
     GROUPS, RIVER_GROUPS, TREE, CardGroup, Node, TrainedSpot, TrainedStrategy, open_groups,
     read_tree, situations, stack_in_play, street_starts)
 
+PUSH_FOLD = 4 * BIG_BLIND  # the largest stack that only goes all in or folds before the flop
 SHARED = "groups"
 CHANCES = "{street}-{player}.chances"
 VISITS = "{street}-{player}-visits.npy"  # by the start of each situation's rows
@@ -58,16 +62,21 @@ class TrainedSize(TrainedStrategy):
         return int(self._visits[node.street, node.player][node.start])
 
 
+def has_sizes(folder: Path | str) -> bool:
+    """Whether a folder holds packed stack sizes, and not a single training."""
+    return any(Path(folder).glob("*bb"))
+
+
 class DepthStrategy:
     """Every trained size in a folder, used like a single strategy."""
 
-    def __init__(self, folder: Path | str):
-        self.folder = Path(folder)
-        names = [path.name for path in self.folder.glob("*bb")]
-        if not names:
+    def __init__(self, folder: Path | str, push_fold: int = PUSH_FOLD):
+        self.folder, self.push_fold = Path(folder), push_fold
+        self._short = AnyStack(self, Settings(push_fold=push_fold))
+        if not has_sizes(folder):
             raise FileNotFoundError(f"{folder} has no trained stack sizes")
         groups = open_groups(self.folder / SHARED)
-        found = [TrainedSize(self.folder / name, groups) for name in names]
+        found = [TrainedSize(path, groups) for path in self.folder.glob("*bb")]
         self.sizes = {size.stack: size for size in sorted(found, key=lambda size: size.stack)}
 
     def nearest(self, view: View) -> TrainedSize:
@@ -75,19 +84,26 @@ class DepthStrategy:
         return self.sizes[nearest_stack(tuple(self.sizes), stack_in_play(view))]
 
     def decide(self, view: View) -> Decision:
-        return self.nearest(view).decide(view)
+        """The strategy's action probabilities for the player to act."""
+        return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
 
-    def decide_all(self, view: View):
-        return self.nearest(view).decide_all(view)
-
-    def spot(self, view: View) -> TrainedSpot:
+    def spot(self, view: View) -> TrainedSpot | PushFoldSpot:
+        if stack_in_play(view) <= self.push_fold:
+            spot = self._short.push_fold_spot(view)
+            if spot is not None:
+                return spot
         return self.nearest(view).spot(view)
 
-    def card_group(self, hole, board) -> CardGroup:
-        return next(iter(self.sizes.values())).card_group(hole, board)  # the same for all sizes
+    def card_group(self, hole, board) -> tuple[str | None, CardGroup]:
+        """The starting hand before the flop, and the group, which is the same for all sizes."""
+        group = next(iter(self.sizes.values())).card_group(hole, board)
+        return None if board else preflop_class(hole), group
 
-    def decide_for(self, spot: TrainedSpot, group: CardGroup) -> Decision:
-        return self.nearest(spot.view).decide_for(spot, group)
+    def decide_for(self, spot, group) -> Decision:
+        """The action probabilities if the player to act held cards from `group`."""
+        if isinstance(spot, PushFoldSpot):
+            return self._short.decide_for(spot, group)
+        return self.nearest(spot.view).decide_for(spot, group[1])
 
     def checksums(self) -> dict[str, str]:
         """SHA256 of every file this strategy was loaded from. Takes several seconds."""
