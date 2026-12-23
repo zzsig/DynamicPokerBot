@@ -7,6 +7,7 @@ name = "pokerbot"
 version = "0.1.0"
 description = "Heads-up no-limit hold'em bot that plays a near-GTO strategy in simulation"
 requires-python = ">=3.11"
+license = { file = "LICENSE" }
 dependencies = ["eval7>=0.1.10", "numpy>=1.26", "orjson>=3.9"]
 
 [project.optional-dependencies]
@@ -14,6 +15,7 @@ test = ["pokerkit>=0.6", "pytest>=8"]
 
 [tool.setuptools]
 packages = ["pokerbot"]
+package-data = { pokerbot = ["play.html"] }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

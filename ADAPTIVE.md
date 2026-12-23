@@ -8,6 +8,9 @@ the baseline exactly.
 python -m pokerbot.calibrate                 # once, and again whenever the baseline changes
 python -m pokerbot.sessions --set tuning     # compare it with the baseline over whole sessions
 python -m pokerbot.sessions --opponent maniac --sessions 8 --hands 300   # a quick look
+python -m pokerbot match --adapt             # play the scripted opponents
+python -m pokerbot watch --adapt --hands 20 --opponent maniac   # see what it does
+python -m pokerbot attack --adapt            # try to mislead it, then attack it
 ```
 
 ## How it works
@@ -21,6 +24,7 @@ python -m pokerbot.sessions --opponent maniac --sessions 8 --hands 300   # a qui
 | `pokerbot/adaptive.py` | Turns the model into a shift away from the baseline. |
 | `pokerbot/practice.py` | Opponents with a planted leak, and ones that change style. |
 | `pokerbot/sessions.py` | Plays whole sessions and measures the gain. |
+| `pokerbot/mislead.py` | Misleads the bot on purpose and then attacks it. |
 
 **Learning.** After each hand the bot learns from the public betting, its own cards, and cards shown
 at a showdown. It never sees folded cards. Two models learn side by side. One starts from the
@@ -46,15 +50,18 @@ fault, so they are the fairer test.
 
 A session is many hands in a row against one opponent. Each session is played twice with the cards
 swapped, by two separate copies of the bot, so neither sees a deal twice. All players get the same
-cards. The 95% ranges are worked out over sessions. Three comparisons separate adapting from luck
+cards. The 95% ranges are worked out over sessions. These comparisons separate adapting from luck
 and from faults of the baseline:
 
 - **baseline:** the same bot without adapting.
-- **wrong-model:** does not learn, and uses a model of a different opponent.
 - **average-model:** does not learn, and uses one model of all the tuning opponents together.
 
 The baseline has known faults, so a gain over it alone could be a repair that has nothing to do with
-the opponent. A gain over the other two shows that reading the right player matters.
+the opponent. A gain over the average model shows that reading the right player matters.
+
+Run A also had a `wrong-model` player, with a model of a different opponent. It was too easy to beat to
+prove anything, so it was removed. Run B used the `call` setting, which was removed too. Commits
+e3e0eea and 3db39ee can still repeat those runs.
 
 ## Tuning
 
@@ -269,8 +276,94 @@ clearly worse than the baseline there. The leaky average is also shown without i
 - **The fault:** adapting did not lose to any of the three new opponents that raise too much. The gains
   are +2.3 ± 4.7, +12.6 ± 12.4 and +0.4 ± 3.1. That rules out a loss as large as the old one, but
   not one of a few bb/100.
-- **Near-GTO players:** the gain is real but small. Without the best opponent it is +4.4 ± 3.6.
+- **Near-GTO players:** the gain in this run is small. Without the best opponent it is +4.4 ± 3.6.
 - **Reading the opponent:** the condition set before the run is met. But the average model did
   5.8 ± 6.8 worse than the baseline on the leaky opponents, so the +11.8 over it overstates what
-  reading is worth. The figure to quote for near-GTO players is +6.0 ± 3.9 over the baseline.
+  reading is worth. The figure for near-GTO players is +6.0 ± 3.9 over the baseline, but run D did not
+  repeat it.
 - **Simple players:** nearly all of the large gains still come from opponents with rules of their own.
+
+## Plan for run D: opening more hands
+
+Written before the run. The settings do not change after this point.
+
+The rule against extra raises over a bet also stops the button from opening more hands before the flop.
+Run D asks whether to allow that. The candidate, `opens-more`, is the same bot, except that its first
+raise from the button is free. The ten opponents in `--set openings` are new to the bot. Some fold too
+much before the flop. Others raise back or do not give up, which should punish extra openings.
+
+Run D plays them and `itself` with the baseline, adapting and opens-more players, 40 sessions of 500
+deals each, seed 2033. The candidate becomes the bot's normal play only if it meets all of these:
+
+1. Its average gain over the adapting bot, over the ten opponents, is above zero with 95% confidence.
+2. Against no opponent is the whole 95% range of that gain below -5 bb/100.
+3. Against `leaky-reraises-first` and `reraiser` the best estimate of that gain is above -10.
+4. Against `itself`, the range of that gain does not lie wholly below -1 bb/100.
+
+## Results of run D
+
+**Opening more hands won nothing, so the rule stays.** `opens-more` missed mark 1: its average gain over
+the adapting bot was -0.4 ± 0.9. It met the other three. The setting was removed again. Commit c94bd72,
+seed 2033, in bb/100. Each cell compares the same 40,000 hands.
+
+| Opponent | Baseline | Adapting | Adapting over baseline | Opens-more over adapting |
+| --- | --- | --- | --- | --- |
+| leaky-folds-first | +24.8 | +24.8 | -0.1 ± 5.5 | -4.9 ± 4.2 |
+| leaky-reraises-first | +30.4 | +23.6 | -6.8 ± 7.4 | +1.3 ± 4.0 |
+| leaky-calls-first | +20.6 | +17.4 | -3.1 ± 9.5 | +1.2 ± 3.9 |
+| leaky-folds-flop | +38.3 | +39.9 | +1.5 ± 3.0 | -0.9 ± 1.4 |
+| leaky-raises-flop | +9.9 | +7.8 | -2.1 ± 3.3 | -0.1 ± 1.4 |
+| leaky-calls-late | +32.2 | +29.2 | -3.0 ± 4.7 | -0.5 ± 2.0 |
+| nit | +22.3 | +34.4 | +12.1 ± 3.6 | +1.9 ± 1.6 |
+| sticky | -56.3 | +81.7 | +138.0 ± 11.0 | +0.5 ± 0.9 |
+| reraiser | +48.0 | +67.8 | +19.8 ± 9.1 | -0.9 ± 3.2 |
+| half-bluffer | +26.2 | +30.5 | +4.3 ± 4.1 | -1.9 ± 2.2 |
+| itself | +5.1 | +4.1 | -1.0 ± 3.2 | -0.1 ± 1.2 |
+
+| Average | Adapting over baseline | Opens-more over adapting |
+| --- | --- | --- |
+| **6 leaky opponents** | -2.3 ± 3.3 | -0.7 ± 1.4 |
+| 4 with rules of their own | +43.6 ± 3.6 | -0.1 ± 1.2 |
+| all 10 | +16.1 ± 2.5 | -0.4 ± 0.9 |
+
+**This run does not repeat the result of run C.** There, adapting gained +6.0 ± 3.9 on seven near-GTO
+players with one leak. Here it gained nothing on six others. So a gain on near-GTO players is not shown.
+
+- **The runs really differ:** run C less run D is +8.3 ± 5.0. The average over all thirteen opponents,
+  +2.2 ± 2.5, mixes two unlike groups. That range covers only luck with the cards. With the
+  thirteen taken as a sample of possible opponents it is about ± 4.1.
+- **A likely reason, not tested:** the leaks in run D are on one or two streets only.
+- **Playing longer did not help:** the gain on the leaky opponents was -0.1 ± 3.4 in the first half of a
+  session and -4.4 ± 4.7 in the second. The worst were `leaky-reraises-first`, -10.0 ± 9.6 in the second half, and
+  `leaky-raises-flop`, -4.8 ± 4.5. With six opponents, one or two such results can be chance.
+- **Simple players:** the large gains on players with rules of their own appear again.
+
+## Plan for run E: misleading the bot on purpose
+
+Written before the run, and changed once after the reviewer's comments, also before the run.
+
+The opponent knows how the bot learns. For the first 75 deals it plays near-GTO with a big false
+habit: it folds 70% of the hands it would check or call with, calls with 70% of those it would fold, or
+raises half of those it would check or call with. By then the bot mostly trusts what it saw, and a
+longer show would only cost the attacker more. Then it attacks for 225 deals, knowing how the bot plays
+by now. The bot keeps learning. A fourth attacker shows no false habit and attacks from the start.
+
+Each of the four attacks on every street and from the turn on, in 10 sessions of 300 deals, seed 2034.
+That is 6,000 hands against the adapting bot and the same 6,000 against the baseline. The bot is
+the one that run D left as normal, without the extra openings.
+
+A cost is what the attacker wins from the adapting bot, less what it wins from the baseline.
+
+1. **Main mark:** the average cost of the six attacks that mislead first, while attacking. A patient
+   opponent could go on longer than this, so the chips spent on misleading do not count here. It fails
+   if the whole 95% range is above zero.
+2. The same average over the whole session, misleading included. It fails in the same way.
+3. The best attack on the adapting bot does not win over 20 bb/100 more over the whole session than
+   the best attack on the baseline, by the best estimate.
+
+All six attacks use the same deals, so their costs are averaged within each session first. The range
+then comes from the 10 session averages.
+
+Passing does not make the bot safe. The result must name the largest loss that the ranges leave
+possible. The attacker is not perfect either: it looks one action ahead, and it reads hands that the
+baseline plays alike as one. So a better attacker could win more.

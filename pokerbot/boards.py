@@ -80,10 +80,15 @@ def _ranks(values: np.ndarray, included: np.ndarray) -> np.ndarray:
     return result
 
 
+def hand_values(board, indexes) -> np.ndarray:
+    """The values on a full board of the hands with these places in COMBOS."""
+    shared = [EVAL7[card] for card in board]
+    return np.array([eval7.evaluate([*_PAIRS[i], *shared]) for i in indexes], dtype=np.int64)
+
+
 def _values(board) -> np.ndarray:
     """Each hand's value on a full board, or 0 if it shares a card with the board."""
-    shared = [EVAL7[card] for card in board]
-    values = np.array([eval7.evaluate([a, b, *shared]) for a, b in _PAIRS], dtype=np.int64)
+    values = hand_values(board, range(len(COMBOS)))
     for card in board:
         values[HOLDS[card]] = 0
     return values

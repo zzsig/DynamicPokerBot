@@ -175,6 +175,18 @@ def test_a_reraise_is_never_called_for_more_than_the_stack():
     assert values[0] == pytest.approx(STACK, rel=1e-3)
 
 
+def test_a_reraise_is_expected_to_triple_the_pot():
+    hand = Hand("Ac Ah Ks Kh Ad As 9h 9s 3c".split(), 1)  # four aces cannot lose
+    hand.act(Action("raise", 300))
+    hand.act(CALL)
+    for _ in range(2):
+        hand.act(CHECK)
+        hand.act(CHECK)
+    # After a bet of 600 the bot has 900 in, so it plays for 2,700.
+    values = action_values(hand.view(), (Action("raise", 600),), Rates(0, 0, 1)).chips
+    assert values[0] == pytest.approx(2700, rel=1e-3)
+
+
 def test_never_moves_toward_an_action_that_is_not_allowed():
     learned, allowed = np.array([0.0, 300.0, 9999.0]), np.array([True, True, False])
     moved = shift(MIX, learned, np.zeros(3), PLENTY, 1, SETTINGS, allowed)
@@ -192,7 +204,7 @@ def test_a_new_bot_plays_exactly_like_the_baseline(stub_strategy):
     for name in ("maniac", "calls-too-much"):
         assert (play_against(frozen, OPPONENTS[name](), 40)
                 == play_against(GtoBot(stub_strategy), OPPONENTS[name](), 40))
-    assert frozen.moved == 0 and frozen.model.hands == 0
+    assert frozen.model.hands == 0
 
 
 def test_bluffs_more_against_a_folder_and_less_against_a_caller(stub_strategy):
@@ -253,7 +265,7 @@ def test_never_raises_over_a_bet_more_than_the_baseline(stub_strategy, opponent)
 @pytest.mark.parametrize("name", ["maniac", "random", "always-all-in"])
 def test_plays_legally_and_within_the_cap(stub_strategy, name):
     bot = AdaptiveBot.fresh(stub_strategy, make_prior())
-    limit = bot.settings.cap + 1e-9
+    limit, moves = bot.settings.cap + 1e-9, []
 
     class Checked(AdaptiveBot):
         def adjust(self, view, base):
@@ -261,11 +273,12 @@ def test_plays_legally_and_within_the_cap(stub_strategy, name):
             new, old = np.array(decision.probabilities), np.array(base.probabilities)
             assert new.min() >= 0 and new.sum() == pytest.approx(1)
             assert np.abs(new - old).sum() / 2 <= limit and decision.actions == base.actions
+            moves.append(np.abs(new - old).sum())
             return decision
 
     bot = Checked(stub_strategy, bot.model)
     play_against(bot, OPPONENTS[name](), 60)  # the table refuses illegal actions
-    assert bot.moved > 0 and bot.decisions >= 60 and sum(bot.sources.values()) == bot.decisions
+    assert max(moves) > 0 and sum(bot.sources.values()) == len(moves) >= 60
 
 
 def test_a_fixed_model_does_not_learn(stub_strategy):
