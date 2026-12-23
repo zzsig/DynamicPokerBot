@@ -45,8 +45,8 @@ def test_playing_itself_uses_the_same_strategy(monkeypatch):
     bot = cli.GtoBot(StubStrategy())
     assert cli.make_opponent("itself", bot).strategy is bot.strategy and not made
     assert isinstance(cli.make_opponent("original", bot), cli.GtoBot)
-    assert isinstance(cli.make_opponent("itself-not-cautious", bot), cli.GtoBot)
-    assert made == [{"gaps": "uniform", "cautious": False}, {"cautious": False}]
+    assert isinstance(cli.make_opponent("default-bot", bot), cli.GtoBot)
+    assert made == [{"gaps": "uniform"}, {}]
     for name, kind in cli.OPPONENTS.items():
         assert type(cli.make_opponent(name, bot)) is type(kind())
 
@@ -58,6 +58,7 @@ def test_saved_results_can_be_recomputed(run, tmp_path):
     run("match", "--opponent", "maniac", *common)
     run("attack", *common)
     for name in ("match-maniac", "attack-from-preflop"):
+        name += "-nearest-keep-seed-5"
         saved = json.loads((tmp_path / f"{name}.json").read_text())
         result = summarize(saved["chips_per_hand_by_pair"], 2)
         assert (saved["big_blinds_per_100"], saved["margin_95"]) == (result.rate, result.margin)
@@ -69,13 +70,13 @@ def test_saved_results_can_be_recomputed(run, tmp_path):
 def test_options_reach_the_strategy(run, tmp_path, command):
     options.clear()
     extra = [] if command == "watch" else ["--save", str(tmp_path), "--workers", "1"]
-    run(command, "--hands", "4", "--gaps", "uniform", "--no-cautious", *extra)
-    assert options[0] == {"gaps": "uniform", "cautious": False}
+    run(command, "--hands", "4", "--gaps", "uniform", "--thin-raises", "strong", *extra)
+    assert options[0] == {"gaps": "uniform", "thin_raises": "strong"}
     options.clear()
     run(command, "--hands", "4")
-    assert options[0] == {"gaps": "nearest", "cautious": True}
+    assert options[0] == {"gaps": "nearest", "thin_raises": "keep"}
     for file in tmp_path.iterdir():
-        assert json.loads(file.read_text())["cautious"] is False
+        assert json.loads(file.read_text())["thin_raises"] == "strong"
 
 
 def test_attack(run):

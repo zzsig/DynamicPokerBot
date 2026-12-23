@@ -57,9 +57,11 @@ was never learned, the bot tries these in order:
 
 `--gaps uniform` switches 2 and 3 off and plays such situations at random, as the original does.
 
-One more fixed rule is on by default. The strategy raises too freely over bets in situations it was
-trained on only a little (under 3,000 visits), so the bot calls there instead. `--no-cautious`
-switches it off. Neither rule looks at how the opponent plays.
+The strategy also raises too freely over bets in situations it was trained on only a little (under
+3,000 visits). That is nearly every bet it faces on the turn and river. `--thin-raises` picks what
+to do there: `keep` plays the strategy's raises and is the default, `strong` raises only very strong
+hands, and `call` always calls. With `call` the bot almost never raises over a bet on the turn or
+river, even with the best hand. None of these rules looks at how the opponent plays.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
 
