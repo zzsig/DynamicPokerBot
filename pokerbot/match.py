@@ -57,15 +57,22 @@ def play_hand(hand: Hand, bots, rngs) -> float:
 
 
 def average_all_in(hand: Hand, board, rng: Random) -> float:
-    known = hand.holes[0] + hand.holes[1] + board
+    return average_result(hand.holes, board, rng, ALL_IN_BOARDS) * min(hand.contributed)
+
+
+def average_result(holes, board, rng: Random, boards: int) -> float:
+    """The first hand's average showdown result (1 win, 0 tie, -1 loss) over the cards to come.
+
+    With at most two cards to come this is exact. Otherwise it tries `boards` random ones.
+    """
+    known = holes[0] + holes[1] + board
     rest = [card for card in DECK if card not in known]
     missing = 5 - len(board)
     if missing <= 2:
         runouts = list(combinations(rest, missing))
     else:
-        runouts = [tuple(rng.sample(rest, missing)) for _ in range(ALL_IN_BOARDS)]
-    total = sum(compare(*hand.holes, board + runout) for runout in runouts)
-    return total / len(runouts) * min(hand.contributed)
+        runouts = [tuple(rng.sample(rest, missing)) for _ in range(boards)]
+    return sum(compare(*holes, board + runout) for runout in runouts) / len(runouts)
 
 
 def play_deal(bot, opponent, seed: int, index: int) -> float:

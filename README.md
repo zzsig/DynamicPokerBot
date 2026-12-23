@@ -77,6 +77,12 @@ Only this computer can open the page. Finished hands are kept in `data/play/hand
 still knows you the next time. **Start over** makes it forget you and keeps the old hands in a file
 next to it.
 
+Poker swings a lot, so next to the chips you won the page shows your result without the luck of the
+flop, turn and river cards. The luck of the starting cards, and of the bot's choices where it mixes
+its play, stays in. Over 6,000 hands each from five computer players against the standard bot, results
+swung 14 to 41% less, so the same certainty would take 26 to 65% fewer hands. The number changes only
+when a hand is over, because it uses the bot's cards. `pokerbot/luck.py` explains why it is fair.
+
 ## Use
 
 ```sh
@@ -107,6 +113,7 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
 | `pokerbot/play.py`, `play.html` | The table for playing against the bot in a browser. |
+| `pokerbot/luck.py` | Takes the luck of the board cards out of a finished hand. |
 | `Play Poker.command` | Starts that table with a double-click on a Mac. |
 | `pokerbot/attack.py` | An attacker that knows the strategy, to measure how much the bot can lose. |
 
