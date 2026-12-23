@@ -15,15 +15,17 @@ import io
 import json
 import os
 import shutil
+import ssl
 import sys
 import tarfile
 import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from multiprocessing import Pool
 from pathlib import Path
 from random import Random
-from threading import Event, Semaphore
+from threading import Event, Lock, Semaphore
 
 import numpy as np
 import orjson
@@ -54,6 +56,8 @@ STORE_FORMAT = 2
 ZERO_MASS, UNIFORM, LEARNED = 0, 1, 2
 STRENGTH_SAMPLES = 300_000
 _BLOCK_BYTES = 1 << 24
+# The certificates that macOS itself trusts. Python from python.org does not look there.
+SYSTEM_CERTIFICATES = Path("/etc/ssl/cert.pem")
 
 
 def data_dir() -> Path:
@@ -100,13 +104,38 @@ def check_source(folder: Path) -> None:
         raise ValueError(f"{folder} does not match the published code. Delete it and try again.")
 
 
+def _open(url: str):
+    """Open an address, always checking that the server is who it says it is."""
+    context = ssl.create_default_context()
+    try:
+        context.load_verify_locations(SYSTEM_CERTIFICATES)
+    except OSError:  # it is missing or damaged, so only Python's own certificates count
+        pass
+    return urllib.request.urlopen(url, context=context)
+
+
+class _Progress:
+    """Prints how much has been downloaded, all files together, at every half gigabyte."""
+
+    STEP = 500_000_000
+
+    def __init__(self):
+        self._lock, self._bytes = Lock(), 0
+
+    def add(self, count: int) -> None:
+        with self._lock:
+            before, self._bytes = self._bytes, self._bytes + count
+            if before // self.STEP < self._bytes // self.STEP:
+                print(f"  {self._bytes / 1e9:.1f} GB downloaded", flush=True)
+
+
 def fetch_source(data: Path) -> None:
     target = source_dir(data)
     if target.is_dir():
         check_source(target)
         return
     url = f"https://codeload.github.com/{REPOSITORY}/tar.gz/{COMMIT}"
-    with urllib.request.urlopen(url) as response:
+    with _open(url) as response:
         archive = tarfile.open(fileobj=io.BytesIO(response.read()))
     temporary = target.with_name(target.name + ".partial")
     shutil.rmtree(temporary, ignore_errors=True)
@@ -117,16 +146,23 @@ def fetch_source(data: Path) -> None:
     temporary.rmdir()
 
 
-def fetch_asset(folder: Path, name: str) -> None:
+def fetch_asset(folder: Path, name: str, progress: _Progress | None = None) -> None:
+    """Download a file, unless a good copy is there already."""
     path = folder / name
-    if not path.exists():
-        url = f"https://github.com/{REPOSITORY}/releases/download/{RELEASE}/{name}"
-        temporary = path.with_name(name + ".partial")
-        with urllib.request.urlopen(url) as response, temporary.open("wb") as output:
-            shutil.copyfileobj(response, output, 1 << 20)
-        temporary.rename(path)
-    if file_sha256(path) != SHA256[name]:
-        raise ValueError(f"{path} does not match the published file. Delete it and try again.")
+    if path.exists() and file_sha256(path) == SHA256[name]:
+        return
+    url = f"https://github.com/{REPOSITORY}/releases/download/{RELEASE}/{name}"
+    temporary = path.with_name(name + ".partial")
+    with _open(url) as response, temporary.open("wb") as output:
+        while block := response.read(1 << 20):
+            output.write(block)
+            if progress:
+                progress.add(len(block))
+    # A dropped connection looks like the end of the file, so only the checksum shows it.
+    if file_sha256(temporary) != SHA256[name]:
+        temporary.unlink()
+        raise OSError(f"The download of {name} was cut off or damaged.")
+    temporary.replace(path)
 
 
 class _Joined(io.RawIOBase):
@@ -279,8 +315,9 @@ def prepare(data: Path, workers: int) -> None:
     downloads.mkdir(parents=True, exist_ok=True)
     print("Downloading about 4.6 GB and checking it...", flush=True)
     fetch_source(data)
+    progress = _Progress()
     with ThreadPoolExecutor(4) as pool:
-        list(pool.map(lambda name: fetch_asset(downloads, name), SHA256))
+        list(pool.map(lambda name: fetch_asset(downloads, name, progress), SHA256))
     temporary = target.with_name(target.name + ".partial")
     shutil.rmtree(temporary, ignore_errors=True)
     temporary.mkdir()
@@ -294,6 +331,17 @@ def prepare(data: Path, workers: int) -> None:
     print(f"The strategy is ready in {target}")
 
 
+def describe_error(error: Exception) -> str:
+    """What went wrong and what to do about it."""
+    if isinstance(getattr(error, "reason", None), ssl.SSLCertVerificationError):
+        return ("Python has no certificates to check the download server with. If your Python is "
+                "from python.org, open its folder in Applications (such as Python 3.12), "
+                "double-click `Install Certificates.command`, and run this command again.")
+    if isinstance(error, ValueError):  # these say what to do themselves
+        return str(error)
+    return f"{error}\nRun this command again to go on. Files that are complete are kept."
+
+
 def main():
     parser = argparse.ArgumentParser(description="Download and prepare the bot's strategy.",
                                      epilog="Set POKERBOT_DATA to keep it in another folder.")
@@ -301,11 +349,14 @@ def main():
     parser.add_argument("--code-only", action="store_true",
                         help="only download the project's code, which the tests need")
     args = parser.parse_args()
-    if args.code_only:
-        data_dir().mkdir(parents=True, exist_ok=True)
-        fetch_source(data_dir())
-        return
-    prepare(data_dir(), args.workers)
+    try:
+        if args.code_only:
+            data_dir().mkdir(parents=True, exist_ok=True)
+            fetch_source(data_dir())
+        else:
+            prepare(data_dir(), args.workers)
+    except (OSError, ValueError, HTTPException) as error:
+        parser.exit(1, f"The strategy is not ready yet. {describe_error(error)}\n")
 
 
 if __name__ == "__main__":

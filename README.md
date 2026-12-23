@@ -27,7 +27,8 @@ because Windows lacks a feature that sharing the work needs.
 ### On a Mac with an M1 or newer
 
 Use Python 3.12. One of the libraries (`eval7`) has no ready-made version for newer Pythons on a Mac.
-8 GB of memory is enough. With [Homebrew](https://brew.sh) installed:
+8 GB of memory is enough. With [Homebrew](https://brew.sh) installed (or skip the first line if you
+have Git and Python 3.12 from python.org):
 
 ```sh
 brew install python@3.12 git
@@ -42,7 +43,19 @@ python -m pokerbot.play
 ```
 
 `--workers 1` keeps the third step in one process, because macOS does not reliably support the way
-the others are started. Next time only `source .venv/bin/activate` and the last line are needed.
+the others are started. Run the steps in this order, and wait for each to finish before the next.
+
+Next time, in every new terminal window, only these are needed:
+
+```sh
+cd DynamicPokerBot
+source .venv/bin/activate
+python -m pokerbot.play
+```
+
+If the download stops with a message about certificates, your Python is from python.org and has not
+been given any. Open `Python 3.12` in Applications, double-click `Install Certificates.command`, and
+run `python -m pokerbot.baseline` again.
 
 ## Play against it
 
