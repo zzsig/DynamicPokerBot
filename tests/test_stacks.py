@@ -64,7 +64,7 @@ def test_every_choice_is_legal_at_any_stack(push_fold):
                 # The strategy may list a fold where checking is free, but it never picks it.
                 assert legal(view, action) or (action == FOLD and not probability)
             hand.act(decision.pick(rng) if number % 3 else other.act(view, rng))
-    assert ("push or fold" in sources) == (push_fold > 0)
+    assert "push or fold" in sources
 
 
 # All in or fold
@@ -93,12 +93,13 @@ def test_calling_a_big_blind_who_is_all_in(strategy):
     assert decision.actions == (FOLD, CALL) and decision.probabilities[1] == pytest.approx(1)
 
 
-def test_only_these_two_spots_and_short_stacks_are_all_in_or_fold(strategy):
+def test_only_these_two_spots_are_all_in_or_fold(strategy):
     def source(actions, stack):
         return strategy.decide(view_after(actions, stack)).source
 
     assert source([], 1000) == "push or fold" == source([raise_to(1000)], 1000)
     assert source([], 1001) != "push or fold"
+    assert source([raise_to(6000)], 6000) == "push or fold"  # an all-in is answered at any stack
     for actions in ([CALL], [raise_to(250)], [CALL, raise_to(1000)], [CALL, CHECK]):
         assert source(actions, 1000) != "push or fold"
 
@@ -164,7 +165,7 @@ def test_chips_from_earlier_streets_count_toward_going_all_in():
 
 def test_a_raise_that_is_not_possible_becomes_a_call():
     strategy = AnyStack(Menu(5000, 10_000), Settings(push_fold=0))
-    decision = strategy.decide(view_after([raise_to(2000)], 2000))
+    decision = strategy.decide(view_after([CALL, raise_to(2000)], 2000))
     assert decision.actions == (FOLD, CALL)
     assert decision.probabilities == pytest.approx((0.1, 0.9))
 

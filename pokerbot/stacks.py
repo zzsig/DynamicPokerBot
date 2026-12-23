@@ -3,8 +3,8 @@
 `AnyStack` picks one of three ways, by how many chips are at stake in the hand:
 
 - 100 big blinds: the strategy itself, unchanged.
-- Up to `Settings.push_fold`: before the flop the button goes all in or folds, and the big blind
-  answers an all-in, both as solved in `pushfold`.
+- All in before the flop: up to `Settings.push_fold` the button goes all in or folds, and with any
+  stack the big blind answers the button's all-in, both as solved in `pushfold`.
 - Anything else: what the strategy would do with the same cards and betting at 100 big blinds, fitted
   to the real stack. A bet that would put in most of the stack becomes all in, and a raise that is
   no longer possible becomes a call.
@@ -24,7 +24,7 @@ from pokerbot.table import BIG_BLIND, CALL, FOLD, STACK, Action, BoardDealt, Vie
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    push_fold: int = 10 * BIG_BLIND  # the largest stack that only goes all in or folds
+    push_fold: int = 10 * BIG_BLIND  # the largest stack with which the button does so
     commit: float = 0.4  # a bet that puts in at least this share of the stack becomes all in
 
 
@@ -69,7 +69,7 @@ class AnyStack:
             raise ValueError(f"No strategy for stacks above {STACK} chips")
         if view.stack == STACK:
             return self.base.spot(view)
-        if view.stack <= self.settings.push_fold and (stay := _all_in_or_fold(view)):
+        if stay := self._all_in_or_fold(view):
             return PushFoldSpot(view, (FOLD, stay))
         full = self.base.spot(at_full_stack(view))
         fitted = [self._fit(view, action) for action in full.actions]
@@ -93,6 +93,16 @@ class AnyStack:
             return Decision(spot.actions, tuple(row), full.source)
         return self.base.decide_for(spot, group)
 
+    def _all_in_or_fold(self, view: View) -> Action | None:
+        """How to put everything in, where the only other choice is to fold."""
+        if view.street != "preflop":
+            return None
+        if view.history:  # the big blind, facing an all-in as the button's first action
+            return CALL if len(view.history) == 1 and not view.can_raise else None
+        if view.stack > self.settings.push_fold:
+            return None
+        return Action("raise", view.max_raise_to) if view.can_raise else CALL
+
     def _fit(self, view: View, action: Action) -> Action:
         if action.kind != "raise":
             return action
@@ -102,15 +112,6 @@ class AnyStack:
         if put_in >= self.settings.commit * view.stack:
             return Action("raise", view.max_raise_to)
         return view.raise_to(action.raise_to)
-
-
-def _all_in_or_fold(view: View) -> Action | None:
-    """How to put everything in, if this is the button's first decision or an answer to its all-in."""
-    if view.street != "preflop":
-        return None
-    if not view.history:
-        return Action("raise", view.max_raise_to) if view.can_raise else CALL
-    return CALL if len(view.history) == 1 and not view.can_raise else None
 
 
 def at_full_stack(view: View) -> View:
