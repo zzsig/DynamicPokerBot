@@ -17,16 +17,18 @@ def play(*actions, button=0):
 
 
 def situations(hand):
-    return [state.situation(event.seat) for state, event in walk(hand.history, hand.button)
+    return [state.situation(event.seat) for state, event in walk(hand.history, hand.button,
+                                                                      hand.stack)
             if isinstance(event, PlayerActed)]
 
 
-def test_state_agrees_with_the_table_in_random_hands():
+@pytest.mark.parametrize("stack", [None, 60, 100, 230, 2500])
+def test_state_agrees_with_the_table_in_random_hands(stack):
     rng, bot = Random(3), RandomBot()
     for number in range(200):
-        hand = Hand.deal(rng, number % 2)
+        hand = Hand.deal(rng, number % 2, stack or STACK)
         while not hand.finished:
-            view, state = hand.view(), PublicState(hand.button)
+            view, state = hand.view(), PublicState(hand.button, hand.stack)
             for event in view.history:
                 state.apply(event)
             assert (state.street, state.board) == (view.street, view.board)

@@ -1,5 +1,8 @@
 """Play against the adapting bot in your browser: `python -m pokerbot.play`.
 
+A game goes on, hand after hand, until one player has all the chips. The next game then starts with
+the same stacks, or with others that you choose.
+
 The page runs on this computer only. Finished hands are kept in `data/play/hands.jsonl`, so the
 bot still knows you, and your result is still there, the next time you start it.
 """
@@ -29,7 +32,8 @@ from pokerbot.opponent_model import group
 from pokerbot.public import FOLD_, KIND, RAISE_, PublicState, walk
 from pokerbot.sessions import record_hand
 from pokerbot.strategy import Decision, GtoStrategy
-from pokerbot.table import FOLD, STACK, STREETS, Action, Hand, PlayerActed, View
+from pokerbot.stacks import AnyStack
+from pokerbot.table import BIG_BLIND, FOLD, STACK, STREETS, Action, Hand, PlayerActed, View
 
 YOU, BOT = 0, 1
 PAGE = Path(__file__).with_name("play.html")
@@ -40,6 +44,8 @@ MAX_REQUEST = 10_000  # bytes
 # A winner is only named after this many hands, with a rate this many margins away from zero.
 CLEAR_HANDS = 100
 CLEAR_MARGINS = 1.5
+# With this many chips in the game, no hand is played for more than the strategy was made for.
+MOST_CHIPS = 2 * STACK
 
 
 class Refused(Exception):
@@ -63,19 +69,33 @@ class Choice:
 
 
 class Game:
-    """One person against one bot, hand after hand. Nothing here is safe to share by threads."""
+    """One person against one bot, in one game after another.
+
+    Nothing here is safe to share by threads.
+    """
 
     def __init__(self, strategy, prior, file: Path, rng: Random | None = None):
         self.strategy, self.prior, self.file = strategy, prior, file
         self.rng = rng or SystemRandom()
         self._clear()
-        for number, hand in enumerate(read_hands(file)):
+        for number, (hand, chips) in enumerate(read_hands(file)):
             if number % 500 == 0:
                 print(f"Learning from your saved hands, from number {number + 1:,}...", flush=True)
-            self._count(hand)
+            if chips is not None and chips != self.chips:  # you had asked for a new game
+                self._begin(chips)
+            self.hand = hand
+            self._count()
+            if chips is None:
+                self.first_hand = len(self.results)
+            else:
+                self._count_game()
+                self._carry_over()
         self._deal()
 
     def _clear(self):
+        self.start = self.chips = (STACK, STACK)  # yours and the bot's, before the current hand
+        self.first_hand = 0  # how many hands were finished before this game began
+        self.games = [0, 0]  # won by you and by the bot
         self.bot = AdaptiveBot.fresh(self.strategy, self.prior)
         self.results: list[int] = []  # your chips won in each hand
         self.adjusted: list[int] = []  # the same without the luck of the board cards
@@ -85,7 +105,7 @@ class Game:
         self.habits = defaultdict(lambda: [0, np.zeros(3), np.zeros(3)])
 
     def _deal(self):
-        self.hand = Hand.deal(self.rng, button=len(self.results) % 2)
+        self.hand = Hand.deal(self.rng, len(self.results) % 2, min(self.chips))
         self.choices: list[Choice] = []
         self.revealed = False
         self._let_bot_act()
@@ -110,7 +130,40 @@ class Game:
         self._check_current(hand)
         if not self.hand.finished:
             raise Refused("Finish this hand first")
+        self._carry_over()
         self._deal()
+
+    def new_game(self, hand: int, you: int, bot: int) -> None:
+        """Leave this game, which then counts for nobody, and start one with these stacks."""
+        self._check_current(hand)
+        if not self.hand.finished and any(
+                isinstance(event, PlayerActed) and event.seat == YOU for event in self.hand.history):
+            raise Refused("Finish this hand first")
+        if min(you, bot) < BIG_BLIND or you + bot > MOST_CHIPS:
+            raise Refused(f"Each stack must be at least 1 big blind, and both together at most "
+                          f"{MOST_CHIPS // BIG_BLIND}")
+        self._begin((you, bot))
+        self._deal()
+
+    def _begin(self, chips: tuple[int, int]) -> None:
+        self.start = self.chips = chips
+        self.first_hand = len(self.results)
+
+    def _carry_over(self) -> None:
+        """Set the stacks for the next hand, or for a new game if this one is over."""
+        self.chips = self._chips_after()
+        if not all(self.chips):
+            self._begin(self.start)
+
+    def _count_game(self) -> None:
+        after = self._chips_after()
+        if not all(after):
+            self.games[YOU if after[YOU] else BOT] += 1
+
+    def _chips_after(self) -> tuple[int, int]:
+        """What each player has now that the hand is over."""
+        won = self.hand.winnings()
+        return self.chips[YOU] + won[YOU], self.chips[BOT] + won[BOT]
 
     def reveal(self, hand: int) -> None:
         self._check_current(hand)
@@ -144,12 +197,14 @@ class Game:
             self.choices.append(Choice(view, base, adapted, action))
             self.hand.act(action)
         if self.hand.finished:
-            save_hand(self.file, self.hand)
-            self._count(self.hand)
+            save_hand(self.file, self.hand, self.chips)
+            self._count()
+            self._count_game()
             self.moves.extend(choice.moved for choice in self.choices)
 
-    def _count(self, hand: Hand):
-        """Add a finished hand to the results, and let the bot learn from it."""
+    def _count(self):
+        """Add the finished hand to the results, and let the bot learn from it."""
+        hand = self.hand
         self.bot.hand_over(record_hand(hand, BOT))
         self.results.append(hand.winnings()[YOU])
         self.adjusted.append(round(self.results[-1] - board_luck(hand)))
@@ -158,7 +213,9 @@ class Game:
             "number": len(self.results), "cards": hand.holes[YOU], "board": hand.board,
             "bot_cards": hand.holes[BOT] if shown else None, "won": self.results[-1],
         }][-RECENT_HANDS:]
-        for state, event in walk(hand.history, hand.button):
+        if hand.stack < self.bot.settings.smallest_stack:
+            return
+        for state, event in walk(hand.history, hand.button, hand.stack):
             if isinstance(event, PlayerActed) and event.seat == YOU:
                 situation = state.situation(YOU)
                 habit = self.habits[state.street, group(situation)]
@@ -170,6 +227,7 @@ class Game:
         """Everything the page shows. The bot's cards are only in it when you may see them."""
         hand = self.hand
         shown = hand.finished and (hand.folded is None or self.revealed)
+        after = self._chips_after() if hand.finished else self.chips
         turn = None
         if not hand.finished:
             view = hand.view()
@@ -177,12 +235,16 @@ class Game:
         return {
             "hand": self.number, "step": len(hand.history), "button": hand.button,
             "cards": hand.holes[YOU], "bot_cards": hand.holes[BOT] if shown else None,
-            "frames": frames(hand), "turn": turn,
+            "frames": frames(hand, self.chips), "turn": turn,
+            "chips": self.chips, "chips_after": after, "over": not all(after),
+            "start": self.start, "most_chips": MOST_CHIPS,
+            "game": sum(self.games) + all(after), "games": self.games,
+            "game_hand": self.number - self.first_hand,
             "won": hand.winnings()[YOU] if hand.finished else None,
             "folded": hand.folded,
             "made": [made_hand(hole + hand.board) for hole in hand.holes]
                     if hand.finished and hand.folded is None else None,
-            "choices": [describe_choice(choice) for choice in self.choices] if shown else [],
+            "choices": [describe_choice(choice, self.chips) for choice in self.choices] if shown else [],
             "results": self.results, "rate": rate(self.results),
             "adjusted": self.adjusted, "adjusted_rate": rate(self.adjusted),
             "verdict": verdict(self.adjusted),
@@ -193,7 +255,8 @@ class Game:
     def _read(self) -> dict:
         model = self.bot.model
         return {"trust": model.trust, "model": model.best, "hands": model.hands,
-                "resets": model.resets, "decisions": len(self.moves),
+                "resets": model.resets, "smallest_stack": self.bot.settings.smallest_stack,
+                "decisions": len(self.moves),
                 "moved": sum(self.moves) / len(self.moves) if self.moves else 0.0}
 
     def _habit_rows(self) -> list[dict]:
@@ -209,35 +272,45 @@ class Game:
         return rows
 
 
-def frames(hand: Hand) -> list[dict]:
-    """The table after each step of the hand, so that the page can play the steps one by one."""
-    state = PublicState(hand.button)
+def frames(hand: Hand, chips: tuple[int, int]) -> list[dict]:
+    """The table after each step of the hand, so that the page can play the steps one by one.
+
+    `chips` is what each player had before it, which may be more than they can lose in it.
+    """
+    state = PublicState(hand.button, hand.stack)
 
     def frame(**step):
         return {"street": state.street, "board": state.board, "bets": tuple(state.bets),
-                "stacks": tuple(STACK - paid for paid in state.paid), "pot": sum(state.paid),
+                "stacks": tuple(had - paid for had, paid in zip(chips, state.paid)), "pot": sum(state.paid),
                 "seat": None, "text": None, **step}
 
     result = [frame()]
     for event in hand.history:
         text, seat = None, None
         if isinstance(event, PlayerActed):
-            seat, text = event.seat, describe_action(state, event.seat, event.action)
+            seat, text = event.seat, describe_action(state, event.seat, event.action, chips)
         state.apply(event)
         result.append(frame(seat=seat, text=text))
     return result
 
 
-def describe_action(state: PublicState, seat: int, action: Action) -> str:
-    """An action as said at a table, such as "Bet 300". `state` is from just before it."""
+def describe_action(state: PublicState, seat: int, action: Action, chips: tuple[int, int]) -> str:
+    """An action as said at a table, such as "Bet 300". `state` is from just before it, and
+    `chips` is what each player had before the hand."""
     if action.kind == "raise":
         text = f"Raise to {action.raise_to:,}" if max(state.bets) else f"Bet {action.raise_to:,}"
-        all_in = action.raise_to - state.bets[seat] == STACK - state.paid[seat]
+        all_in = action.raise_to - state.bets[seat] == state.stack - state.paid[seat]
     else:
         owed = state.to_call(seat)
         text = f"Call {owed:,}" if action.kind == "call" else action.kind.capitalize()
-        all_in = action.kind == "call" and owed == STACK - state.paid[seat]
-    return text + (", all in" if all_in else "")
+        all_in = action.kind == "call" and owed == state.stack - state.paid[seat]
+    if not all_in:
+        return text
+    if chips[seat] == state.stack:
+        return text + ", all in"
+    if action.kind == "call":  # the other player is all in, and this one has chips left
+        return text
+    return text + (", puts you all in" if seat == BOT else ", puts the bot all in")
 
 
 def made_hand(cards) -> str:
@@ -246,13 +319,13 @@ def made_hand(cards) -> str:
     return name if name in NO_ARTICLE else f"a {name}"
 
 
-def describe_choice(choice: Choice) -> dict:
+def describe_choice(choice: Choice, chips: tuple[int, int]) -> dict:
     view = choice.view
-    state = PublicState(view.button)
+    state = PublicState(view.button, view.stack)
     for event in view.history:
         state.apply(event)
     return {"street": view.street, "options": [
-        {"text": describe_action(state, view.seat, action), "usual": usual, "played": played,
+        {"text": describe_action(state, view.seat, action, chips), "usual": usual, "played": played,
          "chosen": action == choice.action}
         for action, usual, played in zip(choice.base.actions, choice.base.probabilities,
                                          choice.adapted.probabilities)]}
@@ -287,17 +360,19 @@ def verdict(results: list[int]) -> str | None:
     return "losing" if clear else "behind"
 
 
-def save_hand(file: Path, hand: Hand) -> None:
+def save_hand(file: Path, hand: Hand, chips: tuple[int, int]) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     actions = [[event.action.kind, event.action.raise_to] for event in hand.history
                if isinstance(event, PlayerActed)]
     deck = [*hand.holes[0], *hand.holes[1], *hand.runout]
     with file.open("a") as stream:
-        stream.write(json.dumps({"button": hand.button, "deck": deck, "actions": actions}) + "\n")
+        stream.write(json.dumps({"button": hand.button, "deck": deck, "actions": actions,
+                                 "chips": chips}) + "\n")
 
 
-def read_hands(file: Path) -> list[Hand]:
-    """The saved hands. A last line cut off by a crash is removed from the file."""
+def read_hands(file: Path) -> list[tuple[Hand, tuple[int, int] | None]]:
+    """The saved hands, each with the chips that both players had before it. Those are None in
+    hands from before there were games. A last line cut off by a crash is removed from the file."""
     if not file.exists():
         return []
     content = file.read_bytes()
@@ -315,19 +390,25 @@ def read_hands(file: Path) -> list[Hand]:
     return hands
 
 
-def replay(saved: dict) -> Hand:
-    hand = Hand(saved["deck"], saved["button"])
+def replay(saved: dict) -> tuple[Hand, tuple[int, int] | None]:
+    chips = None
+    if "chips" in saved:
+        you, bot = chips = tuple(saved["chips"])
+        if you + bot > MOST_CHIPS:
+            raise ValueError("There are too many chips")
+    hand = Hand(saved["deck"], saved["button"], min(chips) if chips else STACK)
     for kind, raise_to in saved["actions"]:
         hand.act(Action(kind, raise_to))
     if not hand.finished:
         raise ValueError("The hand stops halfway")
-    return hand
+    return hand, chips
 
 
 def make_server(game: Game, port: int) -> ThreadingHTTPServer:
     """A server for this computer only. Port 0 picks a free one."""
     lock = Lock()
     actions = {"/api/act": game.act, "/api/next": game.next_hand, "/api/reveal": game.reveal,
+               "/api/new-game": game.new_game,
                "/api/start-over": game.start_over}
 
     class Handler(BaseHTTPRequestHandler):
@@ -395,6 +476,7 @@ def make_server(game: Game, port: int) -> ThreadingHTTPServer:
 def check_arguments(path: str, arguments) -> None:
     """Raise ValueError unless a request has the arguments its action needs, of the right types."""
     needed = {"/api/act": {"hand": int, "step": int, "kind": str, "raise_to": int},
+              "/api/new-game": {"hand": int, "you": int, "bot": int},
               "/api/next": {"hand": int}, "/api/reveal": {"hand": int}, "/api/start-over": {}}[path]
     if type(arguments) is not dict or {k: type(v) for k, v in arguments.items()} != needed:
         raise ValueError(f"{path} needs {needed}")
@@ -407,7 +489,7 @@ def main():
     args = parser.parse_args()
     print("Loading the bot...", flush=True)
     try:
-        strategy = GtoStrategy()
+        strategy = AnyStack(GtoStrategy())
         prior = load_prior(strategy, prior_path())
         warm_up()
         game = Game(strategy, prior, baseline.data_dir() / "play" / "hands.jsonl")

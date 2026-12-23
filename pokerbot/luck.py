@@ -18,7 +18,7 @@ from random import Random
 
 from pokerbot.match import average_result
 from pokerbot.public import walk
-from pokerbot.table import STACK, BoardDealt, Hand
+from pokerbot.table import BoardDealt, Hand
 
 WEIGHTS = {"flop": 2.0, "turn": 1.6, "river": 1.5}
 # Tried before the flop, where there are too many to try them all. The estimate is off by about
@@ -34,13 +34,13 @@ def board_luck(hand: Hand) -> float:
     if not hand.finished:
         raise ValueError("The hand is not over")
     luck, before = 0.0, None
-    for state, event in walk(hand.history, hand.button):
+    for state, event in walk(hand.history, hand.button, hand.stack):
         if isinstance(event, BoardDealt):
             stake = min(state.paid)
             if before is None:
                 before = _average(hand, state.board)
             after = _average(hand, state.board + event.cards)
-            luck += (after - before) * stake * (1 if stake == STACK else WEIGHTS[event.street])
+            luck += (after - before) * stake * (1 if stake == hand.stack else WEIGHTS[event.street])
             before = after
     return luck
 
