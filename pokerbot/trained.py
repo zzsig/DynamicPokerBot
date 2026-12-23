@@ -36,7 +36,7 @@ from pokerbot.cards import COMBOS, DECK, EVAL7
 from pokerbot.opponents import strength
 from pokerbot.strategy import Decision, rule_action
 from pokerbot.table import (
-    BIG_BLIND, FOLD, SMALL_BLIND, STACK, STREETS, Action, PlayerActed, View,
+    BIG_BLIND, FOLD, SMALL_BLIND, STREETS, Action, PlayerActed, View,
 )
 
 # The trainer counts in small blinds, and numbers cards the way `DECK` is ordered.
@@ -153,6 +153,7 @@ class Node:
     is_call: bool  # whether the first branch is a check or call
     is_fold: bool  # whether there is a branch for folding
     branches: list["Node"] = field(default_factory=list, repr=False)
+    is_all_in: bool = False
     start: int = 0  # where this node's rows start in the file, counted in actions per hand
 
     @property
@@ -165,7 +166,7 @@ _RECORD = Struct("<IHHHBB")
 
 def read_tree(data: bytes) -> tuple[Node, dict]:
     """The first situation, and how many actions each (street, player) file has per hand."""
-    widths, numbers, position = {}, {}, 0
+    widths, numbers, nodes, position = {}, {}, [], 0
 
     def read() -> Node:
         nonlocal position
@@ -179,6 +180,7 @@ def read_tree(data: bytes) -> tuple[Node, dict]:
                 raise ValueError("Betting trees that share situations are not supported")
             numbers[street, player] += 1
         node = Node(street, player, level, bool(flags & 1), bool(flags & 2))
+        nodes.append(node)
         if count > 1:  # the trainer stores nothing where there is no choice
             node.start = widths.get((street, player), 0)
             widths[street, player] = node.start + count
@@ -188,10 +190,21 @@ def read_tree(data: bytes) -> tuple[Node, dict]:
     root = read()
     if position != len(data):
         raise ValueError("The betting tree has unread data")
+    stack = max(node.level for node in nodes)  # every tree here has all-in raises
+    for node in nodes:
+        node.is_all_in = node.level == stack
     return root, widths
 
 
-def _street_starts(root: Node) -> dict[str, list[Node]]:
+def situations(root: Node):
+    """Every situation with a choice, in the order of the trainer's files."""
+    if len(root.branches) > 1:
+        yield root
+    for branch in root.branches:
+        yield from situations(branch)
+
+
+def street_starts(root: Node) -> dict[str, list[Node]]:
     """The situations that begin each later street, leaving out those where all is in."""
     starts = {street: [] for street in STREETS[1:]}
     waiting = [root]
@@ -205,19 +218,26 @@ def _street_starts(root: Node) -> dict[str, list[Node]]:
     return starts
 
 
+def stack_in_play(view: View) -> int:
+    """The chips the player with fewer of them started the hand with. More can never be lost."""
+    return min(map(sum, zip(view.stacks, view.contributed)))
+
+
 def _distance(node: Node, level: int) -> float:
     """How far the trained amount put in by each player is from the real one, as a log ratio."""
     return abs(math.log(node.level * SMALL_BLIND / level))
 
 
-def read_raise(node: Node, level: int, raised_to: int) -> list[tuple[Node, float, bool]]:
+def read_raise(node: Node, level: int, raised_to: int,
+               stack: int) -> list[tuple[Node, float, bool]]:
     """The trained raises that stand for a raise from `level` to `raised_to` chips.
 
-    Each comes with its share, and with whether to call where the trained row folds. That is for
+    `stack` is what being all in takes. It need not be the trained stack: all in always stands
+    for all in. Each comes with its share, and with whether to call where the trained row folds. That is for
     raises below the smallest trained one: the smaller they are, the less they can make us fold.
     """
-    targets = [STACK if branch.level * SMALL_BLIND == STACK
-               else round(level * branch.level / node.level) for branch in node.raises]
+    targets = [stack if branch.is_all_in
+               else min(stack, round(level * branch.level / node.level)) for branch in node.raises]
     if raised_to >= targets[-1]:
         return [(node.raises[-1], 1.0, False)]
     if raised_to in targets:
@@ -267,29 +287,33 @@ class TrainedSpot:
     source: str
 
 
+def open_groups(folder: Path) -> tuple[list, np.ndarray, dict[str, int]]:
+    """The card groups before the river, those on the river, and how many each street has."""
+    groups = [np.memmap(folder / name, mode="r", dtype=dtype)
+              for name, dtype in zip(GROUPS, ("<u2", "<i4", "<u2"))]
+    river = np.load(folder / RIVER_GROUPS)
+    return groups, river, dict(zip(STREETS, (int(part.max()) + 1 for part in (*groups, river))))
+
+
 class TrainedStrategy:
     def __init__(self, folder: Path | str):
         self.folder = Path(folder)
         if not (self.folder / RIVER_GROUPS).exists():
             raise FileNotFoundError(f"Run `python -m pokerbot.trained {folder}` first")
-        self.root, widths = read_tree((self.folder / TREE).read_bytes())
-        self._starts = _street_starts(self.root)
-        self._groups = [np.memmap(self.folder / name, mode="r", dtype=dtype)
-                        for name, dtype in zip(GROUPS, ("<u2", "<i4", "<u2"))]
-        self._river_groups = np.load(self.folder / RIVER_GROUPS)
-        hands = [int(groups.max()) + 1 for groups in (*self._groups, self._river_groups)]
+        self.root, self.widths = read_tree((self.folder / TREE).read_bytes())
+        self._starts = street_starts(self.root)
+        self._groups, self._river_groups, self._hands = open_groups(self.folder)
         self._files = [self.folder / name for name in (TREE, *GROUPS, RIVER_GROUPS)]
         self._sums = {}
         stage = latest_stage(self.folder)
-        for (street, player), width in widths.items():
+        for (street, player), width in self.widths.items():
             number = STREETS.index(street)
             path = self.folder / SUMS.format(street=number, stage=stage, player=player)
             sums = np.memmap(path, dtype="<i4", mode="r")
-            if len(sums) != width * hands[number]:
+            if len(sums) != width * self._hands[street]:
                 raise ValueError(f"{path.name} does not match the betting tree and card groups")
             self._sums[street, player] = sums
             self._files.append(path)
-        self._hands = dict(zip(STREETS, hands))
 
     def checksums(self) -> dict[str, str]:
         """SHA256 of every file this strategy was loaded from. Takes several seconds."""
@@ -349,7 +373,7 @@ class TrainedStrategy:
         for branch in node.raises:
             if not view.can_raise:
                 actions.append(view.passive)
-            elif branch.level * SMALL_BLIND == STACK:
+            elif branch.is_all_in:
                 actions.append(view.raise_to(view.max_raise_to))
             else:
                 actions.append(view.raise_to(round(level * branch.level / node.level) - earlier))
@@ -385,10 +409,12 @@ class TrainedStrategy:
 
     def _read(self, view: View) -> tuple[list[Reading], str]:
         """The trained situations that stand for this one, and how they were found."""
+        stack = stack_in_play(view)
         contributed = [0, 0]
-        contributed[view.button], contributed[1 - view.button] = SMALL_BLIND, BIG_BLIND
+        contributed[view.button] = min(SMALL_BLIND, stack)
+        contributed[1 - view.button] = min(BIG_BLIND, stack)
         readings = starts = [Reading(self.root)]
-        start_level = BIG_BLIND
+        start_level = max(contributed)
         source = 0
         for event in view.history:
             level = max(contributed)
@@ -415,7 +441,7 @@ class TrainedStrategy:
                             else Reading(r.node.branches[0], r.share) for r in starts]
                 readings = [Reading(node, reading.share * share, never_folds) for reading in able
                             for node, share, never_folds in read_raise(
-                                reading.node, level, contributed[event.seat])]
+                                reading.node, level, contributed[event.seat], stack)]
             if any(r.node.level * SMALL_BLIND != max(contributed) for r in readings):
                 source = max(source, SOURCES.index("translated"))
         whole = sum(reading.share for reading in readings)

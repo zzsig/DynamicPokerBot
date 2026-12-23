@@ -25,7 +25,8 @@ class Trainer:
     Two raises are allowed per street. Every situation with a choice gets random totals.
     """
 
-    def __init__(self):
+    def __init__(self, stack=200):
+        self.stack = stack  # in small blinds
         self.records, self.numbers = [], {}
         self.rows = {}  # {line of play: (street, player, totals)}, with lines like "cc/r4c/"
         self.sums = {(street, player): [] for street in range(4) for player in (0, 1)}
@@ -34,9 +35,9 @@ class Trainer:
 
     def add(self, line, street, player, level, raises, to_act):
         options = []
-        if level < 200:
-            sizes = {level + level, level + 2 * level, 200} if raises < 2 else set()
-            options = sorted(size for size in sizes if size == 200 or size < 100)
+        if level < self.stack:
+            sizes = {level + level, level + 2 * level, self.stack} if raises < 2 else set()
+            options = sorted(size for size in sizes if size == self.stack or 2 * size < self.stack)
         can_fold = raises > 0 or line == ""
         number = self.numbers.get((street, player), 0)
         self.numbers[street, player] = number + 1
@@ -63,14 +64,7 @@ class Trainer:
         self.records.append(pack("<IHHHBB", 0, level, 0, 8 * street, 255, 1))
 
 
-@pytest.fixture(scope="module")
-def trainer():
-    return Trainer()
-
-
-@pytest.fixture(scope="module")
-def folder(trainer, tmp_path_factory):
-    folder = tmp_path_factory.mktemp("trained")
+def write_training(trainer, folder):
     (folder / trained.TREE).write_bytes(b"".join(trainer.records))
     rng = np.random.default_rng(2)
     for name, hands, dtype in zip(trained.GROUPS, (1326, 1755 * 1176, 63193 * 1128),
@@ -81,6 +75,16 @@ def folder(trainer, tmp_path_factory):
         data = np.concatenate([part.ravel() for part in totals]).astype("<i4")
         data.tofile(folder / trained.SUMS.format(street=street, stage=0, player=player))
     return folder
+
+
+@pytest.fixture(scope="module")
+def trainer():
+    return Trainer()
+
+
+@pytest.fixture(scope="module")
+def folder(trainer, tmp_path_factory):
+    return write_training(trainer, tmp_path_factory.mktemp("trained"))
 
 
 @pytest.fixture(scope="module")
@@ -264,7 +268,7 @@ def readings_of(spot):
     (150, [(4, 0.4, True), (4, 0.6, False)]),  # 0.25 / (0.5 * 1.25)
 ])
 def test_other_sizes_are_a_mix_of_the_nearest_trained_ones(strategy, raised_to, expected):
-    found = read_raise(strategy.root, 100, raised_to)
+    found = read_raise(strategy.root, 100, raised_to, 10_000)
     assert [(node.level, round(share, 4), flag) for node, share, flag in found] == expected
     if raised_to >= 200:
         spot = strategy.spot(play([raised_to]).view())
