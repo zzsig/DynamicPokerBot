@@ -266,9 +266,9 @@ clearly worse than the baseline there. The leaky average is also shown without i
 | 4 scripted | +76.7 ± 6.2 | +54.7 ± 6.2 | +22.0 ± 3.6 |
 | all 11 | +31.7 ± 3.2 | +27.4 ± 4.0 | +4.3 ± 4.3 |
 
-- **The fault:** none of the three opponents that raise too much beats the adapting bot by more than
-  the baseline does, by the best estimates: +2.3 ± 4.7, +12.6 ± 12.4 and +0.4 ± 3.1. That rules out
-  a loss as large as the old one. It does not rule out a loss of a few bb/100.
+- **The fault:** adapting did not lose to any of the three new opponents that raise too much. The gains
+  are +2.3 ± 4.7, +12.6 ± 12.4 and +0.4 ± 3.1. That rules out a loss as large as the old one, but
+  not one of a few bb/100.
 - **Near-GTO players:** the gain is real but small. Without the best opponent it is +4.4 ± 3.6.
 - **Reading the opponent:** the bot also beats the average model on the leaky opponents, and that
   model is not clearly worse than the baseline there. So the condition set before the run is met.
