@@ -9,7 +9,7 @@ from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
 from pokerbot.opponent_model import (
     LOOSENESS, HabitModel, LearningSettings, OpponentModel, Prior, StrengthModel, follow,
-    habit_chances, legal_mask, normalize, style_likelihood, style_means)
+    habit_chances, legal_mask, normalize, shown_chance, style_likelihood, style_means)
 from pokerbot.opponents import OPPONENTS, StyleBot
 from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
@@ -108,6 +108,13 @@ def test_follow_removes_known_cards_and_keeps_weights_valid():
     assert weights[combo_index(record.shown)] > 0
     assert decisions and all(0 < chance <= 1 for *_, chance in decisions)
     assert all(before.sum() == pytest.approx(1) for _, before, _, _ in decisions)
+
+
+def test_no_shown_hand_is_called_impossible():
+    weights = np.zeros(len(COMBOS))
+    weights[combo_index(("As", "Ah"))] = 1
+    assert shown_chance(weights, ("7s", "2h")) == pytest.approx(0.1 / 1326)
+    assert shown_chance(weights, ("As", "Ah")) == pytest.approx(0.9 + 0.1 / 1326)
 
 
 def test_a_raise_makes_strong_hands_more_likely():
@@ -251,12 +258,13 @@ def test_a_change_of_style_is_noticed():
     model = OpponentModel(make_prior())
     for record in hands_against(Fixed(0.9, 0.0), 150):
         model.learn(record)
-    assert model.trust == 1 and model.resets == 0
-    trusts = []
+    assert model.trust == 1
+    learned = sum(counts.sum() for counts in model.models["habits"].counts.values())
+    kept = []
     for record in hands_against(Fixed(0.0, 0.6), 60, seed=2):
         model.learn(record)
-        trusts.append(model.trust)
-    assert min(trusts) < 0.5 or model.resets > 0
+        kept.append(sum(counts.sum() for counts in model.models["habits"].counts.values()))
+    assert min(kept) < 0.3 * learned  # it threw away most of what it had learned
     # Then it learns the new style.
     for record in hands_against(Fixed(0.0, 0.6), 120, seed=3):
         model.learn(record)

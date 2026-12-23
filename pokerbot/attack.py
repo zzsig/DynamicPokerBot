@@ -11,15 +11,13 @@ import math
 from itertools import combinations
 from random import Random
 
-import eval7
 import numpy as np
 
-from pokerbot.cards import COMBOS, DECK, EVAL7, hand_value
+from pokerbot.boards import HOLDS, hand_values
+from pokerbot.cards import COMBOS, DECK, hand_value
 from pokerbot.match import Result, run_parallel, summarize
 from pokerbot.table import BOARD_SIZE, FOLD, STREETS, Action, Hand, PlayerActed, View
 
-_COMBO_CARDS = [(EVAL7[a], EVAL7[b]) for a, b in COMBOS]
-_HOLDS = {card: np.array([card in combo for combo in COMBOS]) for card in DECK}
 SAMPLED_BOARDS = 60
 # Extra raise sizes, as shares of the pot, that the bot's strategy has no exact row for.
 UNKNOWN_SIZES = (0.25, 0.75, 1.25, 3.0)
@@ -108,7 +106,7 @@ class Attacker:
 
     def _remove(self, cards) -> None:
         for card in cards:
-            self.weights[_HOLDS[card]] = 0.0
+            self.weights[HOLDS[card]] = 0.0
 
     def _chances(self, view: View, measure) -> np.ndarray:
         """`measure(decision)` for the bot's decision at `view` with each possible hand."""
@@ -155,20 +153,14 @@ class Attacker:
         for runout in runouts:
             alive = possible.copy()
             for card in runout:
-                alive &= ~_HOLDS[card]
+                alive &= ~HOLDS[card]
             indexes = np.flatnonzero(alive)
             full = board + runout
             mine = hand_value(hole + full)
-            theirs = _values(indexes, full)
+            theirs = hand_values(full, indexes)
             total[indexes] += np.sign(mine - theirs)
             count[indexes] += 1
         return total / np.maximum(count, 1)
-
-
-def _values(indexes, board) -> np.ndarray:
-    shared = [EVAL7[card] for card in board]
-    return np.array([eval7.evaluate([*_COMBO_CARDS[i], *shared]) for i in indexes],
-                    dtype=np.int64)
 
 
 class _Mirror:

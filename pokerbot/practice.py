@@ -7,7 +7,7 @@ change style during a session, to test that the bot notices.
 
 from random import Random
 
-from pokerbot.opponents import OPPONENTS, GtoBot, StyleBot
+from pokerbot.opponents import OPPONENTS, BettingBot, GtoBot, StyleBot
 from pokerbot.strategy import Decision
 from pokerbot.table import Action, View
 
@@ -102,12 +102,22 @@ CONFIRM = {
     "gambler": lambda s, n: StyleBot(call_above=0.2, raise_above=0.8, bluff=0.15, size=1.2),
     "careful": lambda s, n: StyleBot(call_above=0.55, raise_above=0.95, bluff=0.03, size=0.5),
 }
-PRACTICE = TUNING | HELD_OUT | CONFIRM
+# Added to test whether the button may open more hands. Some fold too much before the flop, which
+# more openings should win from, and some raise back or never give up, which should punish them.
+OPENINGS = {
+    "leaky-folds-first": lambda s, n: LeakyBot(s, "passive", "fold", 0.5, ("preflop",)),
+    "leaky-reraises-first": lambda s, n: LeakyBot(s, "passive", "raise", 0.4, ("preflop",)),
+    "leaky-calls-first": lambda s, n: LeakyBot(s, "fold", "passive", 0.5, ("preflop",)),
+    "leaky-folds-flop": lambda s, n: LeakyBot(s, "passive", "fold", 0.5, ("flop",)),
+    "leaky-raises-flop": lambda s, n: LeakyBot(s, "passive", "raise", 0.3, ("flop",)),
+    "leaky-calls-late": lambda s, n: LeakyBot(s, "fold", "passive", 0.5, ("turn", "river")),
+    "nit": lambda s, n: StyleBot(call_above=0.75, raise_above=0.92, bluff=0.01, size=0.8),
+    "sticky": lambda s, n: StyleBot(call_above=0.3, raise_above=0.85, bluff=0.05, size=0.7),
+    "reraiser": lambda s, n: StyleBot(call_above=0.45, raise_above=0.65, bluff=0.2, size=0.9),
+    "half-bluffer": lambda s, n: BettingBot(bet=0.5, size=1.0, continue_above=0.7),
+}
+PRACTICE = TUNING | HELD_OUT | CONFIRM | OPENINGS
 # The fairest test: these play the baseline itself with one fault.
 NEAR_BASELINE = [name for name in PRACTICE if name.startswith("leaky-")]
 # Beating these says little, because almost any change to the baseline wins more from them.
 EASIEST = ("random", "always-calls")
-# The model from this other opponent is used to check that reading the right one matters.
-WRONG_MODEL = {name: "folds-too-much" for name in PRACTICE} | {
-    "folds-too-much": "maniac", "very-tight": "maniac", "leaky-folds": "maniac",
-    "leaky-gives-up": "maniac", "baits-then-calls": "maniac", "switches-to-maniac": "calls-too-much"}

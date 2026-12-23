@@ -6,12 +6,11 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import calibrate, sessions
-
+from pokerbot import calibrate, cli, sessions
 from pokerbot.opponent_model import Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.practice import (
-    CONFIRM, HELD_OUT, PRACTICE, TUNING, WRONG_MODEL, LeakyBot, SwitchingBot)
+    CONFIRM, HELD_OUT, OPENINGS, PRACTICE, TUNING, LeakyBot, SwitchingBot)
 from pokerbot.sessions import (
     Setup, average_gain, by_progress, compare, opponent_groups, play_session, report, summary,
     t_quantile)
@@ -83,18 +82,19 @@ def test_practice_opponents_finish_hands(name, stub_strategy):
 
 
 def test_every_set_of_opponents_is_separate():
-    assert len(PRACTICE) == len(TUNING) + len(HELD_OUT) + len(CONFIRM)
-    assert set(WRONG_MODEL) == set(PRACTICE)
-    assert all(name != wrong for name, wrong in WRONG_MODEL.items())
+    assert len(PRACTICE) == len(TUNING) + len(HELD_OUT) + len(CONFIRM) + len(OPENINGS)
 
 
 @pytest.mark.parametrize("name, kind, streets", [
     ("leaky-raises-calls", "raise", STREETS), ("leaky-raises-folds", "raise", STREETS),
     ("leaky-raises-late", "raise", ("turn", "river")), ("leaky-calls-a-little", "passive", STREETS),
     ("leaky-folds-a-little", "fold", STREETS),
-    ("leaky-slows-down", "passive", ("flop", "turn", "river"))])
+    ("leaky-slows-down", "passive", ("flop", "turn", "river")),
+    ("leaky-folds-first", "fold", ("preflop",)), ("leaky-reraises-first", "raise", ("preflop",)),
+    ("leaky-calls-first", "passive", ("preflop",)), ("leaky-folds-flop", "fold", ("flop",)),
+    ("leaky-raises-flop", "raise", ("flop",)), ("leaky-calls-late", "passive", ("turn", "river"))])
 def test_new_leaky_opponents_have_the_leak_they_are_named_for(name, kind, streets, stub_strategy):
-    leaky = CONFIRM[name](stub_strategy, 100)
+    leaky = PRACTICE[name](stub_strategy, 100)
     extra = {street: [] for street in STREETS}
     rng = Random(4)
     for number in range(150):
@@ -121,6 +121,7 @@ def test_each_set_plays_its_own_opponents():
     assert sessions.opponents_in("tuning") == list(TUNING)
     assert sessions.opponents_in("held-out") == [*HELD_OUT, "itself"]
     assert sessions.opponents_in("confirm") == [*CONFIRM, "itself"]
+    assert sessions.opponents_in("openings") == [*OPENINGS, "itself"]
     assert sessions.opponents_in("all") == list(PRACTICE)
 
 
@@ -153,14 +154,14 @@ def test_all_players_get_the_same_cards(monkeypatch, setup):
         def hand_over(self, record):
             seen.append(record.hole)
 
-    monkeypatch.setattr(setup, "_player", lambda player, opponent: Seen())
+    monkeypatch.setattr(setup, "_player", lambda player: Seen())
     setup.session("baseline", "maniac", 0)
     setup.session("adapting", "folds-too-much", 0)
     assert seen[:24] == seen[24:]
 
 
 def test_same_result_with_any_number_of_workers(setup):
-    setup.prepare_models(["maniac"], 1)
+    setup.train_average_model()
     args = (["maniac", "itself"], sessions.PLAYERS, 2)
     one = compare(setup, *args, 1)
     two = compare(setup, *args, 2)
@@ -171,24 +172,17 @@ def test_same_result_with_any_number_of_workers(setup):
             assert (winnings == two[opponent][player]).all()
 
 
-def test_fixed_players_use_the_model_they_are_named_for(setup):
-    setup.prepare_models(["maniac", "folds-too-much"], 1)
-    assert set(setup.models) == {"folds-too-much", "maniac", "average"}
-    wrong = setup._player("wrong-model", "maniac")
-    assert not wrong.learning and wrong.model.hands == 12
-    assert wrong.model is not setup.models["folds-too-much"]
-    adapting = setup._player("adapting", "maniac")
-    assert adapting.learning and adapting.model.hands == 0
-
-
 def test_the_average_model_learns_from_every_tuning_opponent(monkeypatch, setup):
     met = []
     for name in TUNING:
         real = TUNING[name]
         monkeypatch.setitem(PRACTICE, name,
                             lambda s, n, name=name, real=real: met.append(name) or real(s, n))
-    setup.prepare_models([], 1)
+    setup.train_average_model()
     assert set(met) == set(TUNING) - {"itself"}
+    fixed, adapting = setup._player("average-model"), setup._player("adapting")
+    assert not fixed.learning and fixed.model.hands == 12 and fixed.model is not setup.average
+    assert adapting.learning and adapting.model.hands == 0
 
 
 def test_rotation_deals_one_hand_to_each_in_turn():
@@ -280,10 +274,9 @@ def test_groups_keep_leaky_and_scripted_opponents_apart():
 
 
 def test_report_names_every_comparison(setup):
-    setup.prepare_models(["maniac"], 1)
+    setup.train_average_model()
     text = report(compare(setup, ["maniac"], sessions.PLAYERS, 2, 1))
-    for line in ("adapting over baseline", "adapting over wrong-model",
-                 "adapting over average-model", "wrong-model over baseline",
+    for line in ("adapting over baseline", "adapting over average-model",
                  "average-model over baseline", "second half", "quarter"):
         assert line in text
     assert "over baseline" not in report(compare(setup, ["maniac"], ["baseline"], 2, 1))
@@ -317,15 +310,18 @@ def test_both_seats_are_recorded(stub_strategy):
     assert first.shown in (None, second.hole)
 
 
-def test_a_changed_baseline_needs_new_habits(tmp_path, stub_strategy):
+def test_a_changed_baseline_needs_new_habits(tmp_path, stub_strategy, monkeypatch):
     path = tmp_path / "habits.json"
-    with pytest.raises(FileNotFoundError):
-        calibrate.load_prior(stub_strategy, path)
+    for gaps in ("nearest", "uniform"):  # the message must name the options in use
+        stub_strategy.gaps = gaps
+        with pytest.raises(FileNotFoundError, match=f"calibrate --gaps {gaps}"):
+            calibrate.load_prior(stub_strategy, path)
     prior = make_prior()
     prior.fingerprint = calibrate.fingerprint(stub_strategy)
     prior.save(path)
     assert isinstance(calibrate.load_prior(stub_strategy, path), Prior)
-    with pytest.raises(ValueError, match="changed"):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(ValueError, match="changed.*--gaps nearest --workers 1"):
         calibrate.load_prior(StubStrategy(weak=(0.1, 0.8, 0.1)), path)
 
 
@@ -335,12 +331,11 @@ def test_a_changed_baseline_needs_new_habits(tmp_path, stub_strategy):
 def test_commands(monkeypatch, capsys, tmp_path):
     made = []
 
-    def make(gaps, thin_raises):
-        made.append((gaps, thin_raises))
-        return StubStrategy()
+    def make(gaps):
+        made.append(gaps)
+        return StubStrategy(gaps=gaps)
 
-    for module in (calibrate, sessions):
-        monkeypatch.setattr(module, "GtoStrategy", make)
+    monkeypatch.setattr(cli, "GtoStrategy", make)
     monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
 
     def run(module, *args):
@@ -348,15 +343,18 @@ def test_commands(monkeypatch, capsys, tmp_path):
         module.main()
         return capsys.readouterr().out
 
-    assert "Saved" in run(calibrate, "--hands", "40", "--workers", "1", "--thin-raises", "call")
+    assert "Saved" in run(calibrate, "--hands", "40", "--workers", "1", "--gaps", "uniform")
     saved = tmp_path / "out" / "result.json"
     output = run(sessions, "--opponent", "maniac", "--sessions", "2", "--hands", "8",
-                 "--workers", "1", "--thin-raises", "call", "--save", str(saved))
+                 "--workers", "1", "--gaps", "uniform", "--save", str(saved))
     assert "maniac" in output and "adapting over average-model" in output
     kept = json.loads(saved.read_text())["chips_per_hand_by_session_and_quarter"]
     assert np.array(kept["maniac"]["adapting"]).shape == (2, 4)
-    assert made == [("nearest", "call")] * 2
+    assert made == ["uniform"] * 2
     assert run(sessions, "--report", str(saved)) == output
+    with pytest.raises(SystemExit, match="is a folder"):  # noticed before anything is played
+        run(sessions, "--opponent", "maniac", "--save", str(tmp_path))
+    assert made == ["uniform"] * 2
     with pytest.raises(FileNotFoundError):  # the default play has habits of its own
         run(sessions, "--opponent", "maniac")
     with pytest.raises(SystemExit):

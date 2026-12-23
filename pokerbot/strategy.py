@@ -8,14 +8,6 @@ fill, and `gaps` picks how:
 - "nearest" borrows the row of the closest hand strength with the same betting. If there is
   none, `rule_action` decides from the hand's strength and the price of calling.
 
-The strategy raises too freely over bets in situations it was trained on only a little. That covers
-nearly every bet it faces on the turn and river. `thin_raises` picks what to do there:
-
-- "keep" plays the stored raises.
-- "strong" keeps raising very strong hands and calls with the others.
-- "call" always calls instead, so the bot almost never raises over a bet on the turn or river, even
-  with the best hand.
-
 None of this depends on who the opponent is or how they have played.
 """
 
@@ -29,13 +21,12 @@ from typing import NamedTuple
 import numpy as np
 
 from pokerbot import baseline
-from pokerbot.cards import COMBOS, preflop_class
+from pokerbot.cards import preflop_class
 from pokerbot.table import (
     BIG_BLIND, BOARD_SIZE, CALL, CHECK, FOLD, SMALL_BLIND, STACK, Action, PlayerActed, View,
 )
 
 GAPS = ("nearest", "uniform")
-THIN_RAISES = ("keep", "strong", "call")
 # How far, in equity against a random hand, "nearest" may look for a similar hand.
 MAX_STRENGTH_GAP = 0.15
 # Searching for a similar bet size is slow, so only this many similar hands are tried with it.
@@ -46,19 +37,11 @@ MAX_TRANSLATED_NEIGHBOURS = 6
 # close to the choice that gives an all-in player the least.
 CALL_MARGIN = 1.3
 RAISE_STRENGTH = 0.8
-# Rows with fewer training visits than this count as thinly trained.
-THIN_VISITS = 3000
-# What "strong" counts as a very strong hand, in equity against a random hand. Before the flop
-# that is a pair of queens or better.
-VERY_STRONG = {"preflop": 0.8, "flop": 0.9, "turn": 0.9, "river": 0.9}
-
-
 @dataclass(frozen=True, slots=True)
 class Decision:
     actions: tuple[Action, ...]
     probabilities: tuple[float, ...]
     # "exact": the stored row. "translated": the row for a similar bet size.
-    # "called": any of these rows, thinly trained, with its raises turned into calls.
     # "neighbour": the row for a similar hand. "rule" and "uniform": no row was found.
     source: str
 
@@ -85,7 +68,6 @@ class Row(NamedTuple):
     names: tuple[str, ...]
     probabilities: list[float]
     state: int  # baseline.ZERO_MASS, UNIFORM or LEARNED
-    visits: int  # how often training visited it
 
 
 class Rows:
@@ -102,7 +84,6 @@ class Rows:
         self._offsets = mapped("offsets", "<u4")
         self._probabilities = mapped("probabilities", "<f4")
         self._states = mapped("states", "u1")
-        self._visits = mapped("visits", "<u4")
 
     def __len__(self):
         return len(self._keys)
@@ -115,7 +96,7 @@ class Rows:
         names = self.menus[self._menu[i]]
         start = int(self._offsets[i])
         row = self._probabilities[start:start + len(names)].tolist()
-        return Row(names, row, int(self._states[i]), int(self._visits[i]))
+        return Row(names, row, int(self._states[i]))
 
 
 class _Usable:
@@ -150,13 +131,10 @@ class Spot:
 
 
 class GtoStrategy:
-    def __init__(self, data: Path | None = None, gaps: str = "nearest", thin_raises: str = "keep",
-                 bucket=None):
+    def __init__(self, data: Path | None = None, gaps: str = "nearest", bucket=None):
         """`bucket(hole, board)` replaces the downloaded card tables, for tests."""
         if gaps not in GAPS:
             raise ValueError(f"gaps must be one of {GAPS}")
-        if thin_raises not in THIN_RAISES:
-            raise ValueError(f"thin_raises must be one of {THIN_RAISES}")
         data = Path(data) if data is not None else baseline.data_dir()
         folder = baseline.store_dir(data)
         if not (folder / "meta.json").exists():
@@ -165,7 +143,6 @@ class GtoStrategy:
         if meta["format"] != baseline.STORE_FORMAT:
             raise ValueError(f"Delete {folder} and run `python -m pokerbot.baseline` again")
         self.gaps = gaps
-        self.thin_raises = thin_raises
         self.folder = folder
         self.rows = Rows(folder, meta)
         baseline.use_source(data)
@@ -190,24 +167,6 @@ class GtoStrategy:
         """The strategy's action probabilities for the player to act."""
         return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
 
-    def decide_all(self, view: View) -> tuple[tuple[Action, ...], np.ndarray]:
-        """The strategy for every hand the player to act could hold, ignoring `view.hole`.
-
-        Returns the actions and one row of probabilities per hand, in the order of
-        `pokerbot.cards.COMBOS`. Hands that use a board card get a row of zeros.
-        """
-        spot = self.spot(view)
-        table = np.zeros((len(COMBOS), len(spot.actions)))
-        by_group = {}
-        for i, hole in enumerate(COMBOS):
-            if hole[0] in view.board or hole[1] in view.board:
-                continue
-            group = self.card_group(hole, view.board)
-            if group not in by_group:
-                by_group[group] = self.decide_for(spot, group).probabilities
-            table[i] = by_group[group]
-        return spot.actions, table
-
     def card_group(self, hole, board):
         """What the strategy knows about the cards: a starting hand or a strength group."""
         return self._bucket(hole, board) if board else preflop_class(hole)
@@ -223,24 +182,15 @@ class GtoStrategy:
         """The action probabilities if the player to act held cards from `group`."""
         found = self._row(spot, group)
         if found is not None and found.state == baseline.LEARNED:
-            return self._follow(spot, group, found, "exact")
+            return _follow(spot, found, "exact")
         if found is not None and self.gaps == "uniform":
             return self._uniform(spot)
         row, translatable = self._translate(spot, group)
         if row is not None:
-            return self._follow(spot, group, row, "translated")
+            return _follow(spot, row, "translated")
         if self.gaps == "uniform":
             return self._uniform(spot)
         return self._fill_gap(spot, group, translatable)
-
-    def _follow(self, spot, group, row: Row, source: str) -> Decision:
-        """Play a stored row, which may be borrowed, with a hand from `group`."""
-        view = spot.view
-        thin = view.to_call and row.visits < THIN_VISITS
-        if thin and (self.thin_raises == "call" or self.thin_raises == "strong"
-                     and self._strength[view.street][group] < VERY_STRONG[view.street]):
-            return _calls_for_raises(spot, row.probabilities)
-        return Decision(spot.actions, tuple(row.probabilities), source)
 
     def _uniform(self, spot):
         return Decision(spot.actions, (1 / len(spot.actions),) * len(spot.actions), "uniform")
@@ -250,11 +200,11 @@ class GtoStrategy:
         for count, neighbour in enumerate(self._neighbours[street][group]):
             found = self._row(spot, neighbour)
             if found is not None and found.state == baseline.LEARNED:
-                return self._follow(spot, group, found, "neighbour")
+                return _follow(spot, found, "neighbour")
             if translatable and count < MAX_TRANSLATED_NEIGHBOURS:
                 row, _ = self._translate(spot, neighbour)
                 if row is not None:
-                    return self._follow(spot, group, row, "neighbour")
+                    return _follow(spot, row, "neighbour")
         action = rule_action(spot.view, spot.actions, self._strength[street][group])
         return Decision(spot.actions, tuple(float(a == action) for a in spot.actions), "rule")
 
@@ -310,11 +260,8 @@ class GtoStrategy:
         return observation.replay(tuple(events), view.seat, view.hole)
 
 
-def _calls_for_raises(spot, row) -> Decision:
-    raised = sum(p for a, p in zip(spot.actions, row) if a.kind == "raise")
-    chances = tuple(p + raised if a == CALL else 0.0 if a.kind == "raise" else p
-                    for a, p in zip(spot.actions, row))
-    return Decision(spot.actions, chances, "called")
+def _follow(spot, row: Row, source: str) -> Decision:
+    return Decision(spot.actions, tuple(row.probabilities), source)
 
 
 def _group(street, name):

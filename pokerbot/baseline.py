@@ -15,15 +15,17 @@ import io
 import json
 import os
 import shutil
+import ssl
 import sys
 import tarfile
 import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from multiprocessing import Pool
 from pathlib import Path
 from random import Random
-from threading import Event, Semaphore
+from threading import Event, Lock, Semaphore
 
 import numpy as np
 import orjson
@@ -34,6 +36,9 @@ from pokerbot.table import BOARD_SIZE
 REPOSITORY = "dberweger2017/deepcfr-texas-no-limit-holdem-6-players"
 RELEASE = "v0.5.3"
 COMMIT = "74f1be71c1b0f4851dac5e701862e22a1290da23"
+# Of the project's files, names included. GitHub may pack the same files differently another day,
+# so the archive itself is not a safe thing to check.
+SOURCE_SHA256 = "93da78697e7ca05568a3ecdfa17d897f8d67ebeb1e7f8697941042f509369792"
 SCHEMA = "hu100-native-reopening-ordered-history-equity-k50-menu-v2"
 ENTRIES = 97_290_578
 _MODEL = "O5B-HU100-K50-menu-v2-frozen-average-seed-2026100601.jsonl.gz"
@@ -51,6 +56,8 @@ STORE_FORMAT = 2
 ZERO_MASS, UNIFORM, LEARNED = 0, 1, 2
 STRENGTH_SAMPLES = 300_000
 _BLOCK_BYTES = 1 << 24
+# The certificates that macOS itself trusts. Python from python.org does not look there.
+SYSTEM_CERTIFICATES = Path("/etc/ssl/cert.pem")
 
 
 def data_dir() -> Path:
@@ -82,31 +89,80 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def folder_sha256(folder: Path) -> str:
+    """One hash for all files in a folder, leaving out what Python adds when it runs them."""
+    digest = hashlib.sha256()
+    names = {path.relative_to(folder).as_posix(): path for path in folder.rglob("*")
+             if path.is_file() and "__pycache__" not in path.parts}
+    for name, path in sorted(names.items()):
+        digest.update(f"{file_sha256(path)}  {name}\n".encode())
+    return digest.hexdigest()
+
+
+def check_source(folder: Path) -> None:
+    if folder_sha256(folder) != SOURCE_SHA256:
+        raise ValueError(f"{folder} does not match the published code. Delete it and try again.")
+
+
+def _open(url: str):
+    """Open an address, always checking that the server is who it says it is."""
+    context = ssl.create_default_context()
+    try:
+        context.load_verify_locations(SYSTEM_CERTIFICATES)
+    except OSError:  # it is missing or damaged, so only Python's own certificates count
+        pass
+    return urllib.request.urlopen(url, context=context)
+
+
+class _Progress:
+    """Prints how much has been downloaded, all files together, at every half gigabyte."""
+
+    STEP = 500_000_000
+
+    def __init__(self):
+        self._lock, self._bytes = Lock(), 0
+
+    def add(self, count: int) -> None:
+        with self._lock:
+            before, self._bytes = self._bytes, self._bytes + count
+            if before // self.STEP < self._bytes // self.STEP:
+                print(f"  {self._bytes / 1e9:.1f} GB downloaded", flush=True)
+
+
 def fetch_source(data: Path) -> None:
     target = source_dir(data)
     if target.is_dir():
+        check_source(target)
         return
     url = f"https://codeload.github.com/{REPOSITORY}/tar.gz/{COMMIT}"
-    with urllib.request.urlopen(url) as response:
+    with _open(url) as response:
         archive = tarfile.open(fileobj=io.BytesIO(response.read()))
     temporary = target.with_name(target.name + ".partial")
     shutil.rmtree(temporary, ignore_errors=True)
     archive.extractall(temporary, filter="data")
     (unpacked,) = temporary.iterdir()
+    check_source(unpacked)
     unpacked.rename(target)
     temporary.rmdir()
 
 
-def fetch_asset(folder: Path, name: str) -> None:
+def fetch_asset(folder: Path, name: str, progress: _Progress | None = None) -> None:
+    """Download a file, unless a good copy is there already."""
     path = folder / name
-    if not path.exists():
-        url = f"https://github.com/{REPOSITORY}/releases/download/{RELEASE}/{name}"
-        temporary = path.with_name(name + ".partial")
-        with urllib.request.urlopen(url) as response, temporary.open("wb") as output:
-            shutil.copyfileobj(response, output, 1 << 20)
-        temporary.rename(path)
-    if file_sha256(path) != SHA256[name]:
-        raise ValueError(f"{path} does not match the published file. Delete it and try again.")
+    if path.exists() and file_sha256(path) == SHA256[name]:
+        return
+    url = f"https://github.com/{REPOSITORY}/releases/download/{RELEASE}/{name}"
+    temporary = path.with_name(name + ".partial")
+    with _open(url) as response, temporary.open("wb") as output:
+        while block := response.read(1 << 20):
+            output.write(block)
+            if progress:
+                progress.add(len(block))
+    # A dropped connection looks like the end of the file, so only the checksum shows it.
+    if file_sha256(temporary) != SHA256[name]:
+        temporary.unlink()
+        raise OSError(f"The download of {name} was cut off or damaged.")
+    temporary.replace(path)
 
 
 class _Joined(io.RawIOBase):
@@ -142,19 +198,21 @@ def _blocks(stream, room: Semaphore, stopped: Event):
 
 
 def _parse(block: bytes):
-    """Rows of (key, action names, probabilities, total weight, visits) as packed arrays."""
-    keys, sizes, probabilities, states, visits = bytearray(), [], [], bytearray(), []
+    """Rows of (key, action names, probabilities, total weight, visits) as packed arrays.
+
+    The visits are not kept, because nothing uses them.
+    """
+    keys, sizes, probabilities, states = bytearray(), [], [], bytearray()
     menu_ids: dict[tuple, int] = {}
     menus = bytearray()
     for line in block.splitlines():
-        key, names, row, total, visited = orjson.loads(line)
+        key, names, row, total, _ = orjson.loads(line)
         if len(key) != 32 or len(names) != len(row) or not names:
             raise ValueError("Malformed strategy row")
         keys += bytes.fromhex(key)
         menus.append(menu_ids.setdefault(tuple(names), len(menu_ids)))
         sizes.append(len(names))
         probabilities += row
-        visits.append(visited)
         # A row that is still exactly uniform was visited but never learned anything.
         states.append(ZERO_MASS if not total else UNIFORM if min(row) == max(row) else LEARNED)
     values = np.array(probabilities, dtype="<f4")
@@ -162,7 +220,7 @@ def _parse(block: bytes):
     starts = (np.cumsum(sizes) - sizes).astype(np.int64)
     if values.min() < 0 or np.abs(np.add.reduceat(values.astype("f8"), starts) - 1).max() > 1e-5:
         raise ValueError("A strategy row does not add up to 1")
-    return bytes(keys), list(menu_ids), bytes(menus), sizes, values, bytes(states), np.array(visits, "<u4")
+    return bytes(keys), list(menu_ids), bytes(menus), sizes, values, bytes(states)
 
 
 def _check_header(line: bytes) -> None:
@@ -187,14 +245,14 @@ def convert(parts, target: Path, workers: int, expected_entries: int) -> dict:
     entries = offset = 0
     last_key = b""
     counts = np.zeros(3, dtype=np.int64)
-    names = ("keys", "menus", "offsets", "probabilities", "states", "visits")
+    names = ("keys", "menus", "offsets", "probabilities", "states")
     files = {name: (target / f"{name}.bin").open("wb") for name in names}
     room, stopped = Semaphore(4 * workers), Event()
     with gzip.open(io.BufferedReader(_Joined(parts), 1 << 20)) as stream, Pool(workers) as pool:
         _check_header(stream.readline())
         reading = _blocks(stream, room, stopped)
         try:
-            for keys, menus, menu, sizes, values, states, visits in pool.imap(_parse, reading):
+            for keys, menus, menu, sizes, values, states in pool.imap(_parse, reading):
                 room.release()
                 last_key = _check_order(keys, last_key)
                 ids = np.array([all_menus.setdefault(m, len(all_menus)) for m in menus], "u1")
@@ -204,7 +262,6 @@ def convert(parts, target: Path, workers: int, expected_entries: int) -> dict:
                 files["offsets"].write(offsets.astype("<u4").tobytes())
                 files["probabilities"].write(values.tobytes())
                 files["states"].write(states)
-                files["visits"].write(visits.tobytes())
                 counts += np.bincount(np.frombuffer(states, dtype="u1"), minlength=3)
                 entries += len(sizes)
                 offset += len(values)
@@ -258,8 +315,9 @@ def prepare(data: Path, workers: int) -> None:
     downloads.mkdir(parents=True, exist_ok=True)
     print("Downloading about 4.6 GB and checking it...", flush=True)
     fetch_source(data)
+    progress = _Progress()
     with ThreadPoolExecutor(4) as pool:
-        list(pool.map(lambda name: fetch_asset(downloads, name), SHA256))
+        list(pool.map(lambda name: fetch_asset(downloads, name, progress), SHA256))
     temporary = target.with_name(target.name + ".partial")
     shutil.rmtree(temporary, ignore_errors=True)
     temporary.mkdir()
@@ -273,18 +331,32 @@ def prepare(data: Path, workers: int) -> None:
     print(f"The strategy is ready in {target}")
 
 
+def describe_error(error: Exception) -> str:
+    """What went wrong and what to do about it."""
+    if isinstance(getattr(error, "reason", None), ssl.SSLCertVerificationError):
+        return ("Python has no certificates to check the download server with. If your Python is "
+                "from python.org, open its folder in Applications (such as Python 3.12), "
+                "double-click `Install Certificates.command`, and run this command again.")
+    if isinstance(error, ValueError):  # these say what to do themselves
+        return str(error)
+    return f"{error}\nRun this command again to go on. Files that are complete are kept."
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Download and prepare the bot's strategy.")
-    parser.add_argument("--data", type=Path, default=data_dir(), help="where to keep it")
+    parser = argparse.ArgumentParser(description="Download and prepare the bot's strategy.",
+                                     epilog="Set POKERBOT_DATA to keep it in another folder.")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--code-only", action="store_true",
                         help="only download the project's code, which the tests need")
     args = parser.parse_args()
-    if args.code_only:
-        args.data.mkdir(parents=True, exist_ok=True)
-        fetch_source(args.data)
-        return
-    prepare(args.data, args.workers)
+    try:
+        if args.code_only:
+            data_dir().mkdir(parents=True, exist_ok=True)
+            fetch_source(data_dir())
+        else:
+            prepare(data_dir(), args.workers)
+    except (OSError, ValueError, HTTPException) as error:
+        parser.exit(1, f"The strategy is not ready yet. {describe_error(error)}\n")
 
 
 if __name__ == "__main__":
