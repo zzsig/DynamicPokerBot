@@ -105,6 +105,9 @@ class Setup:
     # What the opponents play that follow a strategy: the bot's own stored one unless given. They
     # never solve, which would be slow.
     opponent_strategy: object = None
+    # Deals played before each session on the stored strategy, which is quick, and not counted. A
+    # bot that solves can then start its slow deals with something learned.
+    learn_first: int = 0
 
     def __post_init__(self):
         if self.opponent_strategy is None:
@@ -117,10 +120,23 @@ class Setup:
                              lambda: _Rotation(opponents), self.hands, f"{self.seed}-average")
 
     def _opponent(self, name):
-        return lambda: PRACTICE[name](self.opponent_strategy, self.hands)
+        return lambda: PRACTICE[name](self.opponent_strategy, self.learn_first + self.hands)
 
     def session(self, player: str, opponent: str, index: int) -> np.ndarray:
-        return play_session(lambda: PLAYERS[player](self), self._opponent(opponent),
+        make_opponent, met = self._opponent(opponent), []
+
+        def make_bot():
+            bot = PLAYERS[player](self)
+            if self.learn_first:
+                # The opponent goes on from here, so it must play these deals for every player.
+                model = bot.model if getattr(bot, "learning", False) else OpponentModel(
+                    self.prior, self.learning)
+                met.append(make_opponent())
+                train(model, stored(self.strategy), lambda: met[-1], self.learn_first,
+                      f"{self.seed}-{index}-{len(met)}-first")
+            return bot
+
+        return play_session(make_bot, lambda: met[-1] if met else make_opponent(),
                             self.hands, self.seed, index)
 
 
@@ -234,7 +250,7 @@ def save(path: Path, setup: Setup, results: dict, **details) -> None:
     path.write_text(json.dumps({
         "commit": commit(), "strategy_sha256": setup.strategy.checksums(),
         "baseline_fingerprint": setup.prior.fingerprint, "seed": setup.seed,
-        "hands": setup.hands, **details,
+        "hands": setup.hands, "learn_first": setup.learn_first, **details,
         "chips_per_hand_by_session_and_quarter": {
             opponent: {player: [[float(part.mean()) for part in np.array_split(row, 4)]
                                 for row in winnings] for player, winnings in played.items()}
@@ -248,6 +264,28 @@ def load(path: Path) -> dict:
     return {opponent: {player: np.repeat(np.array(rows), sizes, axis=1)
                        for player, rows in played.items()}
             for opponent, played in saved["chips_per_hand_by_session_and_quarter"].items()}
+
+
+def load_together(paths) -> dict:
+    """Saved results of different players on the same cards, as if they had been one run."""
+    alike = ("strategy_sha256", "seed", "hands", "learn_first", "opponents_from", "solve")
+    details = [json.loads(path.read_text()) for path in paths]
+    results = load(paths[0])
+    for path, detail in zip(paths[1:], details[1:]):
+        more = load(path)
+        different = [key for key in alike if detail.get(key) != details[0].get(key)]
+        if different or list(more) != list(results):
+            raise ValueError(f"{path} is not from the same cards and opponents as {paths[0]}: "
+                             + (", ".join(different) or "opponents"))
+        for opponent, played in more.items():
+            repeated = set(played) & set(results[opponent])
+            if repeated:
+                raise ValueError(f"{path} repeats the player {', '.join(sorted(repeated))}")
+            if any(rows.shape != next(iter(results[opponent].values())).shape
+                   for rows in played.values()):
+                raise ValueError(f"{path} has a different number of sessions")
+            results[opponent] |= played
+    return results
 
 
 def changed_settings(changes) -> tuple[AdaptSettings, LearningSettings]:
@@ -268,6 +306,8 @@ def changed_settings(changes) -> tuple[AdaptSettings, LearningSettings]:
         result.append(replace(normal, **mine))
     if changes:
         raise ValueError(f"unknown settings: {', '.join(changes)}")
+    if not 0 <= result[0].cap <= 1:  # this also refuses nan
+        raise ValueError("cap must be from 0 to 1")
     return tuple(result)
 
 
@@ -298,12 +338,17 @@ def main():
     add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FILE", help="save every session as JSON")
-    parser.add_argument("--report", type=Path, metavar="FILE",
-                        help="print the results in a saved file and play nothing")
+    parser.add_argument("--learn-first", type=int, default=0, metavar="DEALS",
+                        help="learn from this many quick deals before each session")
+    parser.add_argument("--report", type=Path, metavar="FILE", nargs="+",
+                        help="print saved results and play nothing; several files must hold "
+                             "different players on the same cards")
     args = parser.parse_args()
     if args.report:
-        print(report(load(args.report)))
+        print(report(load_together(args.report)))
         return
+    if args.learn_first < 0:
+        parser.error("--learn-first cannot be negative")
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
     check_strategy(parser, args)
@@ -323,7 +368,8 @@ def main():
     strategy = make_strategy(args)
     setup = Setup(strategy, load_prior(strategy, strategy_label(args, solve=False)),
                   hands=args.hands, seed=args.seed, candidate=candidate,
-                  opponent_strategy=GtoStrategy() if args.opponents_from == "published" else None)
+                  opponent_strategy=GtoStrategy() if args.opponents_from == "published" else None,
+                  learn_first=args.learn_first)
     if "average-model" in players:
         setup.train_average_model()
     results = compare(setup, names, players, args.sessions, args.workers)

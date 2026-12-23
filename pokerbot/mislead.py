@@ -12,6 +12,7 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.attack import Attacker
+from pokerbot.calibrate import stored
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import LeakyBot, SwitchingBot
 from pokerbot.sessions import play_session, summary
@@ -87,7 +88,7 @@ class Attack:
             attacker = Attacker(known, self.first_street, self.unknown_sizes)
             if not self.misleading:
                 return attacker
-            return SwitchingBot(LeakyBot(self.strategy, *HABITS[self.habit]), attacker,
+            return SwitchingBot(LeakyBot(stored(self.strategy), *HABITS[self.habit]), attacker,
                                 self.misleading)
 
         return -play_session(make_bot, make_attacker, self.deals, self.seed, index)

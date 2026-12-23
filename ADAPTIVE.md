@@ -61,6 +61,9 @@ python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed set
 - With `--solve`, opponent models start from the habits of the stored strategy below the solving.
   Measuring a bot that solves would take hours. On the turn and river those habits are therefore
   not quite the solving bot's own.
+- The solver takes both players to have reached the turn by playing the stored strategy. It knows
+  neither the bot's own shift nor what the bot has learned about the opponent. So once the bot has
+  shifted its play, the solved turn and river balance hands that it no longer holds in those shares.
 - Opponents with a planted fault play the bot's own stored strategy, without solving. They change
   with the strategy, so results on two strategies are not comparable unless both use
   `--opponents-from published`.
@@ -359,18 +362,25 @@ published strategy, so both bots met the same ones, on the same cards. Commit 23
 | 3 simple (`calls-too-much`, `maniac`, `solid`) | +46.1, +121.8 | +44.5, +174.3 | +52.6 ± 39.2 |
 | all 8 | +69.2, +106.6 | +34.5, +115.2 | +8.6 ± 19.5 |
 
-Adapting works on the trial strategy, and gains more there (+80.7 ± 14.3 over not adapting, against
-+37.3 ± 7.8 on published). But it starts lower, so the two adapting bots end up about even overall. The
+Adapting gains more on the trial strategy (+80.7 ± 14.3 over not adapting, against +37.3 ± 7.8 on
+published), but that is mostly the simple players and `leaky-calls`. On the other four near-GTO
+players no gain shows: +5.1 ± 12.0 on trial and -4.1 ± 11.4 on published. The trial bot also starts lower, so the two adapting bots end up about even overall. The
 trial strategy is harder to attack, and yet wins much less from players who are near the published
 strategy.
 
 ## Plan for run F: settings for the strongest strategy
 
-Written before any tuning. Nothing here changes the default strategy, which is Zachary's decision.
+Written before any tuning, and changed once after the reviewer's comments, also before any tuning.
+Nothing here changes the default strategy, which is Zachary's decision.
 
 **Which strategy.** The candidates are published and our own trained strategy, each with and without
 live solving. The strongest is the one that loses least to its best attack, using the results of the
-plans for training and for solving. If two cannot be told apart, both are tuned.
+plans for training and for solving, where the attacker must have the same bet sizes against each. The
+trained strategy is the last stage of the long run of 23 December 2026, once that has ended. Its stage
+is named here before tuning starts. If two cannot be told apart, both are tuned.
+
+**Opponents.** Those with a fault, and `itself`, play the bot's own stored strategy
+(`--opponents-from own`) in every part of run F.
 
 **Tuning.** Solving takes about 1.6 seconds of one core per hand, so tuning uses the stored strategy
 without it. Each of these changes is tried alone with `--try`, against the opponents of the sets
@@ -384,7 +394,8 @@ tuning, held-out, confirm and openings, without `random`, `always-calls` and `it
 | behind_costs | 1.5 | 1.0, 2.0 |
 | trust_needed | 3 | 1.5, 6 |
 
-12 sessions of 300 deals each, seed 3001. A change is kept if its gain over the present settings,
+12 sessions of 300 deals each, seed 3001. The present settings play once, each change is played by
+itself, and `--report` compares the two files. A change is kept if its gain over the present settings,
 averaged with equal weight over the near-GTO group and the simple group, is above zero with 95%
 confidence, and the near-GTO group's own best estimate is not below zero. Of two values for one setting,
 the better is kept. With ten tries one could pass by luck, so the kept changes are played together on
@@ -403,7 +414,9 @@ the settings that would be used:
    95% confidence. Otherwise the present settings stay.
 
 **With solving.** If the strongest strategy uses solving, the final settings then play the same
-opponents with `--solve`, 10 sessions of 50 deals each, seed 2036. That is too few hands to show a small
-gain. It checks for a large loss: no group's whole 95% range may be below zero.
+opponents with `--solve`, 10 sessions of 50 deals each, seed 2036. Before each session the bot learns
+from 250 deals on the stored strategy (`--learn-first 250`), so that it does adapt. That is too few
+hands to show a small gain. It checks for a large loss: no group's whole 95% range may be below zero.
 
-**Misleading.** The attacks of run E are repeated on the final settings, with run E's marks.
+**Misleading.** The attacks of run E are repeated on the final settings, with run E's marks, on the
+stored strategy without solving. With solving they would be far too slow, so that stays unmeasured.

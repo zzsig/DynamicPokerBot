@@ -1,5 +1,7 @@
 import json
 import sys
+from argparse import Namespace
+from dataclasses import replace
 from pathlib import Path
 from random import Random
 
@@ -131,6 +133,7 @@ def test_each_set_plays_its_own_opponents():
     assert sessions.opponents_in("held-out") == [*HELD_OUT, "itself"]
     assert sessions.opponents_in("confirm") == [*CONFIRM, "itself"]
     assert sessions.opponents_in("openings") == [*OPENINGS, "itself"]
+    assert sessions.opponents_in("retuned") == [*RETUNED, "itself"]
     assert sessions.opponents_in("all") == list(PRACTICE)
 
 
@@ -372,6 +375,23 @@ def test_a_solving_bot_starts_from_the_habits_of_its_stored_strategy(
 # Settings and strategies to compare
 
 
+def test_tightens_up_switches_from_calling_to_folding_half_way(stub_strategy):
+    bot = RETUNED["leaky-tightens-up"](stub_strategy, 10)
+    leaks = []
+    for _ in range(10):
+        bot.new_hand()
+        leaks.append((bot.current.source, bot.current.target))
+    assert leaks == [("fold", "passive")] * 5 + [("passive", "fold")] * 5
+
+
+def test_the_average_model_is_trained_without_solving(stub_strategy, monkeypatch):
+    solving = SearchStrategy(stub_strategy)
+    monkeypatch.setattr(solving, "decide", None)
+    setup = Setup(solving, make_prior(), hands=6)
+    setup.train_average_model()
+    assert setup.average.hands == 6
+
+
 def test_candidate_settings():
     adapt, learning = changed_settings(["cap=0.6", "opens_more=true", "trust_needed=5"])
     assert adapt == AdaptSettings(cap=0.6, opens_more=True)
@@ -381,14 +401,17 @@ def test_candidate_settings():
 
 @pytest.mark.parametrize("change, message", [
     ("cup=1", "unknown settings: cup"), ("cap=much", "much"), ("cap", "convert"),
-    ("opens_more=1", "true or false")])
+    ("opens_more=1", "true or false"), ("cap=1.5", "0 to 1"), ("cap=nan", "0 to 1"),
+    ("cap=-0.1", "0 to 1")])
 def test_bad_candidate_settings(change, message):
     with pytest.raises(ValueError, match=message):
         changed_settings([change])
 
 
 def test_the_candidate_differs_only_in_its_settings(setup):
+    setup = replace(setup, candidate=changed_settings(["cap=0.5", "trust_needed=6"]))
     candidate = sessions.PLAYERS["candidate"](setup)
+    assert candidate.model.settings == LearningSettings(trust_needed=6)
     assert candidate.settings == AdaptSettings(cap=0.5)
     assert candidate.strategy is setup.strategy and candidate.model.hands == 0
     assert sessions.PLAYERS["adapting"](setup).settings == AdaptSettings()
@@ -513,3 +536,93 @@ def test_the_candidate_only_plays_when_asked(command):
 def test_calibrating_cannot_solve(command, capsys):
     with pytest.raises(SystemExit):
         command(calibrate, "--solve")
+
+
+def test_learning_first_is_not_counted_and_carries_over(stub_strategy, monkeypatch):
+    bots, opponents = [], []
+    fresh, real = sessions.PLAYERS["adapting"], PRACTICE["maniac"]
+    monkeypatch.setitem(sessions.PLAYERS, "adapting",
+                        lambda s: bots.append(fresh(s)) or bots[-1])
+    lengths = []
+
+    class Counting:
+        def __init__(self, bot):
+            self.bot, self.hands = bot, 0
+            opponents.append(self)
+
+        def new_hand(self):
+            self.hands += 1
+
+        def act(self, view, rng):
+            return self.bot.act(view, rng)
+
+    monkeypatch.setitem(PRACTICE, "maniac",
+                        lambda s, n: lengths.append(n) or Counting(real(s, n)))
+    setup = Setup(stub_strategy, make_prior(), hands=5, seed=3, learn_first=8)
+    assert len(setup.session("adapting", "maniac", 0)) == 5
+    assert [bot.model.hands for bot in bots] == [13, 13]
+    setup.session("baseline", "maniac", 0)  # its opponent plays the first deals as well
+    assert [opponent.hands for opponent in opponents] == [13] * 4 and lengths == [13] * 4
+
+
+def test_learning_first_never_solves(stub_strategy, monkeypatch):
+    solving = SearchStrategy(stub_strategy)
+    monkeypatch.setattr(solving, "decide", None)
+    setup = Setup(solving, make_prior(), hands=0, learn_first=4)
+    assert len(setup.session("adapting", "always-calls", 0)) == 0
+
+
+def test_players_saved_apart_are_reported_together(setup, tmp_path):
+    def run(name, players, **changes):
+        used = replace(setup, **changes)
+        sessions.save(tmp_path / name, used, compare(used, ["maniac", "traps"], players, 2, 1))
+        return tmp_path / name
+
+    first, second = run("first", ["adapting"]), run("second", ["candidate"])
+    together = run("together", ["adapting", "candidate"])
+    assert report(sessions.load_together([first, second])) == report(sessions.load(together))
+    with pytest.raises(ValueError, match="repeats the player adapting"):
+        sessions.load_together([first, together])
+    with pytest.raises(ValueError, match="same cards.*: seed"):
+        sessions.load_together([first, run("other", ["candidate"], seed=4)])
+    results = sessions.compare(setup, ["maniac"], ["candidate"], 2, 1)
+    sessions.save(tmp_path / "fewer", setup, results)
+    with pytest.raises(ValueError, match="same cards.*: opponents"):
+        sessions.load_together([first, tmp_path / "fewer"])
+    sessions.save(tmp_path / "longer", setup,
+                  compare(setup, ["maniac", "traps"], ["candidate"], 3, 1))
+    with pytest.raises(ValueError, match="number of sessions"):
+        sessions.load_together([first, tmp_path / "longer"])
+
+
+def test_learn_first_option(command, tmp_path, capsys):
+    command(calibrate, "--hands", "40", "--workers", "1")
+    saved = tmp_path / "result.json"
+    command(sessions, *SHORT, "--players", "adapting", "--learn-first", "6", "--save", str(saved))
+    assert json.loads(saved.read_text())["learn_first"] == 6
+    with pytest.raises(SystemExit):
+        command(sessions, *SHORT, "--learn-first", "-1")
+    assert "cannot be negative" in capsys.readouterr().err
+
+
+def test_solving_sessions_load_the_stored_habits(command, tmp_path, monkeypatch):
+    quick = SearchSettings(turn_rounds=1, turn_cards=1, river_rounds=1)
+    monkeypatch.setattr(cli, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+    command(calibrate, "--hands", "40", "--workers", "1")
+    saved = tmp_path / "result.json"
+    command(sessions, *SHORT, "--players", "adapting", "--solve", "--save", str(saved))
+    assert json.loads(saved.read_text())["solve"]
+
+
+def test_calibrating_a_trained_strategy_refuses_gaps(command, capsys):
+    with pytest.raises(SystemExit):
+        command(calibrate, "--trained", "ours", "--gaps", "uniform")
+    assert "only works with" in capsys.readouterr().err and not command.made
+
+
+def test_the_current_folder_has_a_name_too(tmp_path, monkeypatch):
+    (tmp_path / "ours").mkdir()
+    monkeypatch.chdir(tmp_path / "ours")
+    args = Namespace(trained=Path("."), gaps="nearest", solve=True)
+    assert cli.strategy_label(args) == "trained-ours-solve"
+    assert cli.strategy_label(args, solve=False) == "trained-ours"
