@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from pokerbot import solver
+from pokerbot.boards import board_table
 from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.solver import (
     ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, Sizes, Solution, build,
@@ -244,6 +245,108 @@ def test_a_fixed_strategy_stays_fixed_and_the_other_player_uses_it():
     assert fixed.value(0) > free.value(0) + 20
     weak = number("4c3d")  # nothing to bluff for any more
     assert fixed.strategy(())[weak, 1] < 0.02
+
+
+# Players with habits.
+
+def tends_to(call, share):
+    """A player who checks and, in this share of their play, always calls or always folds."""
+    def ask(node, before, chances, strength):
+        habit = np.zeros_like(chances)
+        habit[node.moves.index(CALL_MOVE if call else FOLD_MOVE) if FOLD_MOVE in node.moves
+              else 0] = 1
+        return share, habit
+    return ask
+
+
+@pytest.mark.parametrize(("share", "calls"), [(0.1, 2 / 11), (0.5, 0.5)])
+def test_the_free_part_of_a_player_makes_up_for_their_habits(share, calls):
+    # As above, seat 1 should call 2 / 11 of the time. With a habit of calling less often than
+    # that, the free part still gets there. With one of calling more often, it can only fold.
+    ranges = [only(("AcAd", 1), ("JcTd", 1)), only(("KcQd", 1))]
+    situation = ("Ah", "Kh", "8c", "5d", "2s"), build(1000, 0, CHECK_ONLY), ranges, 3000
+    habits = Solution(*situation).habits(1, tends_to(True, share))
+    solution = Solution(*situation, habits=habits)
+    assert solution.strategy((9000,))[number("KcQd"), 1] == pytest.approx(calls, abs=0.02)
+    bluffs = solution.strategy(())[number("JcTd"), 1]
+    assert bluffs == pytest.approx(9 / 11 if share == 0.1 else 0, abs=0.02)
+
+
+@pytest.mark.parametrize("board", [TURN, RIVER])
+def test_habits_followed_always_are_a_fixed_strategy(board):
+    rivers = ONE_BET if len(board) == 4 else None
+    situation = board, build(1000, 0, ONE_BET, rivers), some_ranges(), 40
+    always_calls = tends_to(True, 1.0)
+    habits = Solution(*situation, keep_rivers=True).habits(1, always_calls)
+    solution = Solution(*situation, keep_rivers=True, habits=habits)
+    for path in ((CALL_MOVE,), (2000,), (9000,)):
+        table = solution.strategy(path)[[number("4c3d"), number("AcAd")]]
+        assert table[:, solution.node(path).moves.index(CALL_MOVE)] == pytest.approx(1)
+
+
+def test_the_bot_makes_the_most_of_habits_on_the_river_to_come():
+    # Seat 1 always checks and calls. So seat 0 checks the turn, sees the river card, and then
+    # goes all in with every hand that is ahead.
+    mine, theirs = (only(*((c, 1) for c in cards)) for cards in (("QcQd", "9h8h"), ("JhTh", "QsJc")))
+    situation = TURN, build(500, 0, CHECK_ONLY, CHECK_ONLY), [mine, theirs], 200, 48
+    habits = Solution(*situation, keep_rivers=True).habits(1, tends_to(True, 1.0))
+    solution = Solution(*situation, keep_rivers=True, habits=habits)
+    total = pairs = 0
+    for i in np.flatnonzero(mine):
+        rest = [c for c in DECK if c not in {*COMBOS[i], *TURN}]
+        for card in rest:
+            against = [j for j in np.flatnonzero(theirs)
+                       if not set(COMBOS[j]) & {*COMBOS[i], card}]
+            ahead = sum(compare(COMBOS[i], COMBOS[j], (*TURN, card)) for j in against)
+            total += max(STACK * ahead, 500 * ahead) / 44
+        pairs += sum(not set(COMBOS[j]) & set(COMBOS[i]) for j in np.flatnonzero(theirs))
+    assert total / pairs > 3000
+    assert solution.value(0) == pytest.approx(total / pairs, rel=0.01)
+
+
+def test_no_habits_change_nothing():
+    situation = TURN, build(2000, 0, ONE_BET, ONE_BET), some_ranges(), 12
+    plain = Solution(*situation, keep_rivers=True)
+    same = Solution(*situation, habits=plain.habits(0, tends_to(True, 0.0)))
+    assert (plain.strategy(()) == same.strategy(())).all()
+
+
+def test_habits_are_asked_for_with_each_hands_play_and_strength():
+    asked = []
+
+    def ask(node, before, chances, strength):
+        asked.append((before, node.path))
+        assert chances.shape == (len(node.moves), *strength.shape)
+        assert chances.sum(axis=0) == pytest.approx(1)
+        if before is None:
+            assert chances == pytest.approx(solution.strategy(node.path)[cards.combos].T, abs=1e-6)
+            assert strength[place("AcAd")] > 0.98 > 0.1 > strength[place("4c3d")]
+        else:
+            river = DECK.index("2s") - sum(DECK.index(c) < DECK.index("2s") for c in TURN)
+            column = list(cards.combos[cards.river_index[river]]).index(number("AcAd"))
+            assert strength.shape == (48, 1081)
+            assert strength[river, column] == board_table((*TURN, "2s")).strength[number("AcAd")]
+        return 0.5, chances
+
+    solution = Solution(TURN, build(1000, 0, ONE_BET, ONE_BET), some_ranges(), 12,
+                        keep_rivers=True)
+    cards = solution._cards
+
+    def place(hand):
+        return list(cards.combos).index(number(hand))
+
+    solution.habits(0, ask)
+    assert (None, ()) in asked and (None, (CALL_MOVE,)) not in asked  # only the player's own
+    assert ((CALL_MOVE, CALL_MOVE), ()) in asked  # the river after two checks
+
+
+def test_habits_of_another_situation_are_refused():
+    situation = RIVER, build(1000, 0, ONE_BET), some_ranges(), 5
+    habits = Solution(*situation).habits(0, tends_to(True, 0.5))
+    with pytest.raises(ValueError, match="another situation"):
+        Solution(RIVER, build(1000, 0, MANY), some_ranges(), 5, habits=habits)
+    with pytest.raises(ValueError, match="keep_rivers"):
+        Solution(TURN, build(1000, 0, ONE_BET, ONE_BET), some_ranges(), 1).habits(0, None)
 
 
 def test_what_cannot_be_solved_is_refused():

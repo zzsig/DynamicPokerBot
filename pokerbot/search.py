@@ -58,6 +58,9 @@ class _Cache:
     def __init__(self, size: int):
         self._size, self._items = size, OrderedDict()
 
+    def clear(self) -> None:
+        self._items.clear()
+
     def get(self, key, make):
         if key not in self._items:
             self._items[key] = make()
@@ -183,11 +186,15 @@ class SearchStrategy:
             board = tuple(card for event in start if isinstance(event, BoardDealt)
                           for card in event.cards)
             on_turn = len(board) == 4
-            return Solution(board, root, self.ranges(seat, button, start),
-                            settings.turn_rounds if on_turn else settings.river_rounds,
-                            settings.turn_cards, locks)
+            return self._solution(button, start, 1 - seat, board, root, self.ranges(seat, button, start),
+                                  settings.turn_rounds if on_turn else settings.river_rounds,
+                                  settings.turn_cards, locks)
 
         return self._solutions.get((seat, button, start, extra), make)
+
+    def _solution(self, button: int, start, other: int, *situation) -> Solution:
+        """Solve one situation against the player in seat `other`."""
+        return Solution(*situation)
 
     # Which hands the players can have.
 
@@ -214,7 +221,8 @@ class SearchStrategy:
         else:
             result = np.ones((2, len(COMBOS)))
             for view, action in views(button, start):
-                chances, options = self._base_chances(view, action, start[-1].cards)
+                chances, options = self._chances(view, action, start[-1].cards,
+                                                 view.seat != seat)
                 self._narrow(result, view.seat, view.seat != seat, chances, options)
         for event in start:
             if isinstance(event, BoardDealt):
@@ -230,22 +238,32 @@ class SearchStrategy:
         if weights.sum() > 0:
             ranges[player] = weights / weights.sum()
 
+    def _chances(self, view: View, action: Action, dead,
+                 is_other: bool) -> tuple[np.ndarray, int]:
+        """The chance of `action` with each hand, and how many options there were."""
+        return self._base_chances(view, action, dead)
+
     def _base_chances(self, view: View, action: Action, dead) -> tuple[np.ndarray, int]:
         """The chance that the stored strategy takes `action` with each hand, and its options."""
-        spot = self.base.spot(view)
-        chances, by_group = np.zeros(len(COMBOS)), {}
-        taken = _closest(spot.actions, action)
+        actions, table = self._base_table(view, dead)
+        taken = _closest(actions, action)
         if taken is None:
-            return np.ones(len(COMBOS)), len(spot.actions)
+            return np.ones(len(COMBOS)), len(actions)
+        return table[actions.index(taken)], len(actions)
+
+    def _base_table(self, view: View, dead) -> tuple[tuple[Action, ...], np.ndarray]:
+        """The stored strategy's chance of each action (rows) with each hand (columns)."""
+        spot = self.base.spot(view)
+        table, by_group = np.zeros((len(spot.actions), len(COMBOS))), {}
         used = {*view.board, *dead}
         for i, hole in enumerate(COMBOS):
             if hole[0] in used or hole[1] in used:
                 continue
             group = self.base.card_group(hole, view.board)
             if group not in by_group:
-                by_group[group] = self.base.decide_for(spot, group).probability(taken)
-            chances[i] = by_group[group]
-        return chances, len(spot.actions)
+                by_group[group] = self.base.decide_for(spot, group).probabilities
+            table[:, i] = by_group[group]
+        return spot.actions, table
 
 
 def _closest(actions, action: Action) -> Action | None:

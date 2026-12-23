@@ -29,11 +29,12 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, stored
+from pokerbot.calibrate import load_prior, stored, stored
 from pokerbot.cards import DECK
 from pokerbot.cli import (
     add_strategy_options, check_file, check_strategy, commit, make_strategy, strategy_details,
     strategy_label)
+from pokerbot.exploit import ExploitingBot
 from pokerbot.match import Result, play_hand, run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings, OpponentModel
 from pokerbot.opponents import GtoBot
@@ -50,7 +51,10 @@ PLAYERS = {
     "average-model": lambda s: AdaptiveBot(s.strategy, copy.deepcopy(s.average), s.adapt,
                                            learning=False),
     "candidate": lambda s: AdaptiveBot.fresh(s.strategy, s.prior, *s.candidate),
+    # Solves the turn and river against the opponent's habits. This takes seconds per hand.
+    "exploiting": lambda s: ExploitingBot.fresh(stored(s.strategy), s.prior, s.adapt, s.learning),
 }
+ON_REQUEST = ("candidate", "exploiting")  # not played unless asked for
 
 
 def record_hand(hand: Hand, seat: int) -> HandRecord:
@@ -239,7 +243,8 @@ def report(results: dict) -> str:
 def _pairs(players) -> list[tuple[str, str]]:
     """Every comparison worth reporting: adapting with all, and the others with the baseline."""
     pairs = [("adapting", "baseline"), ("adapting", "average-model"),
-             ("average-model", "baseline"), ("candidate", "baseline"), ("candidate", "adapting")]
+             ("average-model", "baseline"), ("candidate", "baseline"), ("candidate", "adapting"),
+             ("exploiting", "baseline"), ("exploiting", "adapting")]
     return [(player, over) for player, over in pairs if player in players and over in players]
 
 
@@ -324,7 +329,7 @@ def main():
     parser.add_argument("--opponent", choices=PRACTICE, action="append",
                         help="play only this opponent; may be repeated")
     parser.add_argument("--players", choices=PLAYERS, nargs="+",
-                        help="all but candidate by default")
+                        help="all but candidate and exploiting by default")
     parser.add_argument("--try", dest="changes", nargs="+", metavar="NAME=VALUE",
                         help="also play the candidate, which has these settings changed")
     parser.add_argument("--opponents-from", choices=("own", "published"), default="own",
@@ -349,7 +354,7 @@ def main():
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
     check_strategy(parser, args)
-    players = args.players or [name for name in PLAYERS if name != "candidate"]
+    players = args.players or [name for name in PLAYERS if name not in ON_REQUEST]
     candidate = None
     if args.changes:
         try:

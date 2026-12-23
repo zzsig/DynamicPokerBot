@@ -14,7 +14,7 @@ from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.opponent_model import LearningSettings, OpponentModel, Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.practice import (
-    CONFIRM, HELD_OUT, OPENINGS, PRACTICE, RETUNED, TUNING, LeakyBot, SwitchingBot)
+    CONFIRM, HELD_OUT, OPENINGS, PRACTICE, RETUNED, SOLVED, TUNING, LeakyBot, SwitchingBot)
 from pokerbot.search import SearchStrategy
 from pokerbot.search import Settings as SearchSettings
 from pokerbot.sessions import (
@@ -93,7 +93,8 @@ def test_practice_opponents_finish_hands(name, stub_strategy):
 
 
 def test_every_set_of_opponents_is_separate():
-    assert len(PRACTICE) == len(TUNING) + len(HELD_OUT) + len(CONFIRM) + len(OPENINGS) + len(RETUNED)
+    assert len(PRACTICE) == len(TUNING) + len(HELD_OUT) + len(CONFIRM) + len(OPENINGS) + len(
+        SOLVED) + len(RETUNED)
 
 
 @pytest.mark.parametrize("name, kind, streets", [
