@@ -183,6 +183,9 @@ def test_the_average_model_learns_from_every_tuning_opponent(monkeypatch, setup)
     fixed, adapting = setup._player("average-model"), setup._player("adapting")
     assert not fixed.learning and fixed.model.hands == 12 and fixed.model is not setup.average
     assert adapting.learning and adapting.model.hands == 0
+    candidate = setup._player("opens-more")
+    assert candidate.settings.opens_more and not adapting.settings.opens_more
+    assert candidate.learning and candidate.model.hands == 0
 
 
 def test_rotation_deals_one_hand_to_each_in_turn():
@@ -310,7 +313,7 @@ def test_both_seats_are_recorded(stub_strategy):
     assert first.shown in (None, second.hole)
 
 
-def test_a_changed_baseline_needs_new_habits(tmp_path, stub_strategy):
+def test_a_changed_baseline_needs_new_habits(tmp_path, stub_strategy, monkeypatch):
     path = tmp_path / "habits.json"
     for gaps in ("nearest", "uniform"):  # the message must name the options in use
         stub_strategy.gaps = gaps
@@ -320,7 +323,8 @@ def test_a_changed_baseline_needs_new_habits(tmp_path, stub_strategy):
     prior.fingerprint = calibrate.fingerprint(stub_strategy)
     prior.save(path)
     assert isinstance(calibrate.load_prior(stub_strategy, path), Prior)
-    with pytest.raises(ValueError, match="changed.*--gaps nearest"):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(ValueError, match="changed.*--gaps nearest --workers 1"):
         calibrate.load_prior(StubStrategy(weak=(0.1, 0.8, 0.1)), path)
 
 

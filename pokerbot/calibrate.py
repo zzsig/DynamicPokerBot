@@ -7,6 +7,7 @@ checks or calls, and raises in each kind of situation. Run it again whenever the
 import argparse
 import hashlib
 import os
+import sys
 from collections import defaultdict
 from pathlib import Path
 from random import Random
@@ -75,6 +76,8 @@ def prior_path(gaps: str = "nearest") -> Path:
 
 def load_prior(strategy, path: Path) -> Prior:
     command = f"python -m pokerbot.calibrate --gaps {strategy.gaps}"
+    if sys.platform == "darwin":  # macOS does not reliably support the way workers are started
+        command += " --workers 1"
     if not path.exists():
         raise FileNotFoundError(f"Run `{command}` first")
     prior = Prior.load(path)

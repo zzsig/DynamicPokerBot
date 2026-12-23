@@ -1,0 +1,405 @@
+"""Play against the adapting bot in your browser: `python -m pokerbot.play`.
+
+The page runs on this computer only. Finished hands are kept in `data/play/hands.jsonl`, so the
+bot still knows you, and your result is still there, the next time you start it.
+"""
+
+import argparse
+import json
+import webbrowser
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from random import Random, SystemRandom
+from threading import Lock
+
+import eval7
+import numpy as np
+
+from pokerbot import baseline
+from pokerbot.adaptive import AdaptiveBot
+from pokerbot.boards import warm_up
+from pokerbot.calibrate import load_prior, prior_path
+from pokerbot.cards import hand_value
+from pokerbot.match import summarize
+from pokerbot.opponent_model import group
+from pokerbot.public import FOLD_, KIND, RAISE_, PublicState, walk
+from pokerbot.sessions import record_hand
+from pokerbot.strategy import Decision, GtoStrategy
+from pokerbot.table import FOLD, STACK, STREETS, Action, Hand, PlayerActed, View
+
+YOU, BOT = 0, 1
+PAGE = Path(__file__).with_name("play.html")
+RECENT_HANDS = 20
+RECENT_DECISIONS = 50
+NO_ARTICLE = ("two pair", "trips", "quads")
+MAX_REQUEST = 10_000  # bytes
+
+
+class Refused(Exception):
+    """A request that does not fit the state of the game."""
+
+
+@dataclass(frozen=True, slots=True)
+class Choice:
+    """One decision of the bot, with what the baseline would have played."""
+
+    view: View
+    base: Decision
+    adapted: Decision
+    action: Action
+
+    @property
+    def moved(self) -> float:
+        """The share of its play that the bot moved away from the baseline."""
+        return sum(abs(new - old) for new, old in
+                   zip(self.adapted.probabilities, self.base.probabilities)) / 2
+
+
+class Game:
+    """One person against one bot, hand after hand. Nothing here is safe to share by threads."""
+
+    def __init__(self, strategy, prior, file: Path, rng: Random | None = None):
+        self.strategy, self.prior, self.file = strategy, prior, file
+        self.rng = rng or SystemRandom()
+        self._clear()
+        for number, hand in enumerate(read_hands(file)):
+            if number % 500 == 0:
+                print(f"Learning from your saved hands, from number {number + 1:,}...", flush=True)
+            self._count(hand)
+        self._deal()
+
+    def _clear(self):
+        self.bot = AdaptiveBot.fresh(self.strategy, self.prior)
+        self.results: list[int] = []  # your chips won in each hand
+        self.recent: list[dict] = []
+        self.moves = deque(maxlen=RECENT_DECISIONS)  # from finished hands since the start
+        # For each (street, group of situations): decisions, your actions, the usual actions.
+        self.habits = defaultdict(lambda: [0, np.zeros(3), np.zeros(3)])
+
+    def _deal(self):
+        self.hand = Hand.deal(self.rng, button=len(self.results) % 2)
+        self.choices: list[Choice] = []
+        self.revealed = False
+        self._let_bot_act()
+
+    # What the person can do. `hand` and `step` say what they were looking at, so that a double
+    # click or a second browser tab cannot act on something they have not seen.
+
+    def act(self, hand: int, step: int, kind: str, raise_to: int = 0) -> None:
+        self._check_current(hand, step)
+        if self.hand.finished:
+            raise Refused("The hand is over")
+        action = Action(kind, raise_to) if kind == "raise" else Action(kind)
+        if action == FOLD and not self.hand.view().to_call:
+            raise Refused("You can check for free")
+        try:
+            self.hand.act(action)
+        except ValueError as error:
+            raise Refused(str(error)) from error
+        self._let_bot_act()
+
+    def next_hand(self, hand: int) -> None:
+        self._check_current(hand)
+        if not self.hand.finished:
+            raise Refused("Finish this hand first")
+        self._deal()
+
+    def reveal(self, hand: int) -> None:
+        self._check_current(hand)
+        if not self.hand.finished:
+            raise Refused("The bot's cards stay hidden until the hand is over")
+        self.revealed = True
+
+    def start_over(self) -> None:
+        """Forget everything about this player. The old hands stay in a file of their own."""
+        if self.file.exists():
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+            self.file.rename(self.file.with_name(f"hands-until-{stamp}.jsonl"))
+        self._clear()
+        self._deal()
+
+    @property
+    def number(self) -> int:
+        """The current hand, counted from 1."""
+        return len(self.results) + (not self.hand.finished)
+
+    def _check_current(self, hand, step=None):
+        if hand != self.number or step not in (None, len(self.hand.history)):
+            raise Refused("The table has moved on")
+
+    def _let_bot_act(self):
+        while not self.hand.finished and self.hand.actor == BOT:
+            view = self.hand.view()
+            base = self.strategy.decide(view)
+            adapted = self.bot.adjust(view, base)
+            action = adapted.pick(self.rng)
+            self.choices.append(Choice(view, base, adapted, action))
+            self.hand.act(action)
+        if self.hand.finished:
+            save_hand(self.file, self.hand)
+            self._count(self.hand)
+            self.moves.extend(choice.moved for choice in self.choices)
+
+    def _count(self, hand: Hand):
+        """Add a finished hand to the results, and let the bot learn from it."""
+        self.bot.hand_over(record_hand(hand, BOT))
+        self.results.append(hand.winnings()[YOU])
+        shown = hand.folded is None
+        self.recent = [*self.recent, {
+            "number": len(self.results), "cards": hand.holes[YOU], "board": hand.board,
+            "bot_cards": hand.holes[BOT] if shown else None, "won": self.results[-1],
+        }][-RECENT_HANDS:]
+        for state, event in walk(hand.history, hand.button):
+            if isinstance(event, PlayerActed) and event.seat == YOU:
+                situation = state.situation(YOU)
+                habit = self.habits[state.street, group(situation)]
+                habit[0] += 1
+                habit[1][KIND[event.action.kind]] += 1
+                habit[2] += self.prior.rates(situation)
+
+    def state(self) -> dict:
+        """Everything the page shows. The bot's cards are only in it when you may see them."""
+        hand = self.hand
+        shown = hand.finished and (hand.folded is None or self.revealed)
+        turn = None
+        if not hand.finished:
+            view = hand.view()
+            turn = {"to_call": view.to_call, "min": view.min_raise_to, "max": view.max_raise_to}
+        return {
+            "hand": self.number, "step": len(hand.history), "button": hand.button,
+            "cards": hand.holes[YOU], "bot_cards": hand.holes[BOT] if shown else None,
+            "frames": frames(hand), "turn": turn,
+            "won": hand.winnings()[YOU] if hand.finished else None,
+            "folded": hand.folded,
+            "made": [made_hand(hole + hand.board) for hole in hand.holes]
+                    if hand.finished and hand.folded is None else None,
+            "choices": [describe_choice(choice) for choice in self.choices] if shown else [],
+            "results": self.results, "rate": rate(self.results), "recent": self.recent[::-1],
+            "read": self._read(), "habits": self._habit_rows(),
+        }
+
+    def _read(self) -> dict:
+        model = self.bot.model
+        return {"trust": model.trust, "model": model.best, "hands": model.hands,
+                "resets": model.resets, "decisions": len(self.moves),
+                "moved": sum(self.moves) / len(self.moves) if self.moves else 0.0}
+
+    def _habit_rows(self) -> list[dict]:
+        rows = []
+        for street in STREETS:
+            for name in ("facing a bet", "free"):
+                if (street, name) in self.habits:
+                    count, yours, usual = self.habits[street, name]
+                    rows.append({
+                        "street": street, "facing": name == "facing a bet", "count": count,
+                        "fold": yours[FOLD_] / count, "usual_fold": usual[FOLD_] / count,
+                        "raise": yours[RAISE_] / count, "usual_raise": usual[RAISE_] / count})
+        return rows
+
+
+def frames(hand: Hand) -> list[dict]:
+    """The table after each step of the hand, so that the page can play the steps one by one."""
+    state = PublicState(hand.button)
+
+    def frame(**step):
+        return {"street": state.street, "board": state.board, "bets": tuple(state.bets),
+                "stacks": tuple(STACK - paid for paid in state.paid), "pot": sum(state.paid),
+                "seat": None, "text": None, **step}
+
+    result = [frame()]
+    for event in hand.history:
+        text, seat = None, None
+        if isinstance(event, PlayerActed):
+            seat, text = event.seat, describe_action(state, event.seat, event.action)
+        state.apply(event)
+        result.append(frame(seat=seat, text=text))
+    return result
+
+
+def describe_action(state: PublicState, seat: int, action: Action) -> str:
+    """An action as said at a table, such as "Bet 300". `state` is from just before it."""
+    if action.kind == "raise":
+        text = f"Raise to {action.raise_to:,}" if max(state.bets) else f"Bet {action.raise_to:,}"
+        all_in = action.raise_to - state.bets[seat] == STACK - state.paid[seat]
+    else:
+        owed = state.to_call(seat)
+        text = f"Call {owed:,}" if action.kind == "call" else action.kind.capitalize()
+        all_in = action.kind == "call" and owed == STACK - state.paid[seat]
+    return text + (", all in" if all_in else "")
+
+
+def made_hand(cards) -> str:
+    """The best hand in the cards, such as "a pair" or "two pair"."""
+    name = eval7.handtype(hand_value(cards)).lower()
+    return name if name in NO_ARTICLE else f"a {name}"
+
+
+def describe_choice(choice: Choice) -> dict:
+    view = choice.view
+    state = PublicState(view.button)
+    for event in view.history:
+        state.apply(event)
+    return {"street": view.street, "options": [
+        {"text": describe_action(state, view.seat, action), "usual": usual, "played": played,
+         "chosen": action == choice.action}
+        for action, usual, played in zip(choice.base.actions, choice.base.probabilities,
+                                         choice.adapted.probabilities)]}
+
+
+def rate(results: list[int]) -> dict | None:
+    """Your big blinds per 100 hands with its 95% range, once there are enough hands for one."""
+    if len(results) < 30:
+        return None
+    result = summarize(results, 1)
+    return {"rate": result.rate, "margin": result.margin}
+
+
+def save_hand(file: Path, hand: Hand) -> None:
+    file.parent.mkdir(parents=True, exist_ok=True)
+    actions = [[event.action.kind, event.action.raise_to] for event in hand.history
+               if isinstance(event, PlayerActed)]
+    deck = [*hand.holes[0], *hand.holes[1], *hand.runout]
+    with file.open("a") as stream:
+        stream.write(json.dumps({"button": hand.button, "deck": deck, "actions": actions}) + "\n")
+
+
+def read_hands(file: Path) -> list[Hand]:
+    """The saved hands. A last line cut off by a crash is removed from the file."""
+    if not file.exists():
+        return []
+    content = file.read_bytes()
+    whole = content[:content.rfind(b"\n") + 1]
+    if whole != content:
+        with file.open("r+b") as stream:
+            stream.truncate(len(whole))
+    hands = []
+    for number, line in enumerate(whole.splitlines(), 1):
+        try:
+            hands.append(replay(json.loads(line)))
+        except (ValueError, KeyError, TypeError) as error:
+            raise ValueError(f"Line {number} of {file} is damaged. Remove that line, or move the "
+                             "file away to start over") from error
+    return hands
+
+
+def replay(saved: dict) -> Hand:
+    hand = Hand(saved["deck"], saved["button"])
+    for kind, raise_to in saved["actions"]:
+        hand.act(Action(kind, raise_to))
+    if not hand.finished:
+        raise ValueError("The hand stops halfway")
+    return hand
+
+
+def make_server(game: Game, port: int) -> ThreadingHTTPServer:
+    """A server for this computer only. Port 0 picks a free one."""
+    lock = Lock()
+    actions = {"/api/act": game.act, "/api/next": game.next_hand, "/api/reveal": game.reveal,
+               "/api/start-over": game.start_over}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if not self._is_local():
+                return
+            if self.path == "/":
+                self._send(200, "text/html; charset=utf-8", PAGE.read_bytes())
+            elif self.path == "/api/state":
+                with lock:
+                    self._send_json(200, game.state())
+            else:
+                self._send_json(404, {"error": "There is nothing here"})
+
+        def do_POST(self):
+            if not self._is_local():
+                return
+            # Other websites cannot send this type without asking, and this server never agrees.
+            if self.headers.get_content_type() != "application/json":
+                return self._send_json(415, {"error": "Send JSON"})
+            if self.path not in actions:
+                return self._send_json(404, {"error": "There is nothing here"})
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 <= size <= MAX_REQUEST:
+                    raise ValueError
+                arguments = json.loads(self.rfile.read(size))
+                check_arguments(self.path, arguments)
+            except ValueError:
+                return self._send_json(400, {"error": "That request makes no sense"})
+            with lock:
+                try:
+                    actions[self.path](**arguments)
+                    status, extra = 200, {}
+                except Refused as error:
+                    status, extra = 409, {"error": str(error)}
+                self._send_json(status, game.state() | extra)
+
+        def _is_local(self) -> bool:
+            """Refuse other names for this computer, which a hostile website could make up."""
+            name = self.headers.get("Host", "").rsplit(":", 1)[0]
+            if name in ("127.0.0.1", "localhost"):
+                return True
+            self._send_json(403, {"error": "Open this page as localhost"})
+            return False
+
+        def _send_json(self, status, content):
+            self._send(status, "application/json", json.dumps(content).encode())
+
+        def _send(self, status, kind, body):
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def check_arguments(path: str, arguments) -> None:
+    """Raise ValueError unless a request has the arguments its action needs, of the right types."""
+    needed = {"/api/act": {"hand": int, "step": int, "kind": str, "raise_to": int},
+              "/api/next": {"hand": int}, "/api/reveal": {"hand": int}, "/api/start-over": {}}[path]
+    if type(arguments) is not dict or {k: type(v) for k, v in arguments.items()} != needed:
+        raise ValueError(f"{path} needs {needed}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Play against the adapting bot in your browser.")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--no-browser", action="store_true", help="do not open the page")
+    args = parser.parse_args()
+    print("Loading the bot...", flush=True)
+    try:
+        strategy = GtoStrategy()
+        prior = load_prior(strategy, prior_path())
+        warm_up()
+        game = Game(strategy, prior, baseline.data_dir() / "play" / "hands.jsonl")
+    except (FileNotFoundError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    try:
+        server = make_server(game, args.port)
+    except OSError as error:
+        parser.exit(1, f"Cannot use port {args.port} ({error.strerror}). If the bot is already "
+                       "running, use that one: two at once would mix up your saved hands. "
+                       "Otherwise try --port 8001\n")
+    address = f"http://127.0.0.1:{server.server_port}"
+    print(f"Play at {address} (press Ctrl+C here to stop)", flush=True)
+    if not args.no_browser:
+        webbrowser.open(address)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -301,22 +301,27 @@ deals each, seed 2033. The candidate becomes the bot's normal play only if it me
 
 ## Plan for run E: misleading the bot on purpose
 
-Written before the run.
+Written before the run, and changed once after the reviewer's comments, also before the run.
 
-The opponent knows how the bot learns. For the first 250 deals it plays near-GTO with a big false
-habit: it folds 70% of the hands it would check or call with, calls with 70% of those it would fold, or raises
-half of those it would check or call with. Then it attacks for 250 deals, knowing how the bot plays by
-then. The bot keeps learning. A fourth attacker shows no false habit and attacks from the start.
+The opponent knows how the bot learns. For the first 75 deals it plays near-GTO with a big false
+habit: it folds 70% of the hands it would check or call with, calls with 70% of those it would fold, or
+raises half of those it would check or call with. By then the bot mostly trusts what it saw, and a
+longer show would only cost the attacker more. Then it attacks for 225 deals, knowing how the bot plays
+by now. The bot keeps learning. A fourth attacker shows no false habit and attacks from the start.
 
-Each of the four attacks on every street and from the turn on, in 14 sessions of 500 deals, seed 2034.
-That is 14,000 hands against the adapting bot and the same 14,000 against the baseline.
+Each of the four attacks on every street and from the turn on, in 10 sessions of 300 deals, seed 2034.
+That is 6,000 hands against the adapting bot and the same 6,000 against the baseline. The bot is
+the one that run D leaves as normal: if opening more hands passes, run E attacks that version.
 
-What counts is the whole session, because misleading costs the attacker chips. Adapting passes if:
+A cost is what the attacker wins from the adapting bot, less what it wins from the baseline.
 
-1. For none of the eight attacks is the extra loss from adapting, over the whole session, clearly
-   above 5 bb/100. Clearly means the whole 95% range.
-2. The best attack on the adapting bot does not win over 20 bb/100 more than the best attack on the
-   baseline, by the best estimate over the whole session.
+1. **Main mark:** the average cost of the six attacks that mislead first, while attacking. A patient
+   opponent could go on longer than this, so the chips spent on misleading do not count here. It fails
+   if the whole 95% range is above zero.
+2. The same average over the whole session, misleading included. It fails in the same way.
+3. The best attack on the adapting bot does not win over 20 bb/100 more over the whole session than
+   the best attack on the baseline, by the best estimate.
 
-The ranges will be wide, about ± 25, so passing rules out only a large loss. The attacker is not
-perfect either: it looks one action ahead, and it reads hands that the baseline plays alike as one.
+Passing does not make the bot safe. The result must name the largest loss that the ranges leave
+possible. The attacker is not perfect either: it looks one action ahead, and it reads hands that the
+baseline plays alike as one. So a better attacker could win more.

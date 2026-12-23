@@ -138,28 +138,32 @@ def test_the_adapting_match_learns_and_starts_fresh_in_each_session(run, habits,
 
 
 def test_watching_the_adapting_bot(run, habits):
-    output = run("watch", "--adapt", "--hands", "3", "--opponent", "always-calls")
-    assert output.count("trust in what it has learned") == 3
+    output = run("watch", "--adapt", "--hands", "30", "--opponent", "always-calls")
+    trust = [line.split()[-1] for line in output.splitlines() if "trust in what it" in line]
+    assert len(trust) == 30 and trust[-1] != "0%" and len(set(trust)) > 3
     assert "trust" not in run("watch", "--hands", "1")
 
 
 def test_attacking_the_adapting_bot(run, habits, tmp_path):
-    options = ["attack", "--adapt", "--session", "6", "--hands", "24", "--workers", "1"]
+    options = ["attack", "--adapt", "--session", "6", "--mislead-hands", "2",
+               "--hands", "24", "--workers", "1"]
     output = run(*options, "--mislead", "folds", "--save", str(tmp_path / "new"))
     assert "false habit: folds" in output and "false habit: none" not in output
     (file,) = (tmp_path / "new").iterdir()
     assert file.name == "attack-from-preflop-misled-folds-nearest-adapt-seed-1.json"
     saved = json.loads(file.read_text())
     chips = saved["attacker_chips_by_session_and_deal"]
-    assert saved["misleading_deals"] == 3
+    assert saved["misleading_deals"] == 2
     assert [len(chips[bot][0]) for bot in ("baseline", "adapting")] == [6, 6]
     assert len(chips["baseline"]) == 2
-    everything = run("attack", "--adapt", "--session", "2", "--hands", "8", "--workers", "1")
+    everything = run("attack", "--adapt", "--session", "2", "--mislead-hands", "1",
+                     "--hands", "8", "--workers", "1")
     assert all(f"false habit: {habit}" in everything for habit in HABITS)
 
 
 @pytest.mark.parametrize("wrong", [
     ["match", "--adapt", "--hands", "1999"], ["attack", "--adapt", "--hands", "100"],
+    ["attack", "--adapt", "--session", "75"], ["attack", "--adapt", "--mislead-hands", "0"],
     ["match", "--adapt", "--session", "1"], ["attack", "--mislead", "folds"]])
 def test_wrong_combinations_are_refused(run, wrong):
     with pytest.raises(SystemExit):

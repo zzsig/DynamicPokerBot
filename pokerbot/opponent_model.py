@@ -368,6 +368,7 @@ class OpponentModel(Beliefs):
         # How much better than the prior each model has predicted lately, in nats.
         self.gains = dict.fromkeys(self.models, 0.0)
         self.hands = 0
+        self.resets = 0  # how often a wrong read was dropped
 
     @property
     def best(self) -> str:
@@ -403,6 +404,7 @@ class OpponentModel(Beliefs):
             # The opponent does not play as learned, or no longer does: mostly start again.
             self.models[name].fade(0.1)
             self.gains[name] = 0.0
+            self.resets += 1
 
 
 def _scores(beliefs: Beliefs, record: HandRecord):

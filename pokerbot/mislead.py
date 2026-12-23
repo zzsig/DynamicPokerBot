@@ -1,12 +1,12 @@
 """Measure what an attacker gains by misleading the adapting bot on purpose.
 
-The misleader first plays with a big, false habit, so that the bot learns to exploit it. Then it
+The misleader first plays for a while with a big, false habit, so that the bot learns to exploit it. Then it
 becomes the attacker of `pokerbot.attack`, which knows exactly how the bot plays by now, what it
 has learned included. The bot keeps learning all the while. The same attack on the baseline, with
 the same cards, shows what adapting itself costs.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -63,14 +63,15 @@ class Attack:
     strategy: object
     prior: object
     habit: str
-    deals: int = 500  # in each session; the first half misleads, unless there is no habit
+    deals: int = 300  # in each session
+    misleading: int = 75  # how many of those come first, to show the false habit
     first_street: str = "preflop"
     unknown_sizes: bool = False
     seed: int = 1
-    misleading: int = field(init=False)
 
     def __post_init__(self):
-        self.misleading = self.deals // 2 if HABITS[self.habit] else 0
+        if not HABITS[self.habit]:
+            self.misleading = 0
 
     def session(self, adapting: bool, index: int) -> np.ndarray:
         """The attacker's winnings in chips for each deal, averaged over both sides of it."""

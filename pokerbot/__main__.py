@@ -129,8 +129,8 @@ def attack_adapting(args, strategy, name):
     prior = make_prior(args, strategy)
     warm_up()
     for habit in args.mislead or HABITS:
-        plan = Attack(strategy, prior, habit, args.session, args.first_street,
-                      args.unknown_sizes, args.seed)
+        plan = Attack(strategy, prior, habit, args.session, args.mislead_hands,
+                      args.first_street, args.unknown_sizes, args.seed)
         played = run_parallel(lambda i: [plan.session(adapting, i) for adapting in (False, True)],
                               session_count(args), args.workers)
         baseline, adapting = np.array(played).transpose(1, 0, 2)
@@ -191,6 +191,8 @@ def main():
     sub.add_argument("--mislead", choices=HABITS, action="append",
                      help="with --adapt: the false habit to show first; may be repeated, and "
                           "every one is tried by default")
+    sub.add_argument("--mislead-hands", type=int, default=75, metavar="HANDS",
+                     help="with --adapt: how much of each session shows the false habit")
     sub = command("watch", watch, "print hands as they are played", 3)
     sub.add_argument("--opponent", choices=OPPONENT_NAMES, default="itself")
 
@@ -208,6 +210,8 @@ def main():
         parser.error(f"--hands must be at least {smallest}")
     if args.function is attack and args.mislead and not args.adapt:
         parser.error("--mislead needs --adapt")
+    if args.function is attack and args.adapt and not 0 < args.mislead_hands < args.session:
+        parser.error("--mislead-hands must leave part of the --session for the attack")
     if args.function is not watch:
         if args.adapt and (args.session < 2 or session_count(args) < 2):
             parser.error("--adapt needs at least two sessions, and each session takes twice "
