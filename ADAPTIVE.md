@@ -270,6 +270,7 @@ clearly worse than the baseline there. The leaky average is also shown without i
   are +2.3 ± 4.7, +12.6 ± 12.4 and +0.4 ± 3.1. That rules out a loss as large as the old one, but
   not one of a few bb/100.
 - **Near-GTO players:** the gain is real but small. Without the best opponent it is +4.4 ± 3.6.
-- **Reading the opponent:** the bot also beats the average model on the leaky opponents, and that
-  model is not clearly worse than the baseline there. So the condition set before the run is met.
+- **Reading the opponent:** the condition set before the run is met. But the average model did
+  5.8 ± 6.8 worse than the baseline on the leaky opponents, so the +11.8 over it overstates what
+  reading is worth. The figure to quote for near-GTO players is +6.0 ± 3.9 over the baseline.
 - **Simple players:** nearly all of the large gains still come from opponents with rules of their own.
