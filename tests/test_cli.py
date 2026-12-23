@@ -79,6 +79,33 @@ def test_options_reach_the_strategy(run, tmp_path, command):
         assert json.loads(file.read_text())["thin_raises"] == "strong"
 
 
+@pytest.mark.parametrize("command", ["match", "attack", "watch"])
+def test_trained_option(run, monkeypatch, tmp_path, command):
+    folders = []
+    monkeypatch.setattr(cli, "TrainedStrategy",
+                        lambda folder: folders.append(folder) or StubStrategy())
+    options.clear()
+    folder, results = tmp_path / "ours", tmp_path / "results"
+    extra = ["--opponent", "default-bot"] if command != "attack" else []
+    extra += ["--save", str(results), "--workers", "1"] if command != "watch" else []
+    run(command, "--hands", "4", "--trained", str(folder), *extra)
+    assert folders == [folder]
+    # The opponent still plays the published strategy.
+    assert options == ([{}] if command != "attack" else [])
+    if command != "watch":
+        file, = results.iterdir()
+        assert "-trained-ours-seed-1" in file.name
+        saved = json.loads(file.read_text())
+        assert saved["trained"] == str(folder) and "gaps" not in saved
+
+
+@pytest.mark.parametrize("option", [("--gaps", "uniform"), ("--thin-raises", "strong")])
+def test_trained_refuses_options_it_would_ignore(run, option, capsys):
+    with pytest.raises(SystemExit):
+        run("watch", "--trained", "ours", *option)
+    assert "only work with the published strategy" in capsys.readouterr().err
+
+
 def test_attack(run):
     assert "over 4 hands" in run("attack", "--hands", "4", "--workers", "1")
 
