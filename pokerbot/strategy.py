@@ -139,6 +139,7 @@ class GtoStrategy:
         if meta["format"] != baseline.STORE_FORMAT:
             raise ValueError(f"Delete {folder} and run `python -m pokerbot.baseline` again")
         self.gaps = gaps
+        self.folder = folder
         self.rows = Rows(folder, meta)
         baseline.use_source(data)
         self._bucket = bucket or baseline.load_card_tables(data)
@@ -153,6 +154,10 @@ class GtoStrategy:
         self._abstraction, self._translation = abstraction, action_translation
         self._observation, self._types = observation, types
         self._options = action_translation.TranslationOptions()
+
+    def checksums(self) -> dict[str, str]:
+        """SHA256 of every file this strategy was loaded from. Takes several seconds."""
+        return {path.name: baseline.file_sha256(path) for path in sorted(self.folder.iterdir())}
 
     def decide(self, view: View) -> Decision:
         """The strategy's action probabilities for the player to act."""

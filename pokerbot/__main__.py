@@ -9,11 +9,13 @@ from pathlib import Path
 from random import Random
 
 from pokerbot.attack import Attacker, measure
-from pokerbot.baseline import SHA256
 from pokerbot.match import play_match
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.strategy import GAPS, GtoStrategy
 from pokerbot.table import STREETS, Hand, PlayerActed
+
+# "itself-random-gaps" is the bot with the original's random play where the strategy has gaps.
+OPPONENT_NAMES = [*OPPONENTS, "itself", "itself-random-gaps"]
 
 
 def describe_sources(sources: Counter) -> str:
@@ -28,7 +30,7 @@ def describe_sources(sources: Counter) -> str:
     return "; ".join(parts) or "every decision had its own row"
 
 
-def save(args, name: str, result, samples: list[float], **extra) -> None:
+def save(args, strategy, name: str, result, samples: list[float], **extra) -> None:
     """Keep the raw results, so that anyone can work out the numbers again."""
     if args.save is None:
         return
@@ -36,35 +38,43 @@ def save(args, name: str, result, samples: list[float], **extra) -> None:
     commit = subprocess.run(["git", "-C", folder, "describe", "--always", "--dirty"],
                             capture_output=True, text=True).stdout.strip()
     record = {"name": name, "seed": args.seed, "gaps": args.gaps, "commit": commit or None,
-              "strategy_sha256": SHA256, "big_blinds_per_100": result.rate,
+              "strategy_sha256": strategy.checksums(), "big_blinds_per_100": result.rate,
               "margin_95": result.margin, "hands": result.hands, **extra,
               "chips_per_hand_by_pair": samples}
     args.save.mkdir(parents=True, exist_ok=True)
     (args.save / f"{name}.json").write_text(json.dumps(record) + "\n")
 
 
+def make_opponent(name: str, bot: GtoBot):
+    if name == "itself":
+        return GtoBot(bot.strategy)
+    if name == "itself-random-gaps":
+        return GtoBot(GtoStrategy(gaps="uniform"))
+    return OPPONENTS[name]()
+
+
 def match(args):
-    names = [*OPPONENTS, "itself"] if args.opponent == "all" else [args.opponent]
+    names = OPPONENT_NAMES if args.opponent == "all" else [args.opponent]
     for name in names:
         bot = GtoBot(GtoStrategy(gaps=args.gaps))
-        opponent = GtoBot(bot.strategy) if name == "itself" else OPPONENTS[name]()
+        opponent = make_opponent(name, bot)
         played = play_match(bot, opponent, args.hands // 2, args.seed, args.workers)
         print(f"{name:17}{played.result}\n{'':17}{describe_sources(played.sources)}", flush=True)
         counts = {f"{street} {source}": n for (street, source), n in played.sources.items()}
-        save(args, f"match-{name}", played.result, played.samples, sources=counts)
+        save(args, bot.strategy, f"match-{name}", played.result, played.samples, sources=counts)
 
 
 def attack(args):
     attacker = Attacker(GtoStrategy(gaps=args.gaps), args.first_street, args.unknown_sizes)
     result, samples = measure(attacker, args.hands, args.seed, args.workers)
     sizes = "-unknown-sizes" if args.unknown_sizes else ""
-    save(args, f"attack-from-{args.first_street}{sizes}", result, samples)
+    save(args, attacker.strategy, f"attack-from-{args.first_street}{sizes}", result, samples)
     print(f"The attacker wins {result}. The bot can lose at least about this much.")
 
 
 def watch(args):
     bot = GtoBot(GtoStrategy(gaps=args.gaps))
-    opponent = GtoBot(bot.strategy) if args.opponent == "itself" else OPPONENTS[args.opponent]()
+    opponent = make_opponent(args.opponent, bot)
     rng = Random(args.seed)
     names = ("Bot", "Opponent")
     for number in range(args.hands):
@@ -86,7 +96,6 @@ def watch(args):
 def main():
     parser = argparse.ArgumentParser(prog="pokerbot", description=__doc__)
     commands = parser.add_subparsers(required=True)
-    opponents = [*OPPONENTS, "itself"]
 
     def command(name, function, help, hands):
         sub = commands.add_parser(name, help=help)
@@ -98,7 +107,7 @@ def main():
         return sub
 
     sub = command("match", match, "play the bot against scripted opponents", 20_000)
-    sub.add_argument("--opponent", choices=[*opponents, "all"], default="all")
+    sub.add_argument("--opponent", choices=[*OPPONENT_NAMES, "all"], default="all")
     sub.add_argument("--workers", type=int, default=os.cpu_count())
     sub = command("attack", attack, "measure how much the bot can lose", 2_000)
     sub.add_argument("--first-street", choices=STREETS, default="preflop",
@@ -107,7 +116,7 @@ def main():
                      help="also attack with bet sizes the strategy was not trained on (slow)")
     sub.add_argument("--workers", type=int, default=os.cpu_count())
     sub = command("watch", watch, "print hands as they are played", 3)
-    sub.add_argument("--opponent", choices=opponents, default="itself")
+    sub.add_argument("--opponent", choices=OPPONENT_NAMES, default="itself")
 
     for name in ("match", "attack"):
         commands.choices[name].add_argument(

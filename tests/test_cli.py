@@ -23,7 +23,23 @@ def run(monkeypatch, capsys):
 
 def test_match_against_everyone(run):
     output = run("match", "--hands", "8", "--workers", "1")
-    assert all(name in output for name in [*cli.OPPONENTS, "itself"])
+    assert all(name in output for name in cli.OPPONENT_NAMES)
+
+
+def test_playing_itself_uses_the_same_strategy(monkeypatch):
+    made = []
+
+    def make(gaps):
+        made.append(gaps)
+        return StubStrategy()
+
+    monkeypatch.setattr(cli, "GtoStrategy", make)
+    bot = cli.GtoBot(StubStrategy())
+    assert cli.make_opponent("itself", bot).strategy is bot.strategy and not made
+    assert isinstance(cli.make_opponent("itself-random-gaps", bot), cli.GtoBot)
+    assert made == ["uniform"]
+    for name, kind in cli.OPPONENTS.items():
+        assert type(cli.make_opponent(name, bot)) is type(kind())
 
 
 def test_saved_results_can_be_recomputed(run, tmp_path):
@@ -36,6 +52,7 @@ def test_saved_results_can_be_recomputed(run, tmp_path):
         saved = json.loads((tmp_path / f"{name}.json").read_text())
         result = summarize(saved["chips_per_hand_by_pair"], 2)
         assert (saved["big_blinds_per_100"], saved["margin_95"]) == (result.rate, result.margin)
+        assert saved["strategy_sha256"] == {"meta.json": "stub"}
         assert (saved["hands"], saved["seed"]) == (8, 5)
 
 

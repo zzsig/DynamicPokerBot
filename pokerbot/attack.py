@@ -71,7 +71,8 @@ class Attacker:
                        if not isinstance(event, PlayerActed)
                        and BOARD_SIZE[event.street] > len(board))
         self._update(seat, hand.button, hand.holes[seat], tuple(hand.history[:end]))
-        outcomes = self._showdown(hand.holes[seat], board, rng)
+        # New boards: the ones that shaped the attacker's choices would flatter those choices.
+        outcomes = self._average_outcomes(hand.holes[seat], board, rng)
         return float(self.weights @ outcomes / self.weights.sum()) * min(hand.contributed)
 
     def _raises(self, view: View) -> list[Action]:
@@ -136,9 +137,13 @@ class Attacker:
         return self._chances(mirror.hand.view(), lambda decision: decision.probability(FOLD))
 
     def _showdown(self, hole, board, rng: Random) -> np.ndarray:
+        """The average outcomes used for every choice on this board."""
+        if board not in self._outcomes:
+            self._outcomes[board] = self._average_outcomes(hole, board, rng)
+        return self._outcomes[board]
+
+    def _average_outcomes(self, hole, board, rng: Random) -> np.ndarray:
         """Average result (1 win, 0 tie, -1 loss) against each possible hand."""
-        if board in self._outcomes:
-            return self._outcomes[board]
         rest = [card for card in DECK if card not in hole + board]
         missing = 5 - len(board)
         if missing <= 1:
@@ -157,8 +162,7 @@ class Attacker:
             theirs = _values(indexes, full)
             total[indexes] += np.sign(mine - theirs)
             count[indexes] += 1
-        self._outcomes[board] = total / np.maximum(count, 1)
-        return self._outcomes[board]
+        return total / np.maximum(count, 1)
 
 
 def _values(indexes, board) -> np.ndarray:

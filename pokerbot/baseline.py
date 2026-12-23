@@ -180,7 +180,7 @@ def _check_order(keys: bytes, last_key: bytes) -> bytes:
     return keys[-16:]
 
 
-def convert(parts, target: Path, workers: int, expected_entries: int = ENTRIES) -> dict:
+def convert(parts, target: Path, workers: int, expected_entries: int) -> dict:
     """Write the gzipped JSON rows as flat arrays that can be memory-mapped."""
     all_menus: dict[tuple, int] = {}
     entries = offset = 0
@@ -263,7 +263,7 @@ def prepare(data: Path, workers: int) -> None:
     temporary.mkdir()
     print("Converting it for fast lookups...", flush=True)
     meta = {"format": STORE_FORMAT, "release": RELEASE, "schema": SCHEMA}
-    meta |= convert([downloads / name for name in MODEL_PARTS], temporary, workers)
+    meta |= convert([downloads / name for name in MODEL_PARTS], temporary, workers, ENTRIES)
     with Pool(min(workers, 4)) as pool:
         meta["strength"] = dict(pool.map(_strengths, [(data, street) for street in BOARD_SIZE]))
     (temporary / "meta.json").write_text(json.dumps(meta, indent=1) + "\n")

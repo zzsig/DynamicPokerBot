@@ -124,6 +124,65 @@ def test_preflop_strengths_are_sensible(monkeypatch):
     assert table["AA"] == pytest.approx(0.85, abs=0.08)
 
 
+@pytest.mark.parametrize("street, size", [("flop", 3), ("turn", 4), ("river", 5)])
+def test_later_street_strengths_use_that_streets_board(monkeypatch, street, size):
+    from pokerbot.cards import hand_value
+
+    def pair_or_better(hole, board):
+        assert len(board) == size
+        return int(hand_value(hole + board) >= hand_value(("2c", "2d", "3h", "4s", "5c")))
+
+    monkeypatch.setattr(baseline, "load_card_tables", lambda data: pair_or_better)
+    monkeypatch.setattr(baseline, "STRENGTH_SAMPLES", 5000)
+    name, table = baseline._strengths((None, street))
+    assert name == street and set(table) == {"0", "1"} and table["1"] > table["0"] + 0.1
+
+
+def test_card_tables_are_read_by_street(project_code, tmp_path):
+    from src.blueprint.equity_buckets import class_key, write_table
+
+    folder = baseline.download_dir(tmp_path)
+    folder.mkdir()
+    hole, board = ("As", "Kd"), ("2c", "7d", "9h", "Js", "3c")
+    for group, (street, size) in enumerate((("flop", 3), ("turn", 4), ("river", 5)), 10):
+        write_table(folder / f"{street}-k50.bin", street, 50,
+                    {class_key(hole, board[:size]): group})
+    bucket = baseline.load_card_tables(tmp_path)
+    assert [bucket(hole, board[:size]) for size in (3, 4, 5)] == [10, 11, 12]
+    # Swapping suits throughout changes nothing.
+    assert bucket(("Ah", "Kd"), ("2c", "7d", "9s")) == 10
+
+
+def test_prepare_builds_a_strategy_that_loads(project_code, tmp_path, monkeypatch, capsys):
+    from pokerbot.strategy import GtoStrategy
+
+    fetched = []
+    monkeypatch.setattr(baseline, "fetch_source", lambda data: fetched.append("code"))
+    monkeypatch.setattr(baseline, "fetch_asset", lambda folder, name: fetched.append(name))
+    monkeypatch.setattr(baseline, "MODEL_PARTS", ("model.gz",))
+    monkeypatch.setattr(baseline, "ENTRIES", 2)
+    monkeypatch.setattr(baseline, "STRENGTH_SAMPLES", 2000)
+    monkeypatch.setattr(baseline, "load_card_tables",
+                        lambda data: lambda hole, board: len(set(hole + board)) % 50)
+    downloads = baseline.download_dir(tmp_path)
+    downloads.mkdir()
+    write_model(downloads / "model.gz", [row(1, [0.2, 0.8]), row(2, [0.5, 0.5])])
+    # Something left over from an interrupted run must not get in the way.
+    (tmp_path / (baseline.store_dir(tmp_path).name + ".partial")).mkdir()
+    baseline.prepare(tmp_path, 1)
+    assert set(fetched) == {"code", *baseline.SHA256}
+    strategy = GtoStrategy(tmp_path)
+    assert strategy.rows.find(f"{1:032x}")[1] == pytest.approx([0.2, 0.8])
+    assert len(strategy._strength["preflop"]) == 169 and set(strategy._strength["river"]) == {7}
+    before = strategy.checksums()
+    assert set(before) == {"keys.bin", "menus.bin", "offsets.bin", "probabilities.bin",
+                           "states.bin", "meta.json"}
+    with (strategy.folder / "meta.json").open("a") as file:
+        file.write(" ")
+    changed = {name for name, value in strategy.checksums().items() if value != before[name]}
+    assert changed == {"meta.json"}
+
+
 def test_prepare_does_nothing_when_ready(tmp_path, capsys):
     store = baseline.store_dir(tmp_path)
     store.mkdir()

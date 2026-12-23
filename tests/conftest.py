@@ -36,6 +36,9 @@ class StubStrategy:
         row = (fold, passive, bet)[:len(spot.actions)]
         return Decision(spot.actions, tuple(p / sum(row) for p in row), "exact")
 
+    def checksums(self):
+        return {"meta.json": "stub"}
+
     def decide(self, view):
         return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
 

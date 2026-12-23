@@ -118,6 +118,16 @@ def test_opponents_have_the_habits_they_are_named_for():
     assert folds("calls-too-much") < folds("tight-aggressive") < folds("folds-too-much")
 
 
+def test_style_bot_wants_more_for_a_higher_price():
+    bot = StyleBot(call_above=0.5, raise_above=2, bluff=0, size=0)
+    answers = []
+    for amount in (200, STACK):
+        hand = Hand("2c 3c Js 9d 2d 7d 9h Jc 3s".split(), 0)  # J9 has a strength of about 0.65
+        hand.act(Action("raise", amount))
+        answers.append(bot.act(hand.view(), Random(1)))
+    assert answers == [CALL, FOLD]
+
+
 def test_strength():
     assert strength(("As", "Ah"), ()) > strength(("9s", "8s"), ()) > strength(("7s", "2h"), ())
     assert strength(("As", "Ks"), ("Qs", "Js", "Ts")) == 1

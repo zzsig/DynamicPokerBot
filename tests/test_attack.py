@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 from random import Random
 
 import numpy as np
@@ -6,6 +7,7 @@ import pytest
 
 from conftest import StubStrategy
 from pokerbot.attack import COMBOS, Attacker, attack_hand, measure
+from pokerbot.cards import DECK
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
 
@@ -125,8 +127,39 @@ def test_folds_a_weak_hand_to_a_raise_only_strong_hands_make():
 
 
 def test_finds_a_planted_weakness():
-    """Folding half of all hands to any bet is a far bigger mistake than calling with them."""
-    sticky = StubStrategy(strong=(0, 0.8, 0.2), weak=(0, 1, 0))
-    timid = StubStrategy(strong=(0, 0.8, 0.2), weak=(1, 0, 0))
-    found = [measure(Attacker(bot), 200)[0] for bot in (sticky, timid)]
-    assert found[1].rate - found[1].margin > 0
+    """Never folding is a big weakness, so it must cost clearly more than a plainer mix."""
+    plain = StubStrategy(strong=(0, 0.8, 0.2), weak=(1, 0, 0))
+    never_folds = StubStrategy(strong=(0, 0.8, 0.2), weak=(0, 1, 0))
+    before, after = [measure(Attacker(bot), 120)[0] for bot in (plain, never_folds)]
+    assert after.rate - after.margin > before.rate + before.margin
+
+
+def test_early_all_ins_are_scored_on_new_boards():
+    """Boards that happened to favour an all-in must not also be the ones that score it."""
+    caller = StubStrategy(strong=(0, 1, 0), weak=(0, 1, 0))
+    caller.spot = lambda view, spot=caller.spot: _all_in_only(spot(view))
+    scores, truths = [], []
+    for index in range(200):
+        rng = Random(index)
+        # Q3 wins about half the time, so the attacker's sampled boards decide whether it goes all in.
+        hand = Hand([*"Qh 3d 2c 2d".split(), *rng.sample(
+            [card for card in DECK if card not in ("Qh", "3d", "2c", "2d")], 5)], 0)
+        attacker = Attacker(caller)
+        attacker.new_hand()
+        action = attacker.act(hand.view(), rng)
+        if action.kind != "raise":
+            continue
+        for step in (action, CALL):
+            hand.act(step)
+        scores.append(attacker.expected_showdown(hand, 0, (), rng) / STACK)
+        truths.append(attacker._average_outcomes(("Qh", "3d"), (), Random(-index - 1))
+                      @ attacker.weights / attacker.weights.sum())
+    assert len(scores) > 50
+    gap = np.array(scores) - np.array(truths)
+    assert abs(gap.mean()) < 3.5 * gap.std() / math.sqrt(len(gap))
+
+
+def _all_in_only(spot):
+    if not spot.view.can_raise:
+        return spot
+    return replace(spot, actions=(*spot.actions[:2], Action("raise", spot.view.max_raise_to)))
