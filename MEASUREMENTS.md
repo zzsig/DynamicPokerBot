@@ -2,6 +2,11 @@
 
 bb/100 means big blinds won per 100 hands. Every result is reported, good or bad.
 
+Two things have changed since these runs. The `strong` and `call` settings of `--thin-raises` were
+removed, so repeating their runs needs commit 52d04b4. And all-ins with one or two cards to come are
+now averaged over every possible board instead of 500 random ones, which moves results for the same
+seed by a little, but not on average.
+
 ## Verdict
 
 **The bot plays correctly, but it is not close to unbeatable.** The default version (`keep`) missed its
@@ -112,4 +117,4 @@ These are the attacker's winnings, so lower is better for the bot.
 One caution about the rule itself: what the bot can lose is at least what the *best* attack wins. That
 is the attack from the turn, where `strong` did slightly better than `keep` (280 against 309). So these
 runs do not show that `keep` is safer overall. `strong` did better in most matches, but it is easier
-for some attacks to read, probably because it no longer bluffs when it raises in those spots. It remains an option.
+for some attacks to read, probably because it no longer bluffs when it raises in those spots.

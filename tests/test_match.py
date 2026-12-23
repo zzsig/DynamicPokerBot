@@ -1,8 +1,11 @@
 from collections import Counter
+from itertools import combinations
 from random import Random
 
 import pytest
 
+from pokerbot import match
+from pokerbot.cards import DECK, compare
 from pokerbot.match import (
     average_all_in, play_deal, play_hand, play_match, run_parallel, summarize)
 from pokerbot.opponents import OPPONENTS, AllInBot, GtoBot, StyleBot, strength
@@ -80,6 +83,23 @@ def test_all_in_average_is_close_to_the_true_chance():
     assert sum(values) / 20 == pytest.approx(0.64, abs=0.03)
 
 
+@pytest.mark.parametrize("board, wins, boards", [
+    # Kings beat aces only with one of the two kings left, and here no other card matters.
+    ("2c 7d 9h Js", 42, 44), ("2c 7d 9h", None, 990)])
+def test_all_ins_with_few_cards_to_come_are_exact(board, wins, boards):
+    board = tuple(board.split())
+    hand = Hand([*"As Ah Ks Kh".split(), *board, *"3c 4c".split()[:5 - len(board)]], 0)
+    hand.act(Action("raise", STACK))
+    hand.act(CALL)
+    rest = [card for card in DECK if card not in hand.holes[0] + hand.holes[1] + board]
+    runouts = list(combinations(rest, 5 - len(board)))
+    results = [compare(*hand.holes, board + runout) for runout in runouts]
+    assert len(results) == boards and (wins is None or results.count(1) == wins)
+    exact = sum(results) / boards * STACK
+    assert average_all_in(hand, board, Random(1)) == average_all_in(hand, board, Random(2))
+    assert average_all_in(hand, board, Random(1)) == pytest.approx(exact)
+
+
 def test_no_averaging_when_the_betting_ends_on_the_river():
     hand = Hand("As Ah Ks Kh 2c 7d 9h Js Kc".split(), 0)
     caller = StyleBot(call_above=-1, raise_above=2, bluff=0, size=0)
@@ -88,6 +108,12 @@ def test_no_averaging_when_the_betting_ends_on_the_river():
 
 def test_run_parallel_keeps_the_order():
     assert run_parallel(lambda i: i * i, 50, 3) == [i * i for i in range(50)]
+
+
+def test_run_parallel_works_where_processes_cannot_fork(monkeypatch):
+    monkeypatch.setattr(match, "get_all_start_methods", lambda: ["spawn"])
+    monkeypatch.setattr(match, "get_context", None)
+    assert run_parallel(lambda i: i * i, 5, 3) == [0, 1, 4, 9, 16]
 
 
 def test_sources_are_counted(stub_strategy):

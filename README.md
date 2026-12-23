@@ -2,7 +2,8 @@
 Creating a Poker Bot that changes play based on others' play. Plays heads-up no Limit Texas Hold'em.
 
 The bot starts from a fixed, near-GTO strategy and shifts its betting to the player it faces. You can
-play against it in your browser. It does not connect to any poker site.
+play against it in your browser. It does not connect to any poker site. The commands for measuring
+it play the fixed strategy unless you add `--adapt`.
 
 ## Set up
 
@@ -15,10 +16,13 @@ pip install -e ".[test]"
 python -m pokerbot.baseline
 ```
 
-The last command downloads the strategy (4.6 GB), checks it and converts it for fast lookups.
+The `baseline` command downloads the strategy (4.6 GB), checks it and converts it for fast lookups.
 Converting took about a minute on three processor cores. Files go in `data/`; set `POKERBOT_DATA` to
-keep them somewhere else. Afterwards you can delete the three `.gz.part` files in
-`data/release-v0.5.3/`, but keep the card tables next to them.
+another folder, for every command, to keep them somewhere else. Afterwards you can delete the three
+`.gz.part` files in `data/release-v0.5.3/`, but keep the card tables next to them.
+
+The tests run on Linux. On Windows, which has not been tried, matches would run on one processor core,
+because Windows lacks a feature that sharing the work needs.
 
 ### On a Mac with an M1 or newer
 
@@ -61,6 +65,9 @@ next to it.
 python -m pokerbot watch --opponent maniac   # print a few hands
 python -m pokerbot match                     # play every scripted opponent
 python -m pokerbot attack                    # measure how much the bot can lose
+python -m pokerbot.calibrate                 # once, before using --adapt
+python -m pokerbot match --adapt             # play every opponent with the adapting bot
+python -m pokerbot attack --adapt            # try to mislead the adapting bot, then attack it
 python -m pytest                             # run the tests
 ```
 
@@ -80,6 +87,7 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
+| `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
 | `pokerbot/play.py`, `play.html` | The table for playing against the bot in a browser. |
 | `pokerbot/attack.py` | An attacker that knows the strategy, to measure how much the bot can lose. |
 
@@ -93,11 +101,9 @@ was never learned, the bot tries these in order:
 
 `--gaps uniform` switches 2 and 3 off and plays such situations at random, as the original does.
 
-The strategy also raises too freely over bets in situations it was trained on only a little (under
-3,000 visits). That is nearly every bet it faces on the turn and river. `--thin-raises` picks what
-to do there: `keep` plays the strategy's raises and is the default, `strong` raises only very strong
-hands, and `call` always calls. With `call` the bot almost never raises over a bet on the turn or
-river, even with the best hand. None of these rules looks at how the opponent plays.
+The strategy raises too freely over bets where it was trained only a little, which is nearly every
+bet it faces on the turn and river. Two repairs were tried and removed, because neither passed its
+test. `ADAPTIVE.md` explains the adapting bot.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
 
@@ -108,6 +114,8 @@ project's code, a small download: `python -m pokerbot.baseline --code-only`. Tes
 full strategy are skipped until it is there, and `pytest -rs` lists what was skipped.
 
 ## Credits and licences
+
+This project has the MIT licence, in `LICENSE`.
 
 The strategy is release v0.5.3 of
 [CFR-NLHE-6max](https://github.com/dberweger2017/deepcfr-texas-no-limit-holdem-6-players) by Davide

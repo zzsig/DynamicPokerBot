@@ -6,7 +6,6 @@ bot still knows you, and your result is still there, the next time you start it.
 
 import argparse
 import json
-import os
 import webbrowser
 from collections import defaultdict, deque
 from dataclasses import dataclass
@@ -16,11 +15,8 @@ from pathlib import Path
 from random import Random, SystemRandom
 from threading import Lock
 
-# The sums are small, so extra threads only get in the way. This must be set before numpy is loaded.
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-
-import eval7  # noqa: E402
-import numpy as np  # noqa: E402
+import eval7
+import numpy as np
 
 from pokerbot import baseline
 from pokerbot.adaptive import AdaptiveBot

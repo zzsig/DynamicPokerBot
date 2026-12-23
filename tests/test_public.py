@@ -58,6 +58,13 @@ def test_names_of_situations():
         "turn free after calling", "river free after raising"]
 
 
+@pytest.mark.parametrize("bet, size", [
+    (240, "small"), (241, "medium"), (480, "medium"), (481, "large")])
+def test_sizes_change_at_two_and_four_fifths_of_the_pot(bet, size):
+    hand = play(Action("raise", 300), CALL, Action("raise", bet), CALL)  # into a pot of 600
+    assert situations(hand)[-1] == f"flop bet {size}"
+
+
 def test_all_in_leaves_no_raise():
     assert situations(play(Action("raise", STACK), CALL))[-1] == "preflop bet all-in"
 

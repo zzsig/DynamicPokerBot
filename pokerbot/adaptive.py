@@ -132,8 +132,6 @@ class AdaptiveBot:
         self.settings = settings
         self.learning = learning
         self.sources = Counter()
-        self.moved = 0.0  # total probability moved away from the baseline
-        self.decisions = 0
 
     @classmethod
     def fresh(cls, strategy, prior: Prior, settings=AdaptSettings(),
@@ -160,18 +158,15 @@ class AdaptiveBot:
         evidence[evidence == 0] = evidence.max()
         # A raise over a bet starts a big pot, and one step of looking ahead overrates it by far. So
         # the bot may raise over bets less often than the baseline, but never more often. This also
-        # covers the button's first raise, because the small blind still has chips to call.
+        # covers the button's first raise, because the small blind still has chips to call. Letting
+        # the button open more hands was tested and won nothing (run D in ADAPTIVE.md).
         allowed = np.array([action.kind != "raise" or not view.to_call for action in base.actions])
         probabilities = shift(np.array(base.probabilities), learned.chips, usual.chips,
                               evidence, model.trust, self.settings, allowed)
         return Decision(base.actions, tuple(probabilities.tolist()), base.source)
 
     def act(self, view: View, rng: Random) -> Action:
-        base = self.strategy.decide(view)
-        decision = self.adjust(view, base)
-        self.moved += sum(abs(new - old) for new, old in
-                          zip(decision.probabilities, base.probabilities)) / 2
-        self.decisions += 1
+        decision = self.decide(view)
         self.sources[view.street, decision.source] += 1
         return decision.pick(rng)
 

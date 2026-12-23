@@ -7,21 +7,18 @@ checks or calls, and raises in each kind of situation. Run it again whenever the
 import argparse
 import hashlib
 import os
+import sys
 from collections import defaultdict
 from pathlib import Path
 from random import Random
 
-# Every worker process does small sums, so extra threads in each only get in the way. This must
-# be set before numpy is loaded.
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-
-import numpy as np  # noqa: E402
+import numpy as np
 
 from pokerbot import baseline
+from pokerbot.cli import add_strategy_options, make_strategy
 from pokerbot.match import run_parallel
 from pokerbot.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
 from pokerbot.public import KIND, HandRecord, walk
-from pokerbot.strategy import GAPS, THIN_RAISES, GtoStrategy
 from pokerbot.table import Hand, PlayerActed
 
 # How many showdowns of evidence the starting belief about card choice is worth.
@@ -73,16 +70,19 @@ def measure_prior(strategy, hands: int, seed: int = 1, workers: int = 1) -> Prio
     return Prior(rates, style - style.max(), fingerprint(strategy))
 
 
-def prior_path(gaps: str = "nearest", thin_raises: str = "keep") -> Path:
-    return baseline.data_dir() / f"habits-{gaps}-{thin_raises}.json"
+def prior_path(gaps: str = "nearest") -> Path:
+    return baseline.data_dir() / f"habits-{gaps}.json"
 
 
 def load_prior(strategy, path: Path) -> Prior:
+    command = f"python -m pokerbot.calibrate --gaps {strategy.gaps}"
+    if sys.platform == "darwin":  # macOS does not reliably support the way workers are started
+        command += " --workers 1"
     if not path.exists():
-        raise FileNotFoundError("Run `python -m pokerbot.calibrate` first")
+        raise FileNotFoundError(f"Run `{command}` first")
     prior = Prior.load(path)
     if prior.fingerprint != fingerprint(strategy):
-        raise ValueError("The baseline has changed. Run `python -m pokerbot.calibrate` again")
+        raise ValueError(f"The baseline has changed. Run `{command}` again")
     return prior
 
 
@@ -90,13 +90,11 @@ def main():
     parser = argparse.ArgumentParser(description="Measure the baseline's own habits.")
     parser.add_argument("--hands", type=int, default=40_000)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--gaps", choices=GAPS, default="nearest")
-    parser.add_argument("--thin-raises", choices=THIN_RAISES, default="keep")
+    add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     args = parser.parse_args()
-    path = prior_path(args.gaps, args.thin_raises)
-    prior = measure_prior(GtoStrategy(gaps=args.gaps, thin_raises=args.thin_raises), args.hands,
-                          args.seed, args.workers)
+    path = prior_path(args.gaps)
+    prior = measure_prior(make_strategy(args), args.hands, args.seed, args.workers)
     prior.save(path)
     print(f"Saved the habits of {len(prior.table)} kinds of situation in {path}")
 

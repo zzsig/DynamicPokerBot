@@ -18,7 +18,8 @@ PREFLOP_GROUPS = [a + b + kind for i, a in enumerate("AKQJT98765432")
 class StubStrategy:
     """Two strength groups and a fixed mix, standing in for the real strategy."""
 
-    def __init__(self, strong=(0.0, 0.5, 0.5), weak=(0.5, 0.4, 0.1)):
+    def __init__(self, strong=(0.0, 0.5, 0.5), weak=(0.5, 0.4, 0.1), gaps="nearest"):
+        self.gaps = gaps
         self.mix = {True: strong, False: weak}  # chances of fold, check or call, raise
 
     def card_group(self, hole, board):
