@@ -11,4 +11,5 @@ if platform.machine() in ("x86_64", "AMD64"):
     FLAGS.append("-march=native")
 
 setup(ext_modules=[Extension("pokerbot._solver", ["pokerbot/_solver.c"],
-                             extra_compile_args=FLAGS)])
+                             extra_compile_args=FLAGS,
+                             optional=True)])  # without a compiler, the rest still works

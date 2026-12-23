@@ -1,7 +1,6 @@
 import json
 import sys
 from collections import Counter
-from pathlib import Path
 
 import pytest
 
@@ -81,20 +80,43 @@ def test_options_reach_the_strategy(run, tmp_path, command):
         assert json.loads(file.read_text())["thin_raises"] == "strong"
 
 
-def test_solving_and_trained_strategies_can_be_chosen(run, tmp_path, monkeypatch):
+@pytest.mark.parametrize("command", ["match", "attack", "watch"])
+def test_trained_option(run, monkeypatch, tmp_path, command):
     folders = []
     monkeypatch.setattr(cli, "TrainedStrategy",
                         lambda folder: folders.append(folder) or StubStrategy())
+    options.clear()
+    folder, results = tmp_path / "ours", tmp_path / "results"
+    extra = ["--opponent", "default-bot"] if command != "attack" else []
+    extra += ["--save", str(results), "--workers", "1"] if command != "watch" else []
+    run(command, "--hands", "4", "--trained", str(folder), *extra)
+    assert folders == [folder]
+    # The opponent still plays the published strategy.
+    assert options == ([{}] if command != "attack" else [])
+    if command != "watch":
+        file, = results.iterdir()
+        assert "-trained-ours-seed-1" in file.name
+        saved = json.loads(file.read_text())
+        assert saved["trained"] == str(folder) and "gaps" not in saved
+
+
+@pytest.mark.parametrize("option", [("--gaps", "uniform"), ("--thin-raises", "strong")])
+def test_trained_refuses_options_it_would_ignore(run, option, capsys):
+    with pytest.raises(SystemExit):
+        run("watch", "--trained", "ours", *option)
+    assert "only work with the published strategy" in capsys.readouterr().err
+
+
+def test_solve_option(run, tmp_path, monkeypatch):
     quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
     monkeypatch.setattr(cli, "SearchStrategy", lambda base: SearchStrategy(base, quick))
-    output = run("match", "--hands", "4", "--opponent", "always-calls", "--workers", "1",
-                 "--solve", "--trained", "some/folder", "--save", str(tmp_path))
-    assert "river: solved 100.0%" in output
-    assert folders == [Path("some/folder")]
-    saved, = tmp_path.iterdir()
-    assert saved.name.endswith("-trained-solve-seed-1.json")
-    record = json.loads(saved.read_text())
-    assert (record["solve"], record["trained"]) == (True, "folder")
+    common = ["match", "--hands", "4", "--opponent", "always-calls", "--workers", "1",
+              "--save", str(tmp_path)]
+    assert "solved" not in run(*common)
+    assert "river: solved 100.0%" in run(*common, "--solve")
+    names = {file.stem: json.loads(file.read_text())["solve"] for file in tmp_path.iterdir()}
+    assert names == {"match-always-calls-nearest-keep-seed-1": False,
+                     "match-always-calls-nearest-keep-solve-seed-1": True}
 
 
 def test_attack(run):

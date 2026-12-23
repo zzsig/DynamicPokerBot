@@ -17,7 +17,8 @@ from pokerbot.table import STREETS, Hand, PlayerActed
 from pokerbot.trained import TrainedStrategy
 
 # "original" is the strategy exactly as published: random play in its gaps, with all its raises.
-# "default-bot" is the bot with default options, to compare other options with.
+# "default-bot" is the bot with default options, to compare other options or a strategy we trained
+# ourselves with.
 OPPONENT_NAMES = [*OPPONENTS, "itself", "default-bot", "original"]
 
 
@@ -40,21 +41,27 @@ def save(args, strategy, name: str, result, samples: list[float], **extra) -> No
     folder = Path(__file__).resolve().parent.parent
     commit = subprocess.run(["git", "-C", folder, "describe", "--always", "--dirty"],
                             capture_output=True, text=True).stdout.strip()
-    record = {"name": name, "seed": args.seed, "gaps": args.gaps, "thin_raises": args.thin_raises,
-              "solve": args.solve, "trained": args.trained and args.trained.name,
+    if args.trained:
+        label, options = f"trained-{args.trained.resolve().name}", {"trained": str(args.trained)}
+    else:
+        label = f"{args.gaps}-{args.thin_raises}"
+        options = {"gaps": args.gaps, "thin_raises": args.thin_raises}
+    if args.solve:
+        label += "-solve"
+    record = {"name": name, "seed": args.seed, **options, "solve": args.solve,
               "commit": commit or None,
               "strategy_sha256": strategy.checksums(), "big_blinds_per_100": result.rate,
               "margin_95": result.margin, "hands": result.hands, **extra,
               "chips_per_hand_by_pair": samples}
     args.save.mkdir(parents=True, exist_ok=True)
-    which = "-trained" * bool(args.trained) + "-solve" * args.solve
-    file = args.save / f"{name}-{args.gaps}-{args.thin_raises}{which}-seed-{args.seed}.json"
-    file.write_text(json.dumps(record) + "\n")
+    (args.save / f"{name}-{label}-seed-{args.seed}.json").write_text(json.dumps(record) + "\n")
 
 
-def make_strategy(args):
-    strategy = (TrainedStrategy(args.trained) if args.trained
-                else GtoStrategy(gaps=args.gaps, thin_raises=args.thin_raises))
+def make_strategy(args) -> GtoStrategy | TrainedStrategy | SearchStrategy:
+    if args.trained:
+        strategy = TrainedStrategy(args.trained)
+    else:
+        strategy = GtoStrategy(gaps=args.gaps, thin_raises=args.thin_raises)
     return SearchStrategy(strategy) if args.solve else strategy
 
 
@@ -121,10 +128,10 @@ def main():
                          help="what to do in situations the strategy does not cover")
         sub.add_argument("--thin-raises", choices=THIN_RAISES, default="keep",
                          help="how to raise over a bet in situations with little training")
+        sub.add_argument("--trained", type=Path, metavar="FOLDER",
+                         help="play a strategy we trained ourselves instead (see pokerbot/trained.py)")
         sub.add_argument("--solve", action="store_true",
                          help="work out the turn and river while playing (seconds per hand)")
-        sub.add_argument("--trained", type=Path, metavar="FOLDER",
-                         help="use a strategy that we trained, instead of the published one")
         return sub
 
     sub = command("match", match, "play the bot against scripted opponents", 20_000)
@@ -147,6 +154,8 @@ def main():
     smallest = 1 if args.function is watch else 4
     if args.hands < smallest:
         parser.error(f"--hands must be at least {smallest}")
+    if args.trained and (args.gaps, args.thin_raises) != ("nearest", "keep"):
+        parser.error("--gaps and --thin-raises only work with the published strategy")
     args.function(args)
 
 

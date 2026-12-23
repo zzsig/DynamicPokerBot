@@ -14,13 +14,13 @@ total bet on the street that a raise makes ("raise to").
 """
 
 import ctypes
+import importlib.util
 from dataclasses import dataclass, field
 from functools import lru_cache
 
 import eval7
 import numpy as np
 
-from pokerbot import _solver
 from pokerbot.cards import COMBOS, DECK, EVAL7
 from pokerbot.table import BIG_BLIND, STACK
 
@@ -142,7 +142,12 @@ def _lay_out(root: Node):
 
 # The numeric part is in C.
 
-_library = ctypes.CDLL(_solver.__file__)
+def _find_library() -> ctypes.CDLL | None:
+    found = importlib.util.find_spec("pokerbot._solver")
+    return ctypes.CDLL(found.origin) if found else None
+
+
+_library = _find_library()
 _pointer, _whole = ctypes.c_void_p, ctypes.c_int64
 
 
@@ -166,16 +171,21 @@ def _array(dtype):
     return np.ctypeslib.ndpointer(dtype, flags="C_CONTIGUOUS")
 
 
-_library.solver_learn.argtypes = [ctypes.POINTER(_Problem), _whole, _whole, _array(np.int64)]
-_library.solver_values.argtypes = [ctypes.POINTER(_Problem), ctypes.c_int, ctypes.c_int,
-                                   _array(np.int64), _array(np.float32)]
-_library.solver_compatible.argtypes = [_array(np.int64), _array(np.float32), _whole,
-                                       _array(np.float64)]
-_library.solver_compatible.restype = None
-_library.solver_equity.argtypes = [
-    _array(np.int64), _whole, _array(np.int64), _array(np.int64), _array(np.int64),
-    _whole, _whole, _whole, _array(np.float32)]
-_library.solver_equity.restype = None
+def _describe_functions(library) -> None:
+    library.solver_learn.argtypes = [ctypes.POINTER(_Problem), _whole, _whole, _array(np.int64)]
+    library.solver_values.argtypes = [ctypes.POINTER(_Problem), ctypes.c_int, ctypes.c_int,
+                                      _array(np.int64), _array(np.float32)]
+    library.solver_compatible.argtypes = [_array(np.int64), _array(np.float32), _whole,
+                                          _array(np.float64)]
+    library.solver_compatible.restype = None
+    library.solver_equity.argtypes = [
+        _array(np.int64), _whole, _array(np.int64), _array(np.int64), _array(np.int64),
+        _whole, _whole, _whole, _array(np.float32)]
+    library.solver_equity.restype = None
+
+
+if _library is not None:
+    _describe_functions(_library)
 
 
 # Cards.
@@ -239,6 +249,9 @@ class Solution:
         `locks` fixes the strategy at some paths, as tables from `strategy`. `keep_rivers` is
         only needed for `value` and `gain`, and uses more memory.
         """
+        if _library is None:
+            raise RuntimeError("The solver's C part was not built. Install a C compiler and run "
+                               "`pip install -e .` again.")
         if len(board) not in (4, 5):
             raise ValueError("Only the turn and the river can be solved")
         cards = _prepare(tuple(board))

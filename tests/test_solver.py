@@ -201,3 +201,9 @@ def test_what_cannot_be_solved_is_refused():
         Solution(TURN, root, some_ranges(), 1)
     with pytest.raises(ValueError, match="keep_rivers"):
         Solution(TURN, build(1000, 0, ONE_BET, ONE_BET), some_ranges(), 1).gain()
+
+
+def test_a_missing_c_part_is_explained(monkeypatch):
+    monkeypatch.setattr("pokerbot.solver._library", None)
+    with pytest.raises(RuntimeError, match="C compiler"):
+        Solution(RIVER, build(1000, 0, ONE_BET), some_ranges(), 1)
