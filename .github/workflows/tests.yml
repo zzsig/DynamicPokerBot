@@ -21,3 +21,13 @@ jobs:
       # The tests need the original project's code, but not its 4.6 GB strategy.
       - run: python -m pokerbot.baseline --code-only
       - run: python -m pytest -rs
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[test]"
+      - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py
