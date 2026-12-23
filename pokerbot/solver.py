@@ -15,6 +15,7 @@ total bet on the street that a raise makes ("raise to").
 
 import ctypes
 import importlib.util
+import math
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -35,13 +36,16 @@ SMALLEST_SHARE = 1e-6
 
 @dataclass(frozen=True, slots=True)
 class Sizes:
-    """The bets and raises to consider on a street, as shares of the pot. All in is always one."""
+    """The bets and raises to consider on a street, as shares of the pot, and when to add all in."""
 
     bets: tuple[float, ...]
     raises: tuple[float, ...]
     most_raises: int = 3  # after this many bets and raises on the street, only all in is left
     # A raise that would use at least this share of the chips a player has left becomes all in.
     all_in_from: float = 0.67
+    # All in is left out where it is more than this many pots. Such bets are rarely right, and
+    # they make small pots much slower to solve.
+    all_in_until: float = math.inf
 
 
 @dataclass(eq=False, slots=True)
@@ -76,12 +80,12 @@ def build(level: int, first: int, sizes: Sizes, river: Sizes | None = None,
         if theirs < limit:
             lowest = min(limit, theirs + step)
             pot_after_call = 2 * (level + theirs)
-            amounts = {limit}
+            amounts = {limit} if limit - theirs <= sizes.all_in_until * pot_after_call else set()
             if raises < sizes.most_raises:
                 for share in sizes.raises if raises else sizes.bets:
                     amount = max(lowest, theirs + round(share * pot_after_call))
-                    if amount - mine < sizes.all_in_from * (limit - mine):
-                        amounts.add(amount)
+                    close = amount - mine >= sizes.all_in_from * (limit - mine)
+                    amounts.add(limit if close else amount)
             amounts.update(extra.get(path, ()))
             moves += sorted(amounts)
         node.moves = tuple(moves)
@@ -147,6 +151,15 @@ def _find_library() -> ctypes.CDLL | None:
     return ctypes.CDLL(found.origin) if found else None
 
 
+def _fits(library) -> bool:
+    """Whether the compiled file is as new as this one, as far as its memory layout shows."""
+    size = getattr(library, "solver_problem_size", None)
+    if size is None:
+        return False
+    size.restype = _whole
+    return size() == ctypes.sizeof(_Problem)
+
+
 _library = _find_library()
 _pointer, _whole = ctypes.c_void_p, ctypes.c_int64
 
@@ -184,6 +197,8 @@ def _describe_functions(library) -> None:
     library.solver_equity.restype = None
 
 
+if _library is not None and not _fits(_library):
+    _library = None
 if _library is not None:
     _describe_functions(_library)
 
@@ -250,7 +265,7 @@ class Solution:
         only needed for `value` and `gain`, and uses more memory.
         """
         if _library is None:
-            raise RuntimeError("The solver's C part was not built. Install a C compiler and run "
+            raise RuntimeError("The solver's C part is missing or out of date. Install a C compiler and run "
                                "`pip install -e .` again.")
         if len(board) not in (4, 5):
             raise ValueError("Only the turn and the river can be solved")

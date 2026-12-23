@@ -34,9 +34,9 @@ SOLVED_STREETS = ("turn", "river")
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    turn: Sizes = Sizes((0.5, 1.0), (1.0,), 2)
-    river_on_turn: Sizes = Sizes((0.75,), (), 1)  # the river bets considered during the turn
-    river: Sizes = Sizes((0.33, 0.75, 1.5), (1.0,), 3)
+    turn: Sizes = Sizes((0.5, 1.0), (1.0,), 2, all_in_until=4)
+    river_on_turn: Sizes = Sizes((0.75,), (), 1, all_in_until=4)  # the river bets considered during the turn
+    river: Sizes = Sizes((0.33, 0.75, 1.5), (1.0,), 3, all_in_until=4)
     turn_rounds: int = 200
     turn_cards: int = 12  # river cards used in each round
     river_rounds: int = 300

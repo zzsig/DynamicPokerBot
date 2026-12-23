@@ -417,7 +417,7 @@ is named here before tuning starts. If two cannot be told apart, both are tuned.
 **Opponents.** Those with a fault, and `itself`, play the bot's own stored strategy
 (`--opponents-from own`) in every part of run F.
 
-**Tuning.** Solving takes about 1.6 seconds of one core per hand, so tuning uses the stored strategy
+**Tuning.** Solving takes about a second of one core per hand, so tuning uses the stored strategy
 without it. Each of these changes is tried alone with `--try`, against the opponents of the sets
 tuning, held-out, confirm and openings, without `random`, `always-calls` and `itself`:
 

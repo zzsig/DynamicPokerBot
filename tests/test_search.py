@@ -12,8 +12,8 @@ from pokerbot.boards import combo_index
 from pokerbot.cards import COMBOS
 from pokerbot.match import play_match
 from pokerbot.opponents import OPPONENTS, GtoBot
-from pokerbot.search import SearchStrategy, Settings, _closest, views
-from pokerbot.solver import CALL_MOVE, Sizes
+from pokerbot.search import SearchStrategy, Settings, _closest, _split, views
+from pokerbot.solver import CALL_MOVE, Sizes, Solution
 from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
@@ -148,8 +148,44 @@ def test_the_bots_earlier_play_stays_fixed_after_an_unknown_bet(strategy):
     assert 777 in solution.node((CALL_MOVE,)).moves
     kept = solution.strategy(())[combo_index(first.view().hole)]
     assert kept.tolist() == list(decision.probabilities)
-    # The other player's own play is worked out again.
-    assert (CALL_MOVE,) not in solution._locks
+
+
+def test_the_other_players_earlier_play_is_worked_out_again(strategy):
+    # Seat 1, the other player, checks and faces a bet from seat 0, the bot. Then seat 1 makes
+    # an unknown raise.
+    hand = play(*TO_TURN, CHECK, raise_to(600), raise_to(2222))
+    start, _ = _split(hand.history)
+    path = (CALL_MOVE, 600)
+    solution = strategy._solve(0, 0, start, ((path, 1, 2222),))
+    assert set(solution._locks) == {(CALL_MOVE,)}  # the bot's bet, and not seat 1's check
+    before = strategy._solve(0, 0, start, ())
+    assert (solution.strategy((CALL_MOVE,)) == before.strategy((CALL_MOVE,))).all()
+
+
+def test_solving_uses_the_hands_as_the_bots_seat_sees_them(strategy, monkeypatch):
+    seen = []
+
+    def record(board, root, ranges, *rest):
+        seen.append(ranges)
+        return Solution(board, root, ranges, *rest)
+
+    monkeypatch.setattr("pokerbot.search.Solution", record)
+    view = play(*TO_TURN).view()
+    strategy.decide(view)
+    start, _ = _split(view.history)
+    assert (seen[0] == strategy.ranges(view.seat, 0, start)).all()
+    assert (seen[0] != strategy.ranges(1 - view.seat, 0, start)).any()
+
+
+def test_each_street_has_its_own_sizes():
+    settings = replace(QUICK, turn=Sizes((0.5,), (), 1), river=Sizes((0.9,), (), 1),
+                       river_on_turn=Sizes((0.7,), (), 1))
+    strategy = SearchStrategy(StubStrategy(), settings)
+    raises = [strategy.spot(play(*moves).view()).actions[1] for moves in (TO_TURN, TO_RIVER)]
+    assert raises == [raise_to(300), raise_to(540)]
+    start, _ = _split(play(*TO_TURN).history)
+    ending = strategy._root(0, start, ()).children[0].children[0]
+    assert ending.river.moves == (CALL_MOVE, 420, 9700)
 
 
 def test_an_unknown_bet_by_the_bot_itself_is_accepted(strategy):
