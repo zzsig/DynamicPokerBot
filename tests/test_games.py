@@ -38,6 +38,26 @@ def test_the_chance_of_winning_is_the_share_of_the_chips():
     assert found["won"] == pytest.approx(0.25, abs=0.06) and found["games"] == 600
 
 
+def test_the_button_moves_after_every_hand():
+    buttons, firsts = [], set()
+
+    class Noting(StyleBot):
+        def act(self, view, rng):
+            if view.street == "preflop" and not view.history:
+                buttons.append(view.button)
+            return super().act(view, rng)
+
+    for number in range(12):
+        buttons.clear()
+        player = Noting(call_above=-1, raise_above=2, bluff=0, size=0)
+        play_game(player, player, (2000, 2000), str(number))
+        # Hands with a stack below the small blind have no decision, and those come last.
+        assert len(buttons) > 3
+        assert all(a != b for a, b in zip(buttons, buttons[1:]))
+        firsts.add(buttons[0])
+    assert firsts == {0, 1}
+
+
 def test_a_game_that_never_ends_is_stopped(monkeypatch):
     monkeypatch.setattr(games, "MOST_HANDS", 7)
     caller = StyleBot(call_above=-1, raise_above=2, bluff=0, size=0)

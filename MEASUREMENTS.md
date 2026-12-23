@@ -121,32 +121,32 @@ for some attacks to read, probably because it no longer bluffs when it raises in
 
 ## Shorter stacks and whole games
 
-These ran on commit 5149ff8 with seed 2051. The raw results are in the project's shared folder
+These ran on commit 5149ff8 with seed 2051. The runs at 75 big blinds were added after the review. The raw results are in the project's shared folder
 `stack-measurements`, with the commands in `run.sh`.
 
 **The bot can play every stack from 1 to 100 big blinds, but above 10 and below 100 it uses a
-stopgap.** The strategy never trained for those stacks. With 25 or 50 big blinds each, the bot clearly
-loses to `solid`, to `bets-small` at 25 and to `traps` at 50. In whole games it did better than even
+stopgap.** The strategy never trained for those stacks. With 25 to 75 big blinds each, the bot clearly
+loses to `solid`, to `bets-small` at 25, to `traps` at 50 and 75, and to `calls-too-much` at 75. In whole games it did better than even
 against 11 of 12 scripted opponents, and it was too close to call against `bets-big`.
 
-| Opponent | 10 bb each | 25 bb each | 50 bb each | Games won | Half of the games within |
-| --- | --- | --- | --- | --- | --- |
-| always-all-in | +33.4 ± 2.1 | +21.1 ± 5.2 | +58.3 ± 9.1 | 63.5% ± 6.6 | 9 |
-| random | +52.3 ± 3.1 | +140.4 ± 9.7 | +173.7 ± 16.9 | 78.0% ± 4.4 | 18 |
-| always-calls | +63.4 ± 5.2 | +176.5 ± 12.3 | +291.0 ± 20.8 | 83.5% ± 5.2 | 9 |
-| calls-too-much | -3.2 ± 3.6 | -7.1 ± 8.8 | -8.6 ± 14.0 | 66.5% ± 7.3 | 30 |
-| folds-too-much | +34.7 ± 1.3 | +34.7 ± 2.8 | +28.1 ± 4.7 | 91.0% ± 3.7 | 221 |
-| tight-aggressive | +13.9 ± 2.0 | +13.1 ± 4.5 | +4.3 ± 7.7 | 65.0% ± 6.8 | 57 |
-| bets-often | +32.8 ± 2.6 | +33.2 ± 5.3 | +30.2 ± 7.9 | 70.0% ± 5.3 | 114 |
-| traps | -0.1 ± 2.8 | -5.5 ± 6.7 | **-10.8 ± 9.9** | 67.5% ± 5.2 | 68 |
-| bets-big | +14.0 ± 2.1 | +16.5 ± 5.2 | +15.6 ± 8.4 | 55.5% ± 6.5 | 46 |
-| bets-small | -0.7 ± 2.3 | **-7.0 ± 6.3** | +1.0 ± 11.4 | 56.5% ± 6.1 | 18 |
-| solid | +0.1 ± 2.5 | **-9.3 ± 6.4** | **-18.1 ± 11.1** | 57.5% ± 7.2 | 23 |
-| maniac | -2.2 ± 2.5 | -0.5 ± 7.4 | +50.1 ± 13.4 | 59.5% ± 6.9 | 12 |
-| itself | +0.0 ± 0.1 | +1.5 ± 5.9 | +3.6 ± 10.7 | 50.0% ± 6.9 | 23 |
-| the published original | +0.0 ± 0.1 | +15.8 ± 6.4 | +33.0 ± 11.6 |  |  |
+| Opponent | 10 bb each | 25 bb each | 50 bb each | 75 bb each | Games won | Half of the games within |
+| --- | --- | --- | --- | --- | --- | --- |
+| always-all-in | +33.4 ± 2.1 | +21.1 ± 5.2 | +58.3 ± 9.1 | +94.5 ± 12.6 | 63.5% ± 6.6 | 9 |
+| random | +52.3 ± 3.1 | +140.4 ± 9.7 | +173.7 ± 16.9 | +265.3 ± 24.2 | 78.0% ± 4.4 | 18 |
+| always-calls | +63.4 ± 5.2 | +176.5 ± 12.3 | +291.0 ± 20.8 | +327.5 ± 26.1 | 83.5% ± 5.2 | 9 |
+| calls-too-much | -3.2 ± 3.6 | -7.1 ± 8.8 | -8.6 ± 14.0 | **-32.9 ± 18.3** | 66.5% ± 7.3 | 30 |
+| folds-too-much | +34.7 ± 1.3 | +34.7 ± 2.8 | +28.1 ± 4.7 | +21.4 ± 6.6 | 91.0% ± 3.7 | 221 |
+| tight-aggressive | +13.9 ± 2.0 | +13.1 ± 4.5 | +4.3 ± 7.7 | -5.0 ± 10.8 | 65.0% ± 6.8 | 57 |
+| bets-often | +32.8 ± 2.6 | +33.2 ± 5.3 | +30.2 ± 7.9 | +30.2 ± 9.7 | 70.0% ± 5.3 | 114 |
+| traps | -0.1 ± 2.8 | -5.5 ± 6.7 | **-10.8 ± 9.9** | **-21.7 ± 12.3** | 67.5% ± 5.2 | 68 |
+| bets-big | +14.0 ± 2.1 | +16.5 ± 5.2 | +15.6 ± 8.4 | +12.1 ± 11.3 | 55.5% ± 6.5 | 46 |
+| bets-small | -0.7 ± 2.3 | **-7.0 ± 6.3** | +1.0 ± 11.4 | +7.8 ± 16.8 | 56.5% ± 6.1 | 18 |
+| solid | +0.1 ± 2.5 | **-9.3 ± 6.4** | **-18.1 ± 11.1** | **-29.2 ± 16.0** | 57.5% ± 7.2 | 23 |
+| maniac | -2.2 ± 2.5 | -0.5 ± 7.4 | +50.1 ± 13.4 | +93.3 ± 18.9 | 59.5% ± 6.9 | 12 |
+| itself | +0.0 ± 0.1 | +1.5 ± 5.9 | +3.6 ± 10.7 | +2.4 ± 14.6 | 50.0% ± 6.9 | 23 |
+| the published original | +0.0 ± 0.1 | +15.8 ± 6.4 | +33.0 ± 11.6 | +20.1 ± 14.9 |  |  |
 
-The first three columns are bb/100 over 20,000 hands without adapting. Bold means that the bot clearly
+The first four columns are bb/100 over 20,000 hands without adapting. Bold means that the bot clearly
 loses. The whole games start with 100 big blinds each and use the adapting bot, in 40 sessions of 5
 games. The last column is in hands. An equally good player would win 50%.
 
@@ -162,6 +162,7 @@ An attacker that knows the strategy wins this much, over 2,000 hands each:
 | 20 bb | +49.4 ± 15.6 | +61.1 ± 23.1 |
 | 35 bb | +27.0 ± 24.3 | +133.1 ± 34.0 |
 | 50 bb | +31.4 ± 30.3 | +184.5 ± 41.6 |
+| 75 bb | | +205.3 ± 53.3 |
 
 At 100 big blinds the attack from the turn wins 309 ± 24. So the weakness of the strategy itself is
 still there with shorter stacks, but less can be lost to it.

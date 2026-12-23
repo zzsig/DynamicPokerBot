@@ -290,6 +290,16 @@ def test_blinds_that_take_a_whole_stack_deal_the_hand_out(game):
     assert sorted(state["chips_after"]) in ([0, 10_000], [60, 9940], [30, 9970])
 
 
+def test_a_new_game_is_kept_before_its_first_hand_ends(game):
+    game.new_game(1, 700, 900)
+    assert not game.hand.finished
+    again = reopen(game)
+    assert again.chips == again.start == (700, 900)
+    assert (again.results, again.number, again.games) == ([], 1, [0, 0])
+    again.start_over()
+    assert reopen(again).start == (STACK, STACK)
+
+
 @pytest.mark.parametrize("ending", ["carry on", "game over", "other stacks"])
 def test_a_restart_goes_on_with_the_same_game(game, ending):
     game.new_game(1, 4000, 6000)
@@ -576,6 +586,7 @@ def test_a_line_cut_off_by_a_crash_is_dropped(game, file):
 @pytest.mark.parametrize("damaged", [
     "nonsense", "[]", '{"button": 0}', '{"button": 0, "deck": ["As"], "actions": []}',
     json.dumps({"button": 0, "deck": DECK[:9], "actions": [["call", 0]]}),
+    *(json.dumps({"new_game": chips}) for chips in ([0, 100], [100], [15_000, 5001], ["1", "1"])),
     *(json.dumps({"button": 0, "deck": DECK[:9], "actions": [["fold", 0]], "chips": chips})
       for chips in ([0, 5000], [15_000, 5001], [5000], 7, [5000.0, 5000], ["5000", "5000"])),
 ])

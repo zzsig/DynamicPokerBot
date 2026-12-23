@@ -79,3 +79,10 @@ def test_price():
 
 def test_every_kind_of_action_has_a_number():
     assert KIND["check"] == KIND["call"] and len(set(KIND.values())) == 3
+
+
+def test_a_short_all_in_cannot_be_raised():
+    state = PublicState(0, 900).after_raise(0, 900)
+    assert not state.can_raise(1) and state.situation(1) == "preflop bet all-in"
+    assert PublicState(0, 901).after_raise(0, 900).can_raise(1)
+    assert not PublicState(0, 100).can_raise(0)

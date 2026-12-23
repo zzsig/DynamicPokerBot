@@ -8,7 +8,9 @@ from conftest import StubStrategy
 from pokerbot import __main__ as cli
 from pokerbot import baseline, calibrate
 from pokerbot import cli as shared
+from pokerbot.attack import Attacker, measure
 from pokerbot.mislead import HABITS
+from pokerbot.stacks import AnyStack
 
 
 options = []
@@ -205,6 +207,9 @@ def test_shorter_stacks(run, tmp_path):
         saved = json.loads((tmp_path / f"{name}-7-blinds-nearest-seed-1.json").read_text())
         assert saved["stack"] == 7
         assert max(map(abs, saved["chips_per_hand_by_pair"])) <= 700
+    strategy = AnyStack(StubStrategy())
+    assert saved["chips_per_hand_by_pair"] == measure(Attacker(strategy), 8, stack=700)[1]
+    assert saved["chips_per_hand_by_pair"] != measure(Attacker(strategy), 8)[1]
 
 
 @pytest.mark.parametrize("options", [["--stack", "0"], ["--stack", "101"],

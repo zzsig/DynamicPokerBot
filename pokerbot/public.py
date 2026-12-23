@@ -66,8 +66,8 @@ class PublicState:
         return min(max(self.bets) - self.bets[seat], self.stack - self.paid[seat])
 
     def can_raise(self, seat: int) -> bool:
-        return (self.paid[1 - seat] < self.stack
-                and self.stack - self.paid[seat] > self.to_call(seat))
+        # Stacks are equal, so if the other player is all in, calling takes everything.
+        return self.stack - self.paid[seat] > self.to_call(seat)
 
     def situation(self, seat: int) -> str:
         """The kind of decision `seat` faces. Similar decisions share one name."""

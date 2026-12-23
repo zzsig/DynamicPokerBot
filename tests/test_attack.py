@@ -172,3 +172,21 @@ def test_a_shorter_stack_limits_what_can_be_won(stub_strategy):
     caller = StubStrategy(strong=(0, 1, 0), weak=(0, 1, 0))
     _, pairs = measure(Attacker(caller), 40, stack=600)
     assert 0 < max(map(abs, pairs)) <= 600
+
+
+def test_a_showdown_is_read_with_the_real_stack():
+    """The strategy must be asked about the stack that was played, also after the last action."""
+    asked = []
+
+    class Asked(StubStrategy):
+        def spot(self, view):
+            asked.append(view.stack)
+            return super().spot(view)
+
+    strategy = Asked(strong=(0, 1, 0), weak=(0, 1, 0))
+    attacker, hand = prepared(strategy, "As Ah 7c 2d Kd Qs 9h 4c 3s", [])
+    hand = Hand("As Ah 7c 2d Kd Qs 9h 4c 3s".split(), 0, 600)
+    hand.act(Action("raise", 600))
+    hand.act(CALL)
+    attacker.expected_showdown(hand, 0, (), Random(1))
+    assert asked and set(asked) == {600}

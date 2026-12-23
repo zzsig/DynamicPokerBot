@@ -81,8 +81,11 @@ class Game:
         for number, (hand, chips) in enumerate(read_hands(file)):
             if number % 500 == 0:
                 print(f"Learning from your saved hands, from number {number + 1:,}...", flush=True)
-            if chips is not None and chips != self.chips:  # you had asked for a new game
+            if hand is None:  # you had asked for a new game
                 self._begin(chips)
+                continue
+            if chips is not None:
+                self.chips = chips
             self.hand = hand
             self._count()
             if chips is None:
@@ -143,6 +146,7 @@ class Game:
             raise Refused(f"Each stack must be at least 1 big blind, and both together at most "
                           f"{MOST_CHIPS // BIG_BLIND}")
         self._begin((you, bot))
+        save_line(self.file, {"new_game": self.start})
         self._deal()
 
     def _begin(self, chips: tuple[int, int]) -> None:
@@ -360,19 +364,25 @@ def verdict(results: list[int]) -> str | None:
     return "losing" if clear else "behind"
 
 
-def save_hand(file: Path, hand: Hand, chips: tuple[int, int]) -> None:
+def save_line(file: Path, content: dict) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
+    with file.open("a") as stream:
+        stream.write(json.dumps(content) + "\n")
+
+
+def save_hand(file: Path, hand: Hand, chips: tuple[int, int]) -> None:
     actions = [[event.action.kind, event.action.raise_to] for event in hand.history
                if isinstance(event, PlayerActed)]
     deck = [*hand.holes[0], *hand.holes[1], *hand.runout]
-    with file.open("a") as stream:
-        stream.write(json.dumps({"button": hand.button, "deck": deck, "actions": actions,
-                                 "chips": chips}) + "\n")
+    save_line(file, {"button": hand.button, "deck": deck, "actions": actions, "chips": chips})
 
 
-def read_hands(file: Path) -> list[tuple[Hand, tuple[int, int] | None]]:
-    """The saved hands, each with the chips that both players had before it. Those are None in
-    hands from before there were games. A last line cut off by a crash is removed from the file."""
+def read_hands(file: Path) -> list[tuple[Hand | None, tuple[int, int] | None]]:
+    """The saved hands, each with the chips that both players had before it.
+
+    The chips are None in hands from before there were games. Where you asked for a new game, there
+    are chips but no hand. A last line cut off by a crash is removed from the file.
+    """
     if not file.exists():
         return []
     content = file.read_bytes()
@@ -390,18 +400,23 @@ def read_hands(file: Path) -> list[tuple[Hand, tuple[int, int] | None]]:
     return hands
 
 
-def replay(saved: dict) -> tuple[Hand, tuple[int, int] | None]:
-    chips = None
-    if "chips" in saved:
-        you, bot = chips = tuple(saved["chips"])
-        if you + bot > MOST_CHIPS:
-            raise ValueError("There are too many chips")
+def replay(saved: dict) -> tuple[Hand | None, tuple[int, int] | None]:
+    if "new_game" in saved:
+        return None, check_chips(saved["new_game"])
+    chips = check_chips(saved["chips"]) if "chips" in saved else None
     hand = Hand(saved["deck"], saved["button"], min(chips) if chips else STACK)
     for kind, raise_to in saved["actions"]:
         hand.act(Action(kind, raise_to))
     if not hand.finished:
         raise ValueError("The hand stops halfway")
     return hand, chips
+
+
+def check_chips(saved) -> tuple[int, int]:
+    you, bot = saved
+    if type(you) is not int or type(bot) is not int or min(you, bot) < 1 or you + bot > MOST_CHIPS:
+        raise ValueError("The chips make no sense")
+    return you, bot
 
 
 def make_server(game: Game, port: int) -> ThreadingHTTPServer:
