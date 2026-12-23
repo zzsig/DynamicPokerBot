@@ -45,13 +45,14 @@ python -m pokerbot.play
 `--workers 1` keeps the third step in one process, because macOS does not reliably support the way
 the others are started. Run the steps in this order, and wait for each to finish before the next.
 
-Next time, in every new terminal window, only these are needed:
+From then on, open the `DynamicPokerBot` folder in Finder and double-click `Play Poker.command`. A
+Terminal window opens, and then the table in your browser. Keep that window open while you play, and
+close it to stop the bot. If you closed only the browser page, double-click the file again.
 
-```sh
-cd DynamicPokerBot
-source .venv/bin/activate
-python -m pokerbot.play
-```
+The file has to stay in that folder. To start from your desktop, right-click it, choose **Make Alias**
+and move the alias there. If you downloaded the project as a ZIP file instead of with `git clone`,
+macOS blocks the file the first time: allow it in System Settings, under Privacy & Security, with
+**Open Anyway**.
 
 If the download stops with a message about certificates, your Python is from python.org and has not
 been given any. Open `Python 3.12` in Applications, double-click `Install Certificates.command`, and
@@ -102,6 +103,7 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
 | `pokerbot/play.py`, `play.html` | The table for playing against the bot in a browser. |
+| `Play Poker.command` | Starts that table with a double-click on a Mac. |
 | `pokerbot/attack.py` | An attacker that knows the strategy, to measure how much the bot can lose. |
 
 The strategy has a row for 97 million situations, but not for all of them. When a row is missing or
