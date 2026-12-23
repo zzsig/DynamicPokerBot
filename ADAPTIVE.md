@@ -41,9 +41,9 @@ It never raises more often than the baseline when there are chips to call. That 
 first raise before the flop.
 
 **Limits.** The estimate looks one action ahead and then assumes both players check and call. It does
-not search the rest of the hand. How much a player who knows the method could win
-from it has not been measured. The strength model's rules look like the scripted opponents' own rules, which makes
-those easier to read than a real player. The leaky opponents play the baseline with one planted
+not search the rest of the hand. A player who knows the strategy wins a lot from it, as from the
+baseline, and run E rules out only a large extra loss from being misled. The strength model's
+rules look like the scripted opponents' own rules, which makes those easier to read than a real player. The leaky opponents play the baseline with one planted
 fault, so they are the fairer test.
 
 ## How it is measured
@@ -367,3 +367,28 @@ then comes from the 10 session averages.
 Passing does not make the bot safe. The result must name the largest loss that the ranges leave
 possible. The attacker is not perfect either: it looks one action ahead, and it reads hands that the
 baseline plays alike as one. So a better attacker could win more.
+
+## Results of run E
+
+**Misleading the bot did not clearly pay, but the test can only rule out a large loss.** All three marks
+were met. Commit c8af394, seed 2034, in bb/100. Lower is better for the bot in every column.
+
+| Attack | False habit | From baseline | From adapting | Cost, whole session | Cost, while attacking |
+| --- | --- | --- | --- | --- | --- |
+| Every street | folds | +38.1 | +40.9 | +2.8 ± 40.8 | +5.0 ± 56.0 |
+| Every street | calls | -2.7 | -2.6 | +0.2 ± 52.4 | +19.7 ± 71.8 |
+| Every street | raises | +37.9 | +47.9 | +10.0 ± 43.8 | +8.7 ± 56.6 |
+| Every street | none | +79.0 | +86.7 | +7.7 ± 48.1 | the same |
+| From the turn | folds | +174.7 | +170.7 | -4.0 ± 54.5 | -4.1 ± 74.2 |
+| From the turn | calls | +133.9 | +103.2 | -30.7 ± 50.4 | -21.5 ± 65.9 |
+| From the turn | raises | +174.6 | +145.1 | -29.4 ± 36.9 | -43.8 ± 43.6 |
+| From the turn | none | +262.8 | +225.8 | -37.0 ± 59.0 | the same |
+| **Average of the six that mislead** | | | | **-8.5 ± 26.4** | **-6.0 ± 35.6** |
+
+- **Marks 1 and 2:** the average cost is -6.0 ± 35.6 while attacking and -8.5 ± 26.4 over the whole
+  session. So against these attacks an average loss of more than about 30 bb/100 while attacking, or 18 over the
+  whole session, is unlikely. A smaller loss is possible.
+- **Mark 3:** the best attack wins 225.8 from the adapting bot and 262.8 from the baseline.
+- **Misleading cost the attacker:** the best attack on either bot was the one without a false habit.
+- **The real weakness is the baseline.** An attacker who knows the strategy wins over 200 bb/100 from both
+  bots. Adapting does not repair that.
