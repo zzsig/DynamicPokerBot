@@ -62,3 +62,46 @@ All runs use the new seed 2034, and the same deals with and without solving. Num
 
 For each strategy, solving counts as an improvement if the paired change in 1 is below zero with its
 whole range, and 2 is not below zero with its whole range. Every result is reported.
+
+## Results
+
+All at commit 368c5df, seed 2034. The raw results of every pair of hands, the script and a table that
+recomputes these numbers are kept with the project's files, in `solving-measurements`.
+
+**Attacker from the turn on** (the main measure; lower is better for the bot), 4,000 hands:
+
+| Strategy | Without solving | Without, solver's sizes | With solving | Change against the stronger attack |
+| --- | --- | --- | --- | --- |
+| Published | +305.5 ± 55.4 | +239.3 ± 48.0 | +7.9 ± 39.0 | **-297.5 ± 56.1** |
+| Trained | -97.2 ± 55.3 | -84.5 ± 54.1 | -211.1 ± 52.4 | **-126.6 ± 45.3** |
+
+This attacker only checks and calls before the turn, so a negative number does not mean that a better
+attacker would lose. The attacker's winnings are a lower bound on what the bot can lose.
+
+**Head to head against the same strategy without solving** (higher is better): +24.8 ± 16.6 on
+published over 10,000 hands, and +3.9 ± 5.0 on trained over 20,000 hands, which is too close to zero
+to tell.
+
+So by the rule above, solving is an improvement for both strategies.
+
+**Scripted opponents**, on trained, 1,000 hands each, change in the bot's winnings: +20.0 ± 14.8 on
+average over all 12. Single opponents are too uncertain to judge: they range from -21.7 ± 84.6
+(always-calls) to +58.9 ± 62.9 (calls-too-much).
+
+**Attacker from before the flop on**, 2,000 hands:
+
+| Strategy | Without solving | With solving | Change |
+| --- | --- | --- | --- |
+| Published | +114.9 ± 65.6 | +79.8 ± 64.7 | -35.1 ± 39.4 |
+| Trained | +30.7 ± 45.4 | +28.8 ± 46.5 | -1.9 ± 25.3 |
+
+No clear change. This attacker does much of its betting before the turn, where solving does not help.
+That is the next thing to improve.
+
+**Attacker from the turn with shared sizes**, 800 hands: still running.
+
+**Time and memory**, on one core of a 2.1 GHz cloud server, over 100 hands that the bot played
+against itself (15 turn and 9 river decisions): a turn decision that needs solving took about 2.7 seconds in the middle case and 4.3
+at most, and a river decision under 0.1 seconds. An unknown bet on the turn needs a second solution,
+so it takes about twice as long. The process used about 60 to 90 MB of its own memory, plus the
+stored strategy, which the system can drop from memory when it needs space. Not yet timed on a Mac.
