@@ -1,0 +1,106 @@
+"""Hand strengths and showdown results for every possible hand on one board."""
+
+from functools import lru_cache
+from itertools import combinations
+from random import Random
+
+import eval7
+import numpy as np
+
+from pokerbot.cards import COMBOS, DECK, EVAL7, preflop_class
+
+COMBO_INDEX = {frozenset(combo): i for i, combo in enumerate(COMBOS)}
+HOLDS = {card: np.array([card in combo for combo in COMBOS]) for card in DECK}
+_PAIRS = [(EVAL7[a], EVAL7[b]) for a, b in COMBOS]
+# How many ways of dealing the rest of the board are tried, by the number of cards out.
+RUNOUTS = {0: 600, 3: 20, 4: 16}
+
+
+def combo_index(hole) -> int:
+    return COMBO_INDEX[frozenset(hole)]
+
+
+class BoardTable:
+    """Everything the opponent model needs to know about one board. Use `board_table`."""
+
+    def __init__(self, board: tuple[str, ...]):
+        rest = [card for card in DECK if card not in board]
+        missing = 5 - len(board)
+        if missing:
+            # Seeded by the board, so the same board always gives the same numbers.
+            rng = Random(f"runouts-{board}")
+            every = list(combinations(rest, missing)) if missing <= 2 else None
+            count = RUNOUTS[len(board)]
+            runouts = (rng.sample(every, count) if every
+                       else [tuple(rng.sample(rest, missing)) for _ in range(count)])
+        else:
+            runouts = [()]
+        self._values = np.array([_values(board + runout) for runout in runouts])
+        self.possible = ~np.any([HOLDS[card] for card in board], axis=0) if board else (
+            np.ones(len(COMBOS), dtype=bool))
+        self.strength = self._strengths()
+        self.order = np.argsort(self.strength, kind="stable")
+        self._outcomes = {}
+
+    def _strengths(self) -> np.ndarray:
+        """The share of possible hands each hand is better than, from 0 to 1. Ties count half.
+
+        Hands are compared by how many others they beat on average over the cards to come, so 1
+        is always the best hand and 0 the worst, on every street.
+        """
+        total, count = np.zeros(len(COMBOS)), np.zeros(len(COMBOS))
+        for values in self._values:
+            total += _ranks(values, values > 0)
+            count += values > 0
+        strength = total / np.maximum(count, 1)
+        if len(self._values) == RUNOUTS[0]:  # before the flop, suits do not matter
+            names = np.array([preflop_class(combo) for combo in COMBOS])
+            for name in np.unique(names):
+                strength[names == name] = strength[names == name].mean()
+        return _ranks(strength, self.possible)
+
+    def outcomes(self, hole) -> np.ndarray:
+        """`hole`'s average showdown result (1 win, 0 tie, -1 loss) against each hand."""
+        mine = combo_index(hole)
+        if mine not in self._outcomes:
+            values = self._values[self._values[:, mine] > 0]
+            valid = values > 0
+            won = np.sign(values[:, [mine]] - values) * valid
+            self._outcomes[mine] = won.sum(axis=0) / np.maximum(valid.sum(axis=0), 1)
+        return self._outcomes[mine]
+
+
+def _ranks(values: np.ndarray, included: np.ndarray) -> np.ndarray:
+    """The share of the included values that each of them is above, or 0 if not included."""
+    ranked = np.sort(values[included])
+    middle = (np.searchsorted(ranked, values[included], "left")
+              + np.searchsorted(ranked, values[included], "right")) / 2
+    result = np.zeros(len(values))
+    result[included] = middle / len(ranked)
+    return result
+
+
+def _values(board) -> np.ndarray:
+    """Each hand's value on a full board, or 0 if it shares a card with the board."""
+    shared = [EVAL7[card] for card in board]
+    values = np.array([eval7.evaluate([a, b, *shared]) for a, b in _PAIRS], dtype=np.int64)
+    for card in board:
+        values[HOLDS[card]] = 0
+    return values
+
+
+@lru_cache(maxsize=512)
+def _table(board):
+    return BoardTable(board)
+
+
+def warm_up() -> None:
+    """Fill the before-the-flop table, so that forked processes share it."""
+    table = board_table(())
+    for combo in COMBOS:
+        table.outcomes(combo)
+
+
+def board_table(board) -> BoardTable:
+    # The order of the cards does not matter, so share one table between all orders.
+    return _table(tuple(sorted(board)))
