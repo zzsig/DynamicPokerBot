@@ -340,6 +340,12 @@ def test_habits_are_asked_for_with_each_hands_play_and_strength():
     assert ((CALL_MOVE, CALL_MOVE), ()) in asked  # the river after two checks
 
 
+def test_habits_that_lose_part_of_a_hand_are_refused():
+    solution = Solution(RIVER, build(1000, 0, ONE_BET), some_ranges(), 5)
+    with pytest.raises(ValueError, match="add up to 1"):
+        solution.habits(0, lambda node, before, chances, strength: (0.5, 0.9 * chances))
+
+
 def test_habits_of_another_situation_are_refused():
     situation = RIVER, build(1000, 0, ONE_BET), some_ranges(), 5
     habits = Solution(*situation).habits(0, tends_to(True, 0.5))

@@ -417,6 +417,8 @@ class Solution:
                 chances = np.where(total > 0, weights / np.where(total > 0, total, 1),
                                    np.float32(1 / len(node.moves)))
                 share, habit = ask(node, before, chances, strength)
+                if not np.allclose(habit.sum(axis=0), 1, atol=1e-3):
+                    raise ValueError(f"The habit at {node.path} does not add up to 1")
                 shares[node.number] = share
                 out[..., rows, :] = np.moveaxis(habit, 0, -2)
 
