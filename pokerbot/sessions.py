@@ -1,10 +1,9 @@
 """Measure the adapting bot over whole sessions, where it can learn from hand to hand.
 
-`python -m pokerbot.sessions --set tuning` compares four players on the same cards:
+`python -m pokerbot.sessions --set tuning` compares three players on the same cards:
 
 - baseline: the near-GTO strategy, which never changes.
 - adapting: starts knowing nothing about the opponent and learns during the session.
-- opens-more: adapting, but the button may also open more hands than the baseline.
 - average-model: does not learn; uses one model of all the tuning opponents together.
 
 A session is played by two separate copies of the player, one for each side of every deal, so
@@ -35,7 +34,7 @@ from pokerbot.practice import (
 from pokerbot.public import HandRecord
 from pokerbot.table import Hand
 
-PLAYERS = ("baseline", "adapting", "average-model", "opens-more")
+PLAYERS = ("baseline", "adapting", "average-model")
 
 
 def record_hand(hand: Hand, seat: int) -> HandRecord:
@@ -99,9 +98,6 @@ class Setup:
             return GtoBot(self.strategy)
         if player == "adapting":
             return AdaptiveBot.fresh(self.strategy, self.prior, self.adapt, self.learning)
-        if player == "opens-more":
-            return AdaptiveBot.fresh(self.strategy, self.prior,
-                                     replace(self.adapt, opens_more=True), self.learning)
         return AdaptiveBot(self.strategy, copy.deepcopy(self.average), self.adapt, learning=False)
 
     def session(self, player: str, opponent: str, index: int) -> np.ndarray:
@@ -207,10 +203,9 @@ def report(results: dict) -> str:
 
 
 def _pairs(players) -> list[tuple[str, str]]:
-    """Every comparison worth reporting: adapting with all, and the others with the baseline."""
-    pairs = [("adapting", over) for over in ("baseline", "average-model")]
-    pairs += [("average-model", "baseline"), ("opens-more", "baseline"),
-              ("opens-more", "adapting")]
+    """Every comparison worth reporting: adapting with both others, and the average model alone."""
+    pairs = [("adapting", "baseline"), ("adapting", "average-model"),
+             ("average-model", "baseline")]
     return [(player, over) for player, over in pairs if player in players and over in players]
 
 

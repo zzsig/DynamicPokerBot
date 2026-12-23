@@ -183,9 +183,6 @@ def test_the_average_model_learns_from_every_tuning_opponent(monkeypatch, setup)
     fixed, adapting = setup._player("average-model"), setup._player("adapting")
     assert not fixed.learning and fixed.model.hands == 12 and fixed.model is not setup.average
     assert adapting.learning and adapting.model.hands == 0
-    candidate = setup._player("opens-more")
-    assert candidate.settings.opens_more and not adapting.settings.opens_more
-    assert candidate.learning and candidate.model.hands == 0
 
 
 def test_rotation_deals_one_hand_to_each_in_turn():
@@ -280,7 +277,7 @@ def test_report_names_every_comparison(setup):
     setup.train_average_model()
     text = report(compare(setup, ["maniac"], sessions.PLAYERS, 2, 1))
     for line in ("adapting over baseline", "adapting over average-model",
-                 "opens-more over adapting", "average-model over baseline", "second half", "quarter"):
+                 "average-model over baseline", "second half", "quarter"):
         assert line in text
     assert "over baseline" not in report(compare(setup, ["maniac"], ["baseline"], 2, 1))
 

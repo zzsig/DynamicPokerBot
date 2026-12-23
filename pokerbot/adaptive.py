@@ -29,7 +29,6 @@ class AdaptSettings:
     rarely: float = 0.05
     # Before the river, a hand that is behind when called loses this much more than its share.
     behind_costs: float = 1.5
-    opens_more: bool = False  # whether the button may open more hands than the baseline
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,10 +157,10 @@ class AdaptiveBot:
         # Folding depends on what the other actions are worth, so it needs the same evidence.
         evidence[evidence == 0] = evidence.max()
         # A raise over a bet starts a big pot, and one step of looking ahead overrates it by far. So
-        # the bot may raise over bets less often than the baseline, but never more often.
-        first_in = view.street == "preflop" and max(view.street_bets) == BIG_BLIND
-        may_raise = not view.to_call or (first_in and self.settings.opens_more)
-        allowed = np.array([action.kind != "raise" or may_raise for action in base.actions])
+        # the bot may raise over bets less often than the baseline, but never more often. This also
+        # covers the button's first raise, because the small blind still has chips to call. Letting
+        # the button open more hands was tested and won nothing (run D in ADAPTIVE.md).
+        allowed = np.array([action.kind != "raise" or not view.to_call for action in base.actions])
         probabilities = shift(np.array(base.probabilities), learned.chips, usual.chips,
                               evidence, model.trust, self.settings, allowed)
         return Decision(base.actions, tuple(probabilities.tolist()), base.source)

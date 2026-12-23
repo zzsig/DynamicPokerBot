@@ -262,24 +262,6 @@ def test_never_raises_over_a_bet_more_than_the_baseline(stub_strategy, opponent)
     assert min(more["over a bet"]) < 0 or max(more["first"]) > 0
 
 
-def test_only_the_first_raise_before_the_flop_may_be_opened_up(stub_strategy):
-    more = {False: [], True: []}
-
-    class Watched(AdaptiveBot):
-        def adjust(self, view, base):
-            decision = super().adjust(view, base)
-            if view.to_call:
-                change = sum(new - old for a, new, old in zip(
-                    base.actions, decision.probabilities, base.probabilities) if a.kind == "raise")
-                more[view.history == ()].append(change)
-            return decision
-
-    settings = AdaptSettings(opens_more=True)
-    play_against(Watched.fresh(stub_strategy, make_prior(), settings), Fixed(0.9, 0.0), 80)
-    play_against(Watched.fresh(stub_strategy, make_prior(), settings), Fixed(0.3, 0.6), 80)
-    assert max(more[True]) > 0.05 and max(more[False]) <= 1e-9
-
-
 @pytest.mark.parametrize("name", ["maniac", "random", "always-all-in"])
 def test_plays_legally_and_within_the_cap(stub_strategy, name):
     bot = AdaptiveBot.fresh(stub_strategy, make_prior())
