@@ -6,15 +6,40 @@ import tempfile
 from pathlib import Path
 
 from pokerbot.strategy import GAPS, GtoStrategy
+from pokerbot.trained import TrainedStrategy
 
 
 def add_strategy_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--gaps", choices=GAPS, default="nearest",
-                        help="what to do in situations the strategy does not cover")
+                        help="what to do in situations the published strategy does not cover")
 
 
-def make_strategy(args) -> GtoStrategy:
+def add_trained_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--trained", type=Path, metavar="FOLDER",
+                        help="play a strategy we trained ourselves instead (see pokerbot/trained.py)")
+
+
+def check_strategy(parser: argparse.ArgumentParser, args) -> None:
+    if args.trained and args.gaps != "nearest":
+        parser.error("--gaps only works with the published strategy")
+    if args.trained and args.adapt:
+        parser.error("--adapt only works with the published strategy")
+
+
+def make_strategy(args) -> GtoStrategy | TrainedStrategy:
+    if getattr(args, "trained", None):  # some commands do not have this option
+        return TrainedStrategy(args.trained)
     return GtoStrategy(gaps=args.gaps)
+
+
+def strategy_label(args) -> str:
+    """A name for the chosen strategy in file names."""
+    return f"trained-{args.trained.resolve().name}" if args.trained else args.gaps
+
+
+def strategy_details(args) -> dict:
+    """The same choice, to be kept with a result."""
+    return {"trained": str(args.trained)} if args.trained else {"gaps": args.gaps}
 
 
 def check_folder(folder: Path) -> None:
