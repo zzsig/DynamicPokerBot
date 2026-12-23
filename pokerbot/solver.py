@@ -146,21 +146,6 @@ def _lay_out(root: Node):
 
 # The numeric part is in C.
 
-def _find_library() -> ctypes.CDLL | None:
-    found = importlib.util.find_spec("pokerbot._solver")
-    return ctypes.CDLL(found.origin) if found else None
-
-
-def _fits(library) -> bool:
-    """Whether the compiled file is as new as this one, as far as its memory layout shows."""
-    size = getattr(library, "solver_problem_size", None)
-    if size is None:
-        return False
-    size.restype = _whole
-    return size() == ctypes.sizeof(_Problem)
-
-
-_library = _find_library()
 _pointer, _whole = ctypes.c_void_p, ctypes.c_int64
 
 
@@ -197,10 +182,23 @@ def _describe_functions(library) -> None:
     library.solver_equity.restype = None
 
 
-if _library is not None and not _fits(_library):
-    _library = None
-if _library is not None:
-    _describe_functions(_library)
+def load_library(path: str | None) -> ctypes.CDLL | None:
+    """The compiled C part, or None if it is missing or its memory layout is not `_Problem`'s."""
+    if path is None:
+        return None
+    library = ctypes.CDLL(path)
+    size = getattr(library, "solver_problem_size", None)
+    if size is None:
+        return None
+    size.restype = _whole
+    if size() != ctypes.sizeof(_Problem):
+        return None
+    _describe_functions(library)
+    return library
+
+
+_found = importlib.util.find_spec("pokerbot._solver")
+_library = load_library(_found.origin if _found else None)
 
 
 # Cards.
@@ -265,8 +263,8 @@ class Solution:
         only needed for `value` and `gain`, and uses more memory.
         """
         if _library is None:
-            raise RuntimeError("The solver's C part is missing or out of date. Install a C compiler and run "
-                               "`pip install -e .` again.")
+            raise RuntimeError("The solver's C part is missing or out of date. Install a C "
+                               "compiler and run `pip install -e .` again.")
         if len(board) not in (4, 5):
             raise ValueError("Only the turn and the river can be solved")
         cards = _prepare(tuple(board))
