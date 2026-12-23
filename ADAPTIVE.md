@@ -33,6 +33,7 @@ fades, and a run of bad predictions wipes most of it.
 against a player with the baseline's habits. It moves toward the action that gains most from
 the difference, if that action also looks better in itself.
 The move grows with the evidence and the expected gain, and never passes 80% of the way.
+It never raises over a bet more often than the baseline.
 
 **Limits.** The estimate looks one action ahead and then assumes both players check and call. It does
 not search the rest of the hand. How much a player who knows the method could win
@@ -155,39 +156,82 @@ Commit e3e0eea, seed 2030, in bb/100 with 95% ranges. Each cell compares the sam
 Commit 3db39ee, seed 2031, with the repaired baseline (`--thin-raises call`), in bb/100. The average
 model was trained again for this run.
 
-| Opponent | Baseline | Adapting | Gain over baseline | Gain over average-model |
-| --- | --- | --- | --- | --- |
-| leaky-calls | +65.9 | +199.3 | +133.4 ± 21.3 | +71.6 ± 21.9 |
-| leaky-gives-up | +49.9 | +67.7 | +17.8 ± 5.5 | **-58.1 ± 13.3** |
-| leaky-aggressive | -5.5 | -20.3 | -14.8 ± 18.7 | +12.7 ± 18.8 |
-| tight-aggressive | +12.1 | +58.3 | +46.2 ± 10.7 | +126.6 ± 18.7 |
-| always-calls | +274.4 | +846.9 | +572.5 ± 30.7 | +381.7 ± 26.0 |
-| very-tight | +48.1 | +45.4 | -2.7 ± 3.9 | +7.1 ± 5.8 |
-| random | +299.6 | +720.9 | +421.3 ± 42.3 | **-149.5 ± 44.9** |
-| traps | +0.3 | +49.7 | +49.4 ± 8.5 | +79.7 ± 15.8 |
-| bets-often | +29.1 | +43.3 | +14.2 ± 9.6 | +16.4 ± 10.9 |
-| solid | +14.2 | +119.0 | +104.8 ± 18.1 | +216.8 ± 23.5 |
-| switches-to-maniac | +74.6 | +71.1 | -3.5 ± 20.8 | +36.9 ± 22.2 |
-| baits-then-calls | +58.4 | +115.0 | +56.7 ± 16.9 | +13.6 ± 20.8 |
-| itself | +3.3 | +2.7 | -0.6 ± 1.8 | +27.6 ± 14.4 |
+| Opponent | Baseline | Adapting | Gain over baseline | Gain over average-model | Average-model over baseline |
+| --- | --- | --- | --- | --- | --- |
+| leaky-calls | +65.9 | +199.3 | +133.4 ± 21.3 | +71.6 ± 21.9 | +61.7 ± 24.7 |
+| leaky-gives-up | +49.9 | +67.7 | +17.8 ± 5.5 | **-58.1 ± 13.3** | +75.9 ± 10.7 |
+| leaky-aggressive | -5.5 | -20.3 | -14.8 ± 18.7 | +12.7 ± 18.8 | -27.5 ± 24.0 |
+| tight-aggressive | +12.1 | +58.3 | +46.2 ± 10.7 | +126.6 ± 18.7 | -80.4 ± 14.5 |
+| always-calls | +274.4 | +846.9 | +572.5 ± 30.7 | +381.7 ± 26.0 | +190.7 ± 16.9 |
+| very-tight | +48.1 | +45.4 | -2.7 ± 3.9 | +7.1 ± 5.8 | -9.8 ± 4.9 |
+| random | +299.6 | +720.9 | +421.3 ± 42.3 | **-149.5 ± 44.9** | +570.8 ± 41.7 |
+| traps | +0.3 | +49.7 | +49.4 ± 8.5 | +79.7 ± 15.8 | -30.4 ± 13.7 |
+| bets-often | +29.1 | +43.3 | +14.2 ± 9.6 | +16.4 ± 10.9 | -2.2 ± 8.7 |
+| solid | +14.2 | +119.0 | +104.8 ± 18.1 | +216.8 ± 23.5 | -112.0 ± 22.3 |
+| switches-to-maniac | +74.6 | +71.1 | -3.5 ± 20.8 | +36.9 ± 22.2 | -40.4 ± 25.8 |
+| baits-then-calls | +58.4 | +115.0 | +56.7 ± 16.9 | +13.6 ± 20.8 | +43.1 ± 17.3 |
+| itself | +3.3 | +2.7 | -0.6 ± 1.8 | +27.6 ± 14.4 | -28.2 ± 14.5 |
 
-| Average | Gain over baseline | Gain over average-model |
-| --- | --- | --- |
-| 3 leaky opponents | +45.4 ± 10.9 | +8.7 ± 11.7 |
-| 9 with rules of their own | +139.9 ± 7.7 | +81.0 ± 10.9 |
-| **10, without `random` and `always-calls`** | **+40.1 ± 5.4** | **+52.3 ± 8.1** |
-| all 12 | +116.3 ± 6.6 | +63.0 ± 8.9 |
+| Average | Gain over baseline | Gain over average-model | Average-model over baseline |
+| --- | --- | --- | --- |
+| 3 leaky opponents | +45.4 ± 10.9 | +8.7 ± 11.7 | +36.7 ± 15.0 |
+| 9 with rules of their own | +139.9 ± 7.7 | +81.0 ± 10.9 | +58.8 ± 7.5 |
+| **10, without `random` and `always-calls`** | **+40.1 ± 5.4** | +52.3 ± 8.1 | -12.2 ± 7.5 |
+| all 12 | +116.3 ± 6.6 | +63.0 ± 8.9 | +53.3 ± 7.1 |
 
 - The gain does not come only from the baseline raising too freely over bets, because it is still there
   after that repair.
-- Against the leaky opponents, adapting did not clearly beat the average model, so this run does not
-  show that reading those players was what helped.
+- `leaky-calls` carries the leaky average again. The other two gain +1.5 ± 10.4 over the baseline and
+  lose 22.7 ± 12.3 to the average model.
+- On the leaky opponents the average model alone gains +36.7 ± 15.0, so most of the +45.4 could be a
+  general repair. This run does not show that reading those players was what helped.
+- The gain over the average model for the ten opponents flatters the bot, because that model was
+  itself worse than the baseline there. The +40.1 ± 5.4 over the baseline is the figure to quote.
 - The average models of the two runs did very differently against the same opponents, so the gain
   over that model depends on how it happened to be trained.
+- The saved file names its commit as "3db39ee-dirty". The only uncommitted change was this document.
 
-## Known fault
+## The fault and its fix
 
-Against `leaky-aggressive` the loss comes mostly from raising over bets, before and on the flop,
-with hands the baseline would fold or call. This is from 19,200 separate hands, played after run A
-to find the cause. A fix changes the settings, so the opponents here can no longer serve as held-out
-ones. It needs a new test, with new leaky opponents and marks written first.
+Against `leaky-aggressive` the loss came mostly from raising over bets, before and on the flop, with
+hands the baseline would fold or call. A separate check by the reviewer, 24 new sessions with seed
+4040, puts 10.2 ± 6.4 bb/100 of the loss there. Looking one action ahead overrates such raises, and
+not only against that opponent.
+
+Two fixes were tried on five opponents already met, 24 sessions of 400 deals each (seed 11). Each
+number is the gain over the baseline.
+
+| Opponent | Before | 1: more evidence first | 2: no extra raises over a bet |
+| --- | --- | --- | --- |
+| leaky-aggressive | -26.7 ± 14.9 | -18.3 ± 15.2 | -4.8 ± 8.0 |
+| leaky-passive | +4.3 ± 13.1 | +3.6 ± 9.8 | +8.3 ± 8.5 |
+| leaky-folds | -1.9 ± 14.7 | -5.4 ± 15.2 | +5.2 ± 8.0 |
+| leaky-calls | +75.3 ± 24.2 | +58.2 ± 24.7 | +48.8 ± 25.8 |
+| solid | +69.9 ± 16.1 | +63.6 ± 16.9 | +55.4 ± 15.1 |
+
+Fix 2 is in place: when facing a bet the bot may raise less often than the baseline, but never more
+often. It gives up some gain against players who call too much. Two stronger versions of fix 1 did no
+better on `leaky-aggressive`. A version of fix 2 that still raised strong hands lost 10.0 ± 7.4 to
+it. Runs A and B used the bot from before the fix.
+
+## Plan for run C
+
+Written before the run. The settings do not change after this point.
+
+The bot has never met the eleven opponents in `--set confirm`. Seven play the baseline with one
+leak, and two of those raise too much on every street. Run C plays them and `itself` with the
+baseline, adapting and average-model players, 40 sessions of 500 deals each, seed 2032, with the
+default baseline, from a clean checkout. That is 40,000 hands for each player against each opponent.
+
+Pass marks:
+
+1. The average gain over the baseline, over the seven leaky opponents, is above zero with 95%
+   confidence.
+2. No opponent, leaky or not, has the whole 95% range of its gain below -5 bb/100.
+3. Against `leaky-raises-calls` and `leaky-raises-folds` the best estimate of the gain is above -10.
+4. The average gain over the four scripted opponents is above zero with 95% confidence.
+5. Against `itself`, the range of the gain does not lie wholly below -1 bb/100.
+
+The claim that reading the opponent helps on near-GTO players needs more: an average gain over
+`average-model` above zero for the seven leaky opponents, and an average model that is not itself
+clearly worse than the baseline there. The leaky average is also shown without its best opponent.

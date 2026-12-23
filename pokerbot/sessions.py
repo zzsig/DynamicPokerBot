@@ -35,7 +35,7 @@ from pokerbot.match import Result, play_hand, run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings, OpponentModel
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import (
-    EASIEST, HELD_OUT, NEAR_BASELINE, PRACTICE, TUNING, WRONG_MODEL)
+    CONFIRM, EASIEST, HELD_OUT, NEAR_BASELINE, PRACTICE, TUNING, WRONG_MODEL)
 from pokerbot.public import HandRecord
 from pokerbot.strategy import GAPS, THIN_RAISES, GtoStrategy
 from pokerbot.table import Hand
@@ -256,8 +256,8 @@ def load(path: Path) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--set", choices=("tuning", "held-out", "all"), default="tuning",
-                        help="held-out also plays the baseline itself")
+    parser.add_argument("--set", choices=("tuning", "held-out", "confirm", "all"), default="tuning",
+                        help="held-out and confirm also play the baseline itself")
     parser.add_argument("--opponent", choices=PRACTICE, action="append",
                         help="play only this opponent; may be repeated")
     parser.add_argument("--players", choices=PLAYERS, nargs="+", default=PLAYERS)
@@ -277,7 +277,8 @@ def main():
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
     names = args.opponent or list(
-        {"tuning": TUNING, "held-out": [*HELD_OUT, "itself"], "all": PRACTICE}[args.set])
+        {"tuning": TUNING, "held-out": [*HELD_OUT, "itself"],
+         "confirm": [*CONFIRM, "itself"], "all": PRACTICE}[args.set])
     strategy = GtoStrategy(gaps=args.gaps, thin_raises=args.thin_raises)
     setup = Setup(strategy, load_prior(strategy, prior_path(args.gaps, args.thin_raises)),
                   hands=args.hands, seed=args.seed)

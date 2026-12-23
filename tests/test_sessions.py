@@ -10,7 +10,8 @@ from pokerbot import calibrate, sessions
 
 from pokerbot.opponent_model import Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
-from pokerbot.practice import HELD_OUT, PRACTICE, TUNING, WRONG_MODEL, LeakyBot, SwitchingBot
+from pokerbot.practice import (
+    CONFIRM, HELD_OUT, PRACTICE, TUNING, WRONG_MODEL, LeakyBot, SwitchingBot)
 from pokerbot.sessions import (
     Setup, average_gain, by_progress, compare, opponent_groups, play_session, report, summary,
     t_quantile)
@@ -81,8 +82,8 @@ def test_practice_opponents_finish_hands(name, stub_strategy):
                  12, 1, 0)
 
 
-def test_tuning_and_held_out_opponents_are_separate():
-    assert not set(TUNING) & set(HELD_OUT)
+def test_every_set_of_opponents_is_separate():
+    assert len(PRACTICE) == len(TUNING) + len(HELD_OUT) + len(CONFIRM)
     assert set(WRONG_MODEL) == set(PRACTICE)
     assert all(name != wrong for name, wrong in WRONG_MODEL.items())
 

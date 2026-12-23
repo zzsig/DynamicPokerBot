@@ -175,6 +175,15 @@ def test_a_reraise_is_never_called_for_more_than_the_stack():
     assert values[0] == pytest.approx(STACK, rel=1e-3)
 
 
+def test_never_moves_toward_an_action_that_is_not_allowed():
+    learned, allowed = np.array([0.0, 300.0, 9999.0]), np.array([True, True, False])
+    moved = shift(MIX, learned, np.zeros(3), PLENTY, 1, SETTINGS, allowed)
+    assert moved is MIX  # the forbidden action is the only good one, so stay
+    # Leaving a bad action behind is still fine.
+    away = shift(MIX, np.array([0.0, 0.0, -9999.0]), np.zeros(3), PLENTY, 1, SETTINGS, allowed)
+    assert away[2] < MIX[2]
+
+
 # The bot
 
 
@@ -221,6 +230,24 @@ def test_folding_counts_the_evidence_of_the_other_actions(stub_strategy, monkeyp
     decision = bot.decide(hand.view())
     fold = decision.actions.index(FOLD)
     assert given[0][fold] == given[0].max() > 0
+
+
+@pytest.mark.parametrize("opponent", [
+    Fixed(0.9, 0.0), Fixed(0.0, 0.0), Fixed(0.3, 0.6), OPPONENTS["maniac"]()])
+def test_never_raises_over_a_bet_more_than_the_baseline(stub_strategy, opponent):
+    more = {"over a bet": [], "first": []}
+
+    class Watched(AdaptiveBot):
+        def adjust(self, view, base):
+            decision = super().adjust(view, base)
+            change = sum(new - old for a, new, old in zip(
+                base.actions, decision.probabilities, base.probabilities) if a.kind == "raise")
+            more["over a bet" if view.to_call else "first"].append(change)
+            return decision
+
+    play_against(Watched.fresh(stub_strategy, make_prior()), opponent, 80)
+    assert max(more["over a bet"]) <= 1e-9
+    assert min(more["over a bet"]) < 0 or max(more["first"]) > 0
 
 
 @pytest.mark.parametrize("name", ["maniac", "random", "always-all-in"])

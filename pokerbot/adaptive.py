@@ -93,18 +93,19 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
 
 
 def shift(baseline: np.ndarray, learned: np.ndarray, usual: np.ndarray, evidence: np.ndarray,
-          trust: float, settings: AdaptSettings) -> np.ndarray:
+          trust: float, settings: AdaptSettings, allowed: np.ndarray | None = None) -> np.ndarray:
     """Move probability from the baseline toward the best action against this opponent.
 
     `learned` and `usual` are each action's value against the learned opponent and against one
-    with the baseline's habits. The total moved is never more than `settings.cap`.
+    with the baseline's habits. The total moved is never more than `settings.cap`. `allowed` marks
+    the actions it may move toward, all of them by default.
     """
     # Actions the baseline mixes should be worth about the same against the usual opponent. The
     # ones it avoids keep their estimated shortfall.
     avoided = 1 - np.minimum(1, baseline / settings.rarely)
     shortfall = np.minimum(0, usual - baseline @ usual) * avoided
     value = learned - usual + shortfall
-    best = int(np.argmax(value))
+    best = int(np.argmax(value if allowed is None else np.where(allowed, value, -np.inf)))
     # The action must also look better in itself. Otherwise a weak hand would raise just because
     # raising costs less than usual against this opponent.
     gain = min(float(value[best] - baseline @ value), float(learned[best] - baseline @ learned))
@@ -157,8 +158,11 @@ class AdaptiveBot:
             for names in learned.situations])
         # Folding depends on what the other actions are worth, so it needs the same evidence.
         evidence[evidence == 0] = evidence.max()
+        # A raise over a bet starts a big pot, and one step of looking ahead overrates it by far. So
+        # the bot may raise over bets less often than the baseline, but never more often.
+        allowed = np.array([action.kind != "raise" or not view.to_call for action in base.actions])
         probabilities = shift(np.array(base.probabilities), learned.chips, usual.chips,
-                              evidence, model.trust, self.settings)
+                              evidence, model.trust, self.settings, allowed)
         return Decision(base.actions, tuple(probabilities.tolist()), base.source)
 
     def act(self, view: View, rng: Random) -> Action:

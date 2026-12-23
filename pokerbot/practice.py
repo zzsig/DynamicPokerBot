@@ -85,7 +85,24 @@ HELD_OUT = {
     "baits-then-calls": lambda s, n: SwitchingBot(
         LeakyBot(s, "passive", "fold", 0.7), LeakyBot(s, "fold", "passive", 0.6), n // 2),
 }
-PRACTICE = TUNING | HELD_OUT
+# Added after a fault found on HELD_OUT was fixed, so the fix can be tested on opponents that the
+# bot has never met. The leaks differ in kind, size and street.
+CONFIRM = {
+    "leaky-raises-calls": lambda s, n: LeakyBot(s, "passive", "raise", 0.25),
+    "leaky-raises-folds": lambda s, n: LeakyBot(s, "fold", "raise", 0.3),
+    "leaky-raises-late": lambda s, n: LeakyBot(s, "passive", "raise", 0.5, ("turn", "river")),
+    "leaky-calls-a-little": lambda s, n: LeakyBot(s, "fold", "passive", 0.3),
+    "leaky-folds-a-little": lambda s, n: LeakyBot(s, "passive", "fold", 0.25),
+    "leaky-slows-down": lambda s, n: LeakyBot(s, "raise", "passive", 0.5,
+                                              ("flop", "turn", "river")),
+    "leaky-switches": lambda s, n: SwitchingBot(
+        LeakyBot(s, "fold", "passive", 0.5), LeakyBot(s, "passive", "raise", 0.35), n // 2),
+    "bets-big": lambda s, n: OPPONENTS["bets-big"](),
+    "bets-small": lambda s, n: OPPONENTS["bets-small"](),
+    "gambler": lambda s, n: StyleBot(call_above=0.2, raise_above=0.8, bluff=0.15, size=1.2),
+    "careful": lambda s, n: StyleBot(call_above=0.55, raise_above=0.95, bluff=0.03, size=0.5),
+}
+PRACTICE = TUNING | HELD_OUT | CONFIRM
 # The fairest test: these play the baseline itself with one fault.
 NEAR_BASELINE = [name for name in PRACTICE if name.startswith("leaky-")]
 # Beating these says little, because almost any change to the baseline wins more from them.
