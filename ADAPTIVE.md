@@ -345,3 +345,65 @@ A cost is what the attacker wins from the adapting bot, less what it wins from t
 Passing does not make the bot safe. The result must name the largest loss that the ranges leave
 possible. The attacker is not perfect either: it looks one action ahead, and it reads hands that the
 baseline plays alike as one. So a better attacker could win more.
+
+## Practice on the trial strategy
+
+Only a check that the pieces work, with known opponents, 12 sessions of 250 deals each (seed 98) and
+the settings chosen for the published strategy. All opponents with a fault play the
+published strategy, so both bots met the same ones, on the same cards. Commit 2362095, bb/100.
+
+| Average over | Published: fixed, adapting | Trial: fixed, adapting | Adapting on trial less adapting on published |
+| --- | --- | --- | --- |
+| 5 near-GTO | +83.1, +97.4 | +28.5, +79.7 | -17.7 ± 27.6 |
+| 4 of those, without `leaky-calls` | +66.6, +62.5 | -3.7, +1.4 | -61.1 ± 27.4 |
+| 3 simple (`calls-too-much`, `maniac`, `solid`) | +46.1, +121.8 | +44.5, +174.3 | +52.6 ± 39.2 |
+| all 8 | +69.2, +106.6 | +34.5, +115.2 | +8.6 ± 19.5 |
+
+Adapting works on the trial strategy, and gains more there (+80.7 ± 14.3 over not adapting, against
++37.3 ± 7.8 on published). But it starts lower, so the two adapting bots end up about even overall. The
+trial strategy is harder to attack, and yet wins much less from players who are near the published
+strategy.
+
+## Plan for run F: settings for the strongest strategy
+
+Written before any tuning. Nothing here changes the default strategy, which is Zachary's decision.
+
+**Which strategy.** The candidates are published and our own trained strategy, each with and without
+live solving. The strongest is the one that loses least to its best attack, using the results of the
+plans for training and for solving. If two cannot be told apart, both are tuned.
+
+**Tuning.** Solving takes about 1.6 seconds of one core per hand, so tuning uses the stored strategy
+without it. Each of these changes is tried alone with `--try`, against the opponents of the sets
+tuning, held-out, confirm and openings, without `random`, `always-calls` and `itself`:
+
+| Setting | Now | Tried |
+| --- | --- | --- |
+| cap | 0.8 | 0.6, 0.95 |
+| evidence_needed | 20 | 10, 40 |
+| worthwhile | 200 | 100, 400 |
+| behind_costs | 1.5 | 1.0, 2.0 |
+| trust_needed | 3 | 1.5, 6 |
+
+12 sessions of 300 deals each, seed 3001. A change is kept if its gain over the present settings,
+averaged with equal weight over the near-GTO group and the simple group, is above zero with 95%
+confidence, and the near-GTO group's own best estimate is not below zero. Of two values for one setting,
+the better is kept. With ten tries one could pass by luck, so the kept changes are played together on
+seed 3002 and dropped if the same rule fails. If nothing is kept, the settings stay and the run below
+tests them as they are.
+
+**Test.** The ten opponents of `--set retuned` have never been played. They and `itself` meet the
+baseline, adapting and candidate players, 40 sessions of 500 deals each, seed 2035. Pass marks for
+the settings that would be used:
+
+1. The average gain over the baseline, over the six leaky opponents, is above zero with 95% confidence.
+2. The same for the four with rules of their own.
+3. Against no opponent is the whole 95% range of the gain below -5 bb/100.
+4. Against `itself`, the range of the gain does not lie wholly below -1 bb/100.
+5. New settings also need an average gain over the present ones, over all ten, that is above zero with
+   95% confidence. Otherwise the present settings stay.
+
+**With solving.** If the strongest strategy uses solving, the final settings then play the same
+opponents with `--solve`, 10 sessions of 50 deals each, seed 2036. That is too few hands to show a small
+gain. It checks for a large loss: no group's whole 95% range may be below zero.
+
+**Misleading.** The attacks of run E are repeated on the final settings, with run E's marks.

@@ -38,7 +38,7 @@ from pokerbot.match import Result, play_hand, run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings, OpponentModel
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import (
-    CONFIRM, EASIEST, HELD_OUT, NEAR_BASELINE, OPENINGS, PRACTICE, TUNING)
+    CONFIRM, EASIEST, HELD_OUT, NEAR_BASELINE, OPENINGS, PRACTICE, RETUNED, TUNING)
 from pokerbot.public import HandRecord
 from pokerbot.strategy import GtoStrategy
 from pokerbot.table import Hand
@@ -275,13 +275,14 @@ def opponents_in(name: str) -> list[str]:
     """The opponents that `--set name` plays."""
     return list({"tuning": TUNING, "held-out": [*HELD_OUT, "itself"],
                  "confirm": [*CONFIRM, "itself"], "openings": [*OPENINGS, "itself"],
+                 "retuned": [*RETUNED, "itself"],
                  "all": PRACTICE}[name])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--set", choices=("tuning", "held-out", "confirm", "openings", "all"),
+    parser.add_argument("--set", choices=("tuning", "held-out", "confirm", "openings", "retuned", "all"),
                         default="tuning", help="all but tuning also play the baseline itself")
     parser.add_argument("--opponent", choices=PRACTICE, action="append",
                         help="play only this opponent; may be repeated")
