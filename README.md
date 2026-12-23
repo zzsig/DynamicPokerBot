@@ -1,8 +1,8 @@
 # DynamicPokerBot
 Creating a Poker Bot that changes play based on others' play. Plays heads-up no Limit Texas Hold'em.
 
-This is the first part: a bot that plays a fixed, near-GTO strategy in simulated hands. It does
-not adapt to its opponent yet, and it does not connect to any poker site.
+The bot starts from a fixed, near-GTO strategy and shifts its betting to the player it faces. You can
+play against it in your browser. It does not connect to any poker site.
 
 ## Set up
 
@@ -19,6 +19,41 @@ The last command downloads the strategy (4.6 GB), checks it and converts it for 
 Converting took about a minute on three processor cores. Files go in `data/`; set `POKERBOT_DATA` to
 keep them somewhere else. Afterwards you can delete the three `.gz.part` files in
 `data/release-v0.5.3/`, but keep the card tables next to them.
+
+### On a Mac with an M1 or newer
+
+Use Python 3.12. One of the libraries (`eval7`) has no ready-made version for newer Pythons on a Mac.
+8 GB of memory is enough. With [Homebrew](https://brew.sh) installed:
+
+```sh
+brew install python@3.12 git
+git clone https://github.com/zzsig/DynamicPokerBot.git
+cd DynamicPokerBot
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+python -m pokerbot.baseline
+python -m pokerbot.calibrate --workers 1
+python -m pokerbot.play
+```
+
+`--workers 1` keeps the third step in one process, because macOS does not reliably support the way
+the others are started. Next time only `source .venv/bin/activate` and the last line are needed.
+
+## Play against it
+
+```sh
+python -m pokerbot.calibrate   # once, a few minutes at most
+python -m pokerbot.play        # opens the table in your browser
+```
+
+You and the bot both start every hand with 10,000 chips and take turns on the button. The page shows
+your result, how you play compared with the bot's standard strategy, and how far the bot has
+moved its play because of you. After a hand you can look at the bot's cards and at how it changed its play for you.
+
+Only this computer can open the page. Finished hands are kept in `data/play/hands.jsonl`, so the bot
+still knows you the next time. **Start over** makes it forget you and keeps the old hands in a file
+next to it.
 
 ## Use
 
@@ -46,6 +81,7 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
+| `pokerbot/play.py`, `play.html` | The table for playing against the bot in a browser. |
 | `pokerbot/attack.py` | An attacker that knows the strategy, to measure how much the bot can lose. |
 
 The strategy has a row for 97 million situations, but not for all of them. When a row is missing or
