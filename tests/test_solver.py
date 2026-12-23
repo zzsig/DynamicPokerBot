@@ -1,5 +1,7 @@
 """The solver for one exact turn or river situation."""
 
+import ctypes
+import importlib.util
 from itertools import combinations
 from random import Random
 
@@ -101,6 +103,11 @@ def test_all_in_is_left_out_when_it_is_many_pots():
     root = build(1000, 0, sizes)  # 9,000 into 2,000 is 4.5 pots
     assert root.moves == (CALL_MOVE, 2000)
     assert root.children[1].moves == (FOLD_MOVE, CALL_MOVE, 9000)  # 7,000 more into 6,000
+    # Only the chips above the other player's bet count: 7,900 into 4,200 after a bet of 1,100.
+    sizes = Sizes((0.55,), (), 1, all_in_until=1.9)
+    after_bet = build(1000, 0, sizes).children[1]
+    assert after_bet.moves == (FOLD_MOVE, CALL_MOVE, 9000)
+    sizes = Sizes((1.0,), (1.0,), 2, all_in_until=4)
     assert build(1200, 0, sizes).moves == (CALL_MOVE, 2400, 8800)
 
 
@@ -262,17 +269,21 @@ def test_what_cannot_be_solved_is_refused():
         Solution(TURN, build(1000, 0, ONE_BET, ONE_BET), some_ranges(), 1).gain()
 
 
-def test_an_outdated_c_part_is_not_used():
-    assert solver._fits(solver._library)
-    assert not solver._fits(object())
+def test_a_missing_or_outdated_c_part_is_not_loaded(monkeypatch):
+    path = importlib.util.find_spec("pokerbot._solver").origin
+    assert solver.load_library(path) is not None
+    assert solver.load_library(None) is None
+    other = importlib.util.find_spec("numpy._core._multiarray_umath").origin
+    assert solver.load_library(other) is None  # it does not have our functions
 
-    def other_size():
-        return 8
+    class Changed(ctypes.Structure):
+        _fields_ = [*solver._Problem._fields_, ("new", ctypes.c_int64)]
 
-    assert not solver._fits(type("Old", (), {"solver_problem_size": other_size}))
+    monkeypatch.setattr(solver, "_Problem", Changed)
+    assert solver.load_library(path) is None
 
 
 def test_a_missing_c_part_is_explained(monkeypatch):
     monkeypatch.setattr("pokerbot.solver._library", None)
-    with pytest.raises(RuntimeError, match="C compiler"):
+    with pytest.raises(RuntimeError, match="pip install"):
         Solution(RIVER, build(1000, 0, ONE_BET), some_ranges(), 1)

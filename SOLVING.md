@@ -12,8 +12,10 @@
 - During the turn, the river is planned with fewer bets (0.75 pot and all in). When the river
   comes, it is solved again with all of them.
 - Solutions are not exact. With all hands equally likely on one test board, both players together
-  could still gain 1 to 2% of the pot on the turn when 100 to 300 chips each are in. That includes
-  the planned river play, which is solved again later.
+  could still gain 1 to 2% of the pot on the turn when 100 to 300 chips each are in, and up to 3%
+  in the middle sizes. That includes the planned river play, which is solved again later.
+- Leaving out very large all-ins costs almost nothing: on that board, going all in where the bot
+  had not planned for it was worth at most 0.1% of the pot (the reviewer's check).
 - Each street is solved on its own terms. Nothing guarantees that the opponent cannot do better on
   the river than the turn's solution expected ("unsafe" solving in the literature).
 - Before the turn, nothing changes. Mistakes there stay.

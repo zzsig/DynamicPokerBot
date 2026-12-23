@@ -1,7 +1,17 @@
 import gzip
+import importlib.util
 import io
 import json
+import os
+import re
+import runpy
+import ssl
+import subprocess
+import sys
 import tarfile
+from http.client import IncompleteRead
+from pathlib import Path
+from urllib.error import URLError
 
 import pytest
 
@@ -9,6 +19,20 @@ from conftest import write_model
 from pokerbot import baseline
 
 NAMES = ["check", "min"]
+# A made-up certificate that no server uses. Its key was thrown away.
+CERTIFICATE = """\
+-----BEGIN CERTIFICATE-----
+MIIBfjCCASWgAwIBAgIUVVE81tvnYZUbfrPBJAsCRH1+l54wCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJVGVzdCBvbmx5MCAXDTI2MTIyMzE5MzIzNloYDzIxMjYxMTI5
+MTkzMjM2WjAUMRIwEAYDVQQDDAlUZXN0IG9ubHkwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAARET8FnU+rswWxM4GfalISqtpT6HjSaVYKTiHNQDiKzheEecDE5oHTo
+0eLSgo4J08R8yfqlqdOBafTCh0Vz+ybAo1MwUTAdBgNVHQ4EFgQUYcCl3kN0qvDk
+xGxELfjLqSeYmmYwHwYDVR0jBBgwFoAUYcCl3kN0qvDkxGxELfjLqSeYmmYwDwYD
+VR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBFuvLEoUAbWXMzo30fzZ+m
+FMZ/49QZgYetLwCxMESBHQIgaJiZrts5mLohYI+Qkb8QeZ9S9VpJM6UUM74UUA0F
+sNs=
+-----END CERTIFICATE-----
+"""
 
 
 def row(key, values, total=1.0):
@@ -79,11 +103,18 @@ def test_split_files_read_as_one(tmp_path):
         assert stream.read() == b"some text\n" * 1000
 
 
-def test_damaged_download_is_refused(tmp_path):
-    name = "flop-k50.bin"
-    (tmp_path / name).write_bytes(b"damaged")
-    with pytest.raises(ValueError, match="does not match"):
-        baseline.fetch_asset(tmp_path, name)
+def test_running_again_repairs_a_download_that_was_cut_off(tmp_path, monkeypatch):
+    content = b"card table"
+    monkeypatch.setitem(baseline.SHA256, "x.bin", baseline.hashlib.sha256(content).hexdigest())
+    answers = [content[:4], content]
+    monkeypatch.setattr(baseline.urllib.request, "urlopen",
+                        lambda url, context: io.BytesIO(answers.pop(0)))
+    with pytest.raises(OSError, match="x.bin was cut off"):
+        baseline.fetch_asset(tmp_path, "x.bin")
+    assert not list(tmp_path.iterdir())
+    (tmp_path / "x.bin").write_bytes(content[:4])  # as an earlier version left it
+    baseline.fetch_asset(tmp_path, "x.bin")
+    assert [path.read_bytes() for path in tmp_path.iterdir()] == [content]
 
 
 def test_download_is_saved_and_checked(tmp_path, monkeypatch):
@@ -91,15 +122,98 @@ def test_download_is_saved_and_checked(tmp_path, monkeypatch):
     monkeypatch.setitem(baseline.SHA256, "x.bin", baseline.hashlib.sha256(content).hexdigest())
     asked = []
 
-    def fake_open(url):
+    def fake_open(url, context):
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
         asked.append(url)
         return io.BytesIO(content)
 
     monkeypatch.setattr(baseline.urllib.request, "urlopen", fake_open)
-    baseline.fetch_asset(tmp_path, "x.bin")
-    baseline.fetch_asset(tmp_path, "x.bin")  # already there, so it is not fetched again
+    progress = baseline._Progress()
+    baseline.fetch_asset(tmp_path, "x.bin", progress)
+    assert progress._bytes == len(content)
+    baseline.fetch_asset(tmp_path, "x.bin", progress)  # already there, so it is not fetched again
     assert (tmp_path / "x.bin").read_bytes() == content and len(asked) == 1
     assert asked[0].endswith("/releases/download/v0.5.3/x.bin")
+
+
+def trusted_certificates(monkeypatch, system_file):
+    """How many certificates a download trusts, on a Python that has none of its own."""
+    contexts = []
+    monkeypatch.setenv("SSL_CERT_FILE", "/nowhere")
+    monkeypatch.setenv("SSL_CERT_DIR", "/nowhere")
+    monkeypatch.setattr(baseline, "SYSTEM_CERTIFICATES", system_file)
+    monkeypatch.setattr(baseline.urllib.request, "urlopen",
+                        lambda url, context: contexts.append(context))
+    baseline._open("https://example.com")
+    (context,) = contexts
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    return context.cert_store_stats()["x509"]
+
+
+def test_the_systems_certificates_are_used(monkeypatch, tmp_path):
+    file = tmp_path / "cert.pem"
+    assert trusted_certificates(monkeypatch, file) == 0
+    file.write_text("damaged")
+    assert trusted_certificates(monkeypatch, file) == 0
+    file.write_text(CERTIFICATE)
+    assert trusted_certificates(monkeypatch, file) == 1
+
+
+@pytest.mark.parametrize("error, advice", [
+    (URLError(ssl.SSLCertVerificationError("verify failed")), "Install Certificates.command"),
+    (URLError("no network"), "no network.*\n?.*Run this command again"),
+    (IncompleteRead(b"half", 4), "IncompleteRead.*\n.*Run this command again"),
+    (OSError(28, "No space left on device"), "No space left"),
+    (ValueError("x.bin does not match. Delete it"), "x.bin does not match. Delete it"),
+])
+@pytest.mark.parametrize("options", [[], ["--code-only"]])
+def test_a_failed_download_says_what_to_do(monkeypatch, tmp_path, capsys, error, advice, options):
+    def fail(data):
+        raise error
+
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+    monkeypatch.setattr(baseline, "fetch_source", fail)
+    monkeypatch.setattr(sys, "argv", ["baseline", *options])
+    with pytest.raises(SystemExit) as stopped:
+        baseline.main()
+    assert stopped.value.code == 1
+    message = capsys.readouterr().err
+    assert re.search(advice, message) and "Traceback" not in message
+
+
+def test_progress_is_printed_at_every_step(capsys):
+    progress = baseline._Progress()
+    for _ in range(12):
+        progress.add(100_000_000)
+    assert capsys.readouterr().out == "  0.5 GB downloaded\n  1.0 GB downloaded\n"
+
+
+def run_module(name, *python_options, **environment):
+    folder = Path(__file__).resolve().parent.parent
+    return subprocess.run([sys.executable, *python_options, "-m", name], cwd=folder, text=True,
+                          capture_output=True, env={**os.environ, **environment})
+
+
+@pytest.mark.parametrize("name", ["pokerbot.baseline", "pokerbot.calibrate", "pokerbot.play"])
+def test_missing_libraries_are_explained(name):
+    done = run_module(name, "-S")  # without installed libraries, as outside the environment
+    assert done.returncode == 1
+    assert "source .venv/bin/activate" in done.stderr and "Traceback" not in done.stderr
+
+
+@pytest.mark.parametrize("missing", ["eval7", "numpy", "orjson"])
+def test_one_missing_library_is_enough_to_stop(monkeypatch, missing):
+    find = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name: None if name == missing else find(name))
+    with pytest.raises(SystemExit, match="libraries are missing"):
+        runpy.run_path(baseline.__file__.replace("baseline.py", "__init__.py"))
+
+
+def test_calibrating_before_the_download_is_explained(tmp_path):
+    done = run_module("pokerbot.calibrate", POKERBOT_DATA=str(tmp_path))
+    assert done.returncode == 1
+    assert "python -m pokerbot.baseline" in done.stderr and "Traceback" not in done.stderr
 
 
 def test_source_is_unpacked_once(tmp_path, monkeypatch):
@@ -109,7 +223,7 @@ def test_source_is_unpacked_once(tmp_path, monkeypatch):
         info.size = 2
         archive.addfile(info, io.BytesIO(b"#\n"))
     monkeypatch.setattr(baseline.urllib.request, "urlopen",
-                        lambda url: io.BytesIO(packed.getvalue()))
+                        lambda url, context: io.BytesIO(packed.getvalue()))
     with pytest.raises(ValueError, match="does not match"):
         baseline.fetch_source(tmp_path)
     assert not baseline.source_dir(tmp_path).exists()  # nothing that could be run by mistake
@@ -184,7 +298,7 @@ def test_prepare_builds_a_strategy_that_loads(project_code, tmp_path, monkeypatc
 
     fetched = []
     monkeypatch.setattr(baseline, "fetch_source", lambda data: fetched.append("code"))
-    monkeypatch.setattr(baseline, "fetch_asset", lambda folder, name: fetched.append(name))
+    monkeypatch.setattr(baseline, "fetch_asset", lambda folder, name, progress: fetched.append(name))
     monkeypatch.setattr(baseline, "MODEL_PARTS", ("model.gz",))
     monkeypatch.setattr(baseline, "ENTRIES", 2)
     monkeypatch.setattr(baseline, "STRENGTH_SAMPLES", 2000)
