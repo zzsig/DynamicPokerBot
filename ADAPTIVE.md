@@ -238,3 +238,38 @@ Pass marks:
 The claim that reading the opponent helps on near-GTO players needs more: an average gain over
 `average-model` above zero for the seven leaky opponents, and an average model that is not itself
 clearly worse than the baseline there. The leaky average is also shown without its best opponent.
+
+## Results of run C
+
+**All five pass marks were met.** Commit 49ef3d5, seed 2032, in bb/100. Each cell compares the same
+40,000 hands.
+
+| Opponent | Baseline | Adapting | Gain over baseline | Gain over average-model | Average-model over baseline |
+| --- | --- | --- | --- | --- | --- |
+| leaky-raises-calls | +11.7 | +14.0 | +2.3 ± 4.7 | +10.3 ± 9.4 | -8.0 ± 9.4 |
+| leaky-raises-folds | +89.4 | +102.0 | +12.6 ± 12.4 | +30.3 ± 13.7 | -17.7 ± 9.4 |
+| leaky-raises-late | +6.5 | +6.8 | +0.4 ± 3.1 | +1.7 ± 7.8 | -1.3 ± 7.9 |
+| leaky-calls-a-little | +52.8 | +63.9 | +11.1 ± 9.9 | +14.6 ± 12.3 | -3.6 ± 9.6 |
+| leaky-folds-a-little | +35.3 | +33.0 | -2.3 ± 3.9 | +0.1 ± 7.6 | -2.4 ± 8.2 |
+| leaky-slows-down | +1.1 | +3.7 | +2.5 ± 6.6 | +2.4 ± 7.2 | +0.1 ± 5.6 |
+| leaky-switches | +71.4 | +86.7 | +15.3 ± 11.3 | +23.1 ± 13.3 | -7.9 ± 12.9 |
+| bets-big | +24.5 | +45.3 | +20.8 ± 8.8 | +11.8 ± 8.6 | +9.1 ± 3.9 |
+| bets-small | +1.5 | +86.8 | +85.3 ± 13.5 | +62.9 ± 12.9 | +22.4 ± 9.1 |
+| gambler | +111.9 | +276.3 | +164.4 ± 18.1 | +116.6 ± 18.7 | +47.8 ± 10.2 |
+| careful | -8.5 | +27.8 | +36.2 ± 5.7 | +27.5 ± 5.5 | +8.8 ± 4.1 |
+| itself | -6.2 | -5.8 | +0.3 ± 3.4 | -2.8 ± 7.6 | +3.1 ± 8.0 |
+
+| Average | Gain over baseline | Gain over average-model | Average-model over baseline |
+| --- | --- | --- | --- |
+| **7 leaky opponents** | +6.0 ± 3.9 | +11.8 ± 6.5 | -5.8 ± 6.8 |
+| 6 of those, without the best, `leaky-switches` | +4.4 ± 3.6 | +9.9 ± 6.5 | -5.5 ± 6.5 |
+| 4 scripted | +76.7 ± 6.2 | +54.7 ± 6.2 | +22.0 ± 3.6 |
+| all 11 | +31.7 ± 3.2 | +27.4 ± 4.0 | +4.3 ± 4.3 |
+
+- **The fault:** none of the three opponents that raise too much beats the adapting bot by more than
+  the baseline does, by the best estimates: +2.3 ± 4.7, +12.6 ± 12.4 and +0.4 ± 3.1. That rules out
+  a loss as large as the old one. It does not rule out a loss of a few bb/100.
+- **Near-GTO players:** the gain is real but small. Without the best opponent it is +4.4 ± 3.6.
+- **Reading the opponent:** the bot also beats the average model on the leaky opponents, and that
+  model is not clearly worse than the baseline there. So the condition set before the run is met.
+- **Simple players:** nearly all of the large gains still come from opponents with rules of their own.
