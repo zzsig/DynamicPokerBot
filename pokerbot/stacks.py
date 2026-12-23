@@ -25,7 +25,7 @@ from pokerbot.table import BIG_BLIND, CALL, FOLD, STACK, Action, BoardDealt, Vie
 @dataclass(frozen=True, slots=True)
 class Settings:
     push_fold: int = 10 * BIG_BLIND  # the largest stack that only goes all in or folds
-    commit: float = 0.5  # a bet that puts in at least this share of the stack becomes all in
+    commit: float = 0.4  # a bet that puts in at least this share of the stack becomes all in
 
 
 @dataclass(frozen=True, slots=True)

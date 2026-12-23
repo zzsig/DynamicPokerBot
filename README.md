@@ -92,6 +92,8 @@ python -m pokerbot attack                    # measure how much the bot can lose
 python -m pokerbot.calibrate                 # once, before using --adapt
 python -m pokerbot match --adapt             # play every opponent with the adapting bot
 python -m pokerbot attack --adapt            # try to mislead the adapting bot, then attack it
+python -m pokerbot attack --stack 20         # the same with 20 big blinds each
+python -m pokerbot.games                     # play whole games until one player has all the chips
 python -m pytest                             # run the tests
 ```
 
@@ -99,8 +101,17 @@ python -m pytest                             # run the tests
 
 ## The game
 
-Two players, blinds of 50 and 100, no ante and no rake. Both start every hand with 10,000 chips
-(100 big blinds), because the strategy was made for exactly that.
+Two players, blinds of 50 and 100 that never rise, no ante and no rake.
+
+On the page for playing the bot, chips carry over from hand to hand, and a game ends when one player
+has them all. You choose what each player starts with, up to 200 big blinds together. That keeps every
+hand at 100 big blinds or less, because only as many chips as the shorter stack can be lost in a hand,
+and the bot has no strategy for more than 100.
+
+The strategy was made for exactly 100 big blinds each. With less at stake the bot goes all in or folds
+when stacks are very short, and otherwise fits its usual play to the smaller stack. That is a stopgap:
+`MEASUREMENTS.md` says how good it is. The commands for measuring the bot start every hand with 100 big
+blinds unless you add `--stack`.
 
 ## How it works
 
@@ -108,6 +119,9 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | --- | --- |
 | `pokerbot/table.py` | Runs a hand and enforces the rules. Bots only see a `View` of it. |
 | `pokerbot/strategy.py` | Turns a `View` into a probability for each action. |
+| `pokerbot/stacks.py` | Lets the strategy play stacks below 100 big blinds. |
+| `pokerbot/pushfold.py`, `allin.npy` | Solves all in or fold for very short stacks. |
+| `pokerbot/games.py` | Plays whole games, in which chips carry over. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
