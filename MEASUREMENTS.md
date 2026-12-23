@@ -2,7 +2,7 @@
 
 bb/100 means big blinds won per 100 hands. Every result is reported, good or bad.
 
-Two things have changed since these runs. The `strong` and `call` settings of `--thin-raises` were
+Two things have changed since the first two rounds. The `strong` and `call` settings of `--thin-raises` were
 removed, so repeating their runs needs commit 52d04b4. And all-ins with one or two cards to come are
 now averaged over every possible board instead of 500 random ones, which moves results for the same
 seed by a little, but not on average.
@@ -118,3 +118,62 @@ One caution about the rule itself: what the bot can lose is at least what the *b
 is the attack from the turn, where `strong` did slightly better than `keep` (280 against 309). So these
 runs do not show that `keep` is safer overall. `strong` did better in most matches, but it is easier
 for some attacks to read, probably because it no longer bluffs when it raises in those spots.
+
+## Shorter stacks and whole games
+
+These ran on commit 5149ff8 with seed 2051. The raw results are in the project's shared folder
+`stack-measurements`, with the commands in `run.sh`.
+
+**The bot can play every stack from 1 to 100 big blinds, but above 10 and below 100 it uses a
+stopgap.** The strategy never trained for those stacks. With 25 or 50 big blinds each, the bot clearly
+loses to `solid`, to `bets-small` at 25 and to `traps` at 50. In whole games it did better than even
+against 11 of 12 scripted opponents, and it was too close to call against `bets-big`.
+
+| Opponent | 10 bb each | 25 bb each | 50 bb each | Games won | Half of the games within |
+| --- | --- | --- | --- | --- | --- |
+| always-all-in | +33.4 ± 2.1 | +21.1 ± 5.2 | +58.3 ± 9.1 | 63.5% ± 6.6 | 9 |
+| random | +52.3 ± 3.1 | +140.4 ± 9.7 | +173.7 ± 16.9 | 78.0% ± 4.4 | 18 |
+| always-calls | +63.4 ± 5.2 | +176.5 ± 12.3 | +291.0 ± 20.8 | 83.5% ± 5.2 | 9 |
+| calls-too-much | -3.2 ± 3.6 | -7.1 ± 8.8 | -8.6 ± 14.0 | 66.5% ± 7.3 | 30 |
+| folds-too-much | +34.7 ± 1.3 | +34.7 ± 2.8 | +28.1 ± 4.7 | 91.0% ± 3.7 | 221 |
+| tight-aggressive | +13.9 ± 2.0 | +13.1 ± 4.5 | +4.3 ± 7.7 | 65.0% ± 6.8 | 57 |
+| bets-often | +32.8 ± 2.6 | +33.2 ± 5.3 | +30.2 ± 7.9 | 70.0% ± 5.3 | 114 |
+| traps | -0.1 ± 2.8 | -5.5 ± 6.7 | **-10.8 ± 9.9** | 67.5% ± 5.2 | 68 |
+| bets-big | +14.0 ± 2.1 | +16.5 ± 5.2 | +15.6 ± 8.4 | 55.5% ± 6.5 | 46 |
+| bets-small | -0.7 ± 2.3 | **-7.0 ± 6.3** | +1.0 ± 11.4 | 56.5% ± 6.1 | 18 |
+| solid | +0.1 ± 2.5 | **-9.3 ± 6.4** | **-18.1 ± 11.1** | 57.5% ± 7.2 | 23 |
+| maniac | -2.2 ± 2.5 | -0.5 ± 7.4 | +50.1 ± 13.4 | 59.5% ± 6.9 | 12 |
+| itself | +0.0 ± 0.1 | +1.5 ± 5.9 | +3.6 ± 10.7 | 50.0% ± 6.9 | 23 |
+| the published original | +0.0 ± 0.1 | +15.8 ± 6.4 | +33.0 ± 11.6 |  |  |
+
+The first three columns are bb/100 over 20,000 hands without adapting. Bold means that the bot clearly
+loses. The whole games start with 100 big blinds each and use the adapting bot, in 40 sessions of 5
+games. The last column is in hands. An equally good player would win 50%.
+
+In those games 64 to 84% of the hands were played with more than 50 big blinds at stake, depending
+on the opponent. At most 8% were played with 10 or fewer.
+
+An attacker that knows the strategy wins this much, over 2,000 hands each:
+
+| Stack | Attacking from before the flop | Attacking from the turn |
+| --- | --- | --- |
+| 5 bb | +4.2 ± 4.6 | |
+| 10 bb | +25.5 ± 7.5 | |
+| 20 bb | +49.4 ± 15.6 | +61.1 ± 23.1 |
+| 35 bb | +27.0 ± 24.3 | +133.1 ± 34.0 |
+| 50 bb | +31.4 ± 30.3 | +184.5 ± 41.6 |
+
+At 100 big blinds the attack from the turn wins 309 ± 24. So the weakness of the strategy itself is
+still there with shorter stacks, but less can be lost to it.
+
+### How the settings were chosen
+
+On seed 7, all in or fold was better than the fitted strategy at 3 and 6 big blinds (by 12.8 ± 0.6 and
+10.8 ± 1.1) and at 10 (3.7 ± 1.7), and made no clear difference at 15 and 20. Turning a bet into an
+all-in at 40% of the stack did better than at 70% below 15 big blinds and was not clearly different
+from 25%. A first run on seed 2050 then showed a loss of 6.4 ± 5.0 to `always-all-in` at 25 big blinds.
+So the big blind now answers an all-in with the solved range at any stack below 100. On the new hands
+above, the bot wins 21.1 ± 5.2 there.
+
+That the bot learns and adapts only with at least 50 big blinds at stake is a judgement. Other limits
+were not tested.
