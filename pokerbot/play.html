@@ -296,7 +296,7 @@ function drawPanels() {
     $(id + "total").textContent = signed(results.reduce((a, b) => a + b, 0));
     $(id + "rate").textContent = rate ? `${signed(Math.round(rate.rate))} big blinds per 100 hands, give or take ${chips(Math.round(rate.margin))}` : "";
   }
-  $("verdict").textContent = verdict(hands, state.adjusted_rate);
+  $("verdict").textContent = verdictText(hands, state.verdict, state.adjusted_rate);
   drawChart();
 
   const {trust, model, hands: seen, resets, moved, decisions} = state.read;
@@ -341,14 +341,19 @@ function svg(tag, attributes, text = "") {
   return node;
 }
 
-// Who is really winning, as far as the result without board luck can tell.
-function verdict(hands, rate) {
+// Who is really winning, as far as the result without board luck can tell. The server decides.
+function verdictText(hands, verdict, rate) {
   if (!hands) return "A big blind is 100 chips. Both of you start every hand with 10,000.";
   if (!rate) return `After ${hands} ${hands === 1 ? "hand" : "hands"} it is too early to tell who is winning. The first estimate comes after 30.`;
   const low = signed(Math.round(rate.rate - rate.margin)), high = signed(Math.round(rate.rate + rate.margin));
   const range = `judging without board luck, your real rate is probably between ${low} and ${high} big blinds per 100 hands.`;
-  if (Math.abs(rate.rate) <= rate.margin) return `Too close to call: ${range}`;
-  return `You are most likely ${rate.rate > 0 ? "winning" : "losing"}: ${range}`;
+  return {
+    close: "Too close to call",
+    ahead: "You seem to be winning, but this can still flip",
+    behind: "You seem to be losing, but this can still flip",
+    winning: "You are most likely winning",
+    losing: "You are most likely losing",
+  }[verdict] + `: ${range}`;
 }
 
 let plot = null;  // where the hands are on the chart, for the pointer

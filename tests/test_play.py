@@ -286,6 +286,39 @@ def test_the_rate_needs_some_hands():
     assert result["margin"] == pytest.approx(1.96 * np.std([100, -50] * 50, ddof=1) / 10)
 
 
+@pytest.mark.parametrize("mean, hands, expected", [
+    # Every other hand is 100 chips above or below the mean, so the margin is close to
+    # 196 / sqrt(hands): 19.6 chips over 100 hands, and 36 over 30.
+    (1000, 28, None), (0, 100, "close"), (19, 100, "close"), (21, 100, "ahead"),
+    (29, 100, "ahead"), (31, 100, "winning"), (-21, 100, "behind"), (-31, 100, "losing"),
+    (1000, 30, "ahead"), (1000, 98, "ahead"), (-1000, 98, "behind"),
+])
+def test_a_winner_is_only_named_on_strong_evidence(mean, hands, expected):
+    assert play.verdict([mean + 100, mean - 100] * (hands // 2)) == expected
+
+
+def test_equal_players_are_rarely_given_a_winner():
+    """The page is read after every hand, so every hand is a chance to be wrong."""
+    rng, named, left_out = Random(6), 0, 0
+    for _ in range(100):
+        results = [rng.choice((-1, 1)) * rng.choice((50, 100, 300, 1000)) for _ in range(300)]
+        seen = {play.verdict(results[:hands]) for hands in range(30, 301, 3)}
+        named += bool(seen & {"winning", "losing"})
+        left_out += bool(seen - {"close"})
+    assert left_out > 10 and named <= 5
+
+
+def test_the_verdict_judges_the_adjusted_result(game):
+    game.results, game.adjusted = [1000, 900] * 60, [-1000, -900] * 60
+    assert game.state()["verdict"] == "losing"
+
+
+def test_the_page_has_words_for_every_verdict():
+    page = play.PAGE.read_text()
+    for name in ("close", "ahead", "behind", "winning", "losing"):
+        assert f'    {name}: "' in page
+
+
 def test_only_the_last_hands_are_listed(game):
     while len(game.results) < play.RECENT_HANDS + 3:
         play_on(game, Random(1), (1, 0, 0))
@@ -309,11 +342,11 @@ def test_the_adjusted_result_leaves_out_the_board_cards_luck(game):
 def test_the_adjusted_result_says_nothing_during_a_hand(game):
     """It uses the bot's cards, so it may only change once the hand is over."""
     rng = Random(9)
-    before = {"adjusted": [], "adjusted_rate": None}
+    before = {"adjusted": [], "adjusted_rate": None, "verdict": None}
     for number in range(1, 41):
         while not game.hand.finished:
             state = game.state()
-            for part in ("adjusted", "adjusted_rate"):
+            for part in ("adjusted", "adjusted_rate", "verdict"):
                 assert state[part] == before[part]
             view = game.hand.view()
             act(game, "fold" if view.to_call and rng.random() < 0.2 else view.passive.kind)
