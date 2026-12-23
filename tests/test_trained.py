@@ -11,9 +11,10 @@ from pokerbot import trained
 from pokerbot.attack import Attacker, measure
 from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.match import play_match
-from pokerbot.opponents import OPPONENTS, GtoBot
+from pokerbot.opponents import OPPONENTS, GtoBot, strength
+from pokerbot.strategy import rule_action
 from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
-from pokerbot.trained import CARD, TrainedStrategy, hand_number, read_raise, river_margins
+from pokerbot.trained import CARD, TrainedStrategy, hand_number, read_raise, margins
 
 GROUPS = 5  # groups per street in the made-up training
 
@@ -153,7 +154,7 @@ def test_renaming_suits_changes_nothing(folder):
                        for s in trained.SUIT_ORDERS)
 
 
-def test_river_margins_count_wins_minus_losses():
+def test_margins_count_wins_minus_losses():
     rng = Random(4)
     for _ in range(3):
         cards = rng.sample(DECK, 7)
@@ -161,20 +162,38 @@ def test_river_margins_count_wins_minus_losses():
         rest = [card for card in DECK if card not in cards]
         expected = sum(compare(hole, other, board) for other in combinations(rest, 2))
         high, low = sorted((CARD[card] for card in hole), reverse=True)
-        margins = river_margins(board)
-        assert margins[high, low] == expected
-        assert len(margins) == 1081
+        found = margins(board)
+        assert found[high, low] == expected
+        assert len(found) == 1081
+
+
+@pytest.mark.parametrize("size", [3, 4, 5])
+def test_strength_is_the_share_of_random_hands_behind(strategy, size):
+    cards = Random(5).sample(DECK, 2 + size)
+    hole, board = tuple(cards[:2]), tuple(cards[2:])
+    assert strategy.card_group(hole, board).strength == pytest.approx(strength(hole, board))
 
 
 def test_card_groups_come_from_the_right_file(strategy, folder):
     preflop, flop, turn = (np.fromfile(folder / name, dtype=dtype)
                            for name, dtype in zip(trained.GROUPS, ("<u2", "<i4", "<u2")))
-    assert strategy.card_group(("9d", "Ac"), ()) == preflop[hand_number((CARD["Ac"], CARD["9d"]))]
-    assert strategy.card_group(("9d", "Ac"), ("6d", "5h", "4h")) == flop[82 * 1176 + 1106]
-    assert strategy.card_group(("9d", "Ac"), ("4h", "6d", "5h", "Kc")) == turn[2942 * 1128 + 1060]
+
+    def number(hole, board):
+        return strategy.card_group(tuple(hole.split()), tuple(board.split())).number
+
+    assert number("9d Ac", "") == preflop[hand_number((CARD["Ac"], CARD["9d"]))]
+    assert number("9d Ac", "6d 5h 4h") == flop[82 * 1176 + 1106]
+    assert number("9d Ac", "4h 6d 5h Kc") == turn[2942 * 1128 + 1060]
     # Nothing beats a royal flush, so its margin is the largest one.
-    royal = strategy.card_group(("As", "Ks"), ("2c", "Qs", "Js", "Ts", "3d"))
-    assert royal == (990 + 990) % GROUPS
+    assert number("As Ks", "2c Qs Js Ts 3d") == (990 + 990) % GROUPS
+
+
+def test_a_strength_missing_from_the_river_table_is_reported(folder):
+    strategy = TrainedStrategy(folder)
+    strategy._river_groups = strategy._river_groups.copy()
+    strategy._river_groups[-1] = -1
+    with pytest.raises(ValueError, match="margin of 990"):
+        strategy.card_group(("As", "Ks"), ("2c", "Qs", "Js", "Ts", "3d"))
 
 
 # Betting.
@@ -204,15 +223,16 @@ def test_trained_betting_is_followed_exactly(strategy, trainer):
             spot = strategy.spot(view)
             group = strategy.card_group(view.hole, view.board)
             decision = strategy.decide(view)
-            totals = trainer.rows[line][group]
+            totals = trainer.rows[line][group.number]
             assert spot.source == "exact" and len(set(spot.actions)) == len(totals)
             assert decision.actions == spot.actions
             if totals.sum():
                 assert decision.source == "exact"
                 assert decision.probabilities == pytest.approx(totals / totals.sum())
             else:
-                assert decision.source == "untrained"
-                assert decision.probability(view.passive) == 1
+                assert decision.source == "rule"
+                expected = rule_action(view, spot.actions, group.strength)
+                assert decision.probability(expected) == 1
             seen.add((view.street, view.seat == view.button, decision.source))
             hand.act(rng.choice([a for a in spot.actions if a.kind != "fold"]))
     assert len(seen) == 16
@@ -227,59 +247,143 @@ def test_actions_are_in_chips_for_the_street(strategy):
         CHECK, Action("raise", 300), Action("raise", 600), Action("raise", 9_700))
 
 
-@pytest.mark.parametrize("raised_to, trained_level", [
-    (150, 4),  # smaller than every trained size
-    (200, 4), (300, 6),
-    # Between half the pot and the pot, sizes up to 5/7 of the pot count as half the pot.
-    (242, 4), (243, 6),
-    # Between the pot and all in (49.5 pots), the change is at 2.85 pots.
-    (669, 6), (670, 200), (9_999, 200), (10_000, 200),
+def readings_of(spot):
+    return [(reading.node.level, round(reading.share, 4), reading.never_folds)
+            for reading in spot.readings]
+
+
+# Pot shares count the call first: 100 to call into 200 makes a raise to 200 half the pot. The
+# trained sizes are half the pot, the pot, and all in, which is 49.5 pots here.
+@pytest.mark.parametrize("raised_to, expected", [
+    (200, [(4, 1, False)]),
+    (300, [(6, 1, False)]),
+    (10_000, [(200, 1, False)]),
+    (240, [(4, 0.5294, False), (6, 0.4706, False)]),  # 0.3 * 1.5 / (0.5 * 1.7)
+    (299, [(4, 0.0075, False), (6, 0.9925, False)]),
+    (700, [(6, 0.4794, False), (200, 0.5206, False)]),  # 46.5 * 2 / (48.5 * 4)
+    (150, [(4, 0.4, True), (4, 0.6, False)]),  # 0.25 / (0.5 * 1.25)
 ])
-def test_other_sizes_are_read_as_the_nearest_trained_one(strategy, raised_to, trained_level):
-    assert read_raise(strategy.root, 100, raised_to).level == trained_level
+def test_other_sizes_are_a_mix_of_the_nearest_trained_ones(strategy, raised_to, expected):
+    found = read_raise(strategy.root, 100, raised_to)
+    assert [(node.level, round(share, 4), flag) for node, share, flag in found] == expected
     if raised_to >= 200:
         spot = strategy.spot(play([raised_to]).view())
-        assert spot.node.level == trained_level
-        assert spot.source == ("exact" if raised_to in (200, 300, 10_000) else "translated")
+        assert readings_of(spot) == expected
+        assert spot.source == ("exact" if len(expected) == 1 else "translated")
 
 
-def test_our_raises_fit_the_real_pot(strategy):
-    spot = strategy.spot(play([240]).view())  # read as 200
-    assert spot.node.level == 4
+def test_decisions_mix_the_trained_rows(strategy, trainer):
+    view = play([240]).view()
+    spot = strategy.spot(view)
+    # Actions of both trained rows, in chips that fit the real pot. All in is in both.
     assert spot.actions == (CALL, FOLD, Action("raise", 480), Action("raise", 720),
                             Action("raise", 10_000))
-    # The next street goes on from the trained line, with bets that fit the real pot.
-    spot = strategy.spot(play([240, "-"]).view())
-    assert (spot.node.street, spot.node.level) == ("flop", 4)
+    decision = strategy.decide_for(spot, trained.CardGroup(3, 0.5))
+    rows = [trainer.rows[line][3] / trainer.rows[line][3].sum() for line in ("r4", "r6")]
+    share = 0.3 * 1.5 / (0.5 * 1.7)
+    assert decision.probabilities == pytest.approx(share * rows[0] + (1 - share) * rows[1])
+    assert decision.source == "translated"
+
+
+def test_an_untrained_row_leaves_the_decision_to_the_other_one(trainer, folder):
+    strategy = TrainedStrategy(folder)
+    sums = strategy._sums["preflop", 0] = np.array(strategy._sums["preflop", 0])
+    node = strategy.root.raises[0]
+    sums[node.start * GROUPS + 3 * 5:][:5] = 0
+    spot = strategy.spot(play([240]).view())
+    row = trainer.rows["r6"][3]
+    decision = strategy.decide_for(spot, trained.CardGroup(3, 0.5))
+    assert decision.probabilities == pytest.approx(row / row.sum())
+
+
+def test_small_raises_make_us_fold_less(strategy, trainer):
+    # The smallest trained bet is half the pot. This one is 100 into 600.
+    spot = strategy.spot(deal_after([300, "-", 100]))
+    row = trainer.rows["r6c/r12"][3]
+    share = (0.5 - 1 / 6) / (0.5 * (1 + 1 / 6))
+    decision = strategy.decide_for(spot, trained.CardGroup(3, 0.5))
+    assert decision.probability(FOLD) == pytest.approx((1 - share) * row[1] / row.sum())
+    assert decision.probability(CALL) == pytest.approx((row[0] + share * row[1]) / row.sum())
+
+
+def deal_after(actions):
+    return play(actions).view()
+
+
+def test_later_streets_go_on_from_every_reading(strategy):
+    spot = strategy.spot(deal_after([240, "-"]))
+    assert readings_of(spot) == [(4, 0.5294, False), (6, 0.4706, False)]
+    assert {reading.node.street for reading in spot.readings} == {"flop"}
     assert spot.actions == (CHECK, Action("raise", 240), Action("raise", 480),
                             Action("raise", 9_760))
 
 
-def test_too_many_raises_are_read_as_one_bet(strategy, trainer):
-    # Two raises are trained. The third comes from the big blind, who can only raise after a
-    # call: the line is a call and one large raise.
-    hand = play([200, 400, 800, 1_600])
-    spot = strategy.spot(hand.view())
+def test_the_shares_of_two_raises_multiply(strategy):
+    # The second raise, from 240 to 600, is 3/4 of the pot: 3/7 half the pot and 4/7 the pot.
+    first = 0.3 * 1.5 / (0.5 * 1.7)
+    spot = strategy.spot(deal_after([240, 600]))
+    assert [reading.node.level for reading in spot.readings] == [8, 12, 12, 18]
+    assert [reading.share for reading in spot.readings] == pytest.approx(
+        [first * 3 / 7, first * 4 / 7, (1 - first) * 3 / 7, (1 - first) * 4 / 7])
+
+
+def test_readings_that_are_all_in_are_dropped_when_play_goes_on(strategy):
+    # 700 is read as 300 or as all in. After a call, only the first can have a flop.
+    spot = strategy.spot(deal_after([700, "-"]))
+    assert readings_of(spot) == [(6, 1, False)]
+    assert spot.source == "translated"
+
+
+@pytest.mark.parametrize("first", [200, 240])
+def test_too_many_raises_are_read_as_one_bet(strategy, first):
+    # Two raises are trained. The third is the button's, so it stands for an opening raise. From
+    # 100 to 900 is 4 pots.
+    spot = strategy.spot(deal_after([first, 480, 900]))
+    share = round((49.5 - 4) * 2 / (48.5 * 5), 4)
+    assert readings_of(spot) == [(6, share, False), (200, round(1 - share, 4), False)]
     assert spot.source == "shortened"
-    assert spot.node.player == 1 and spot.node.level == 200
-    assert spot.actions == (CALL, FOLD)
-    hand = play([200, 400, 600])  # from the button, it is a single opening raise
-    spot = strategy.spot(hand.view())
-    assert spot.source == "shortened" and spot.node.player == 0
+    assert {reading.node.player for reading in spot.readings} == {0}
+    # The fourth is then the second raise of the shorter betting: 7/18 of the pot.
+    spot = strategy.spot(deal_after([first, 480, 900, 1_600]))
+    assert readings_of(spot) == [(12, 0.16, True), (12, 0.84, False)]
+    assert spot.source == "shortened"
+    assert {reading.node.player for reading in spot.readings} == {1}
 
 
-def test_play_goes_on_after_a_bet_that_was_read_as_all_in(strategy, trainer):
-    hand = play([2_000, "-"])
+def test_an_extra_raise_by_the_second_player_follows_a_check(strategy):
+    spot = strategy.spot(deal_after(["-", "-", "-", 200, 400, 600]))
+    assert spot.source == "shortened"
+    # The first player checked, and now faces one bet of 3 pots. All in is 49.5 pots.
+    assert {(r.node.player, r.node.level) for r in spot.readings} == {(0, 6), (0, 200)}
+
+
+def test_too_many_raises_are_measured_from_the_real_pot(strategy):
+    # Each player has 240 in at the start of the flop, and 480 more goes in: one pot. The two
+    # trained flops start from 200 and 300, where the same chips would be other pot shares.
+    spot = strategy.spot(deal_after([240, "-", 160, 320, 480]))
+    assert spot.source == "shortened"
+    assert [(r.node.level, r.never_folds) for r in spot.readings] == [(12, False), (18, False)]
+
+
+def test_play_goes_on_after_a_bet_that_was_read_as_all_in(strategy):
+    # The trained game has no raise between 300 and all in here, so close to all in the reading
+    # that goes on has almost no share, but it is the only one left.
+    spot = strategy.spot(deal_after([9_000, "-"]))
+    assert readings_of(spot) == [(6, 1, False)]
+    # A raise after a trained size close to the limit can only be all in.
+    hand = play([300, 900, "-"])
+    hand.act(Action("raise", 1_800))
+    hand.act(CALL)
+    hand.act(Action("raise", 6_000))
+    hand.act(CALL)
     spot = strategy.spot(hand.view())
-    # The trained flops start with 2, 4, 6, 8, 12, 18 ... small blinds from each player.
-    starts = strategy._starts["flop"]
-    closest = min({node.level for node in starts}, key=lambda level: abs(np.log(level / 40)))
-    assert spot.node.level == closest and spot.source == "translated"
-    same = [node for node in starts if node.level == closest]
-    totals = {node: strategy._sums["flop", 0][node.start * GROUPS:(node.start + len(
-        node.branches)) * GROUPS].sum() for node in same}
-    assert totals[spot.node] == max(totals.values())
-    assert strategy.decide(hand.view()).actions[0] == CHECK
+    assert spot.source == "jumped" and len(spot.readings) == 1
+    level = spot.readings[0].node.level
+    starts = strategy._starts["river"]
+    closest = min({node.level for node in starts}, key=lambda n: abs(np.log(n * 50 / 8_700)))
+    assert level == closest
+    totals = {node: strategy._training(node) for node in starts if node.level == closest}
+    assert totals[spot.readings[0].node] == max(totals.values())
 
 
 def test_raises_become_calls_when_nobody_can_raise(strategy):
@@ -317,6 +421,14 @@ def test_decide_all_matches_decide(strategy):
             spot = strategy.spot(view)
             row = strategy.decide_for(spot, strategy.card_group(hole, view.board))
             assert tuple(table[i]) == row.probabilities
+
+
+def test_a_negative_total_is_reported(folder):
+    strategy = TrainedStrategy(folder)
+    sums = strategy._sums["preflop", 1] = np.array(strategy._sums["preflop", 1])
+    sums[:] = -1
+    with pytest.raises(ValueError, match="too large"):
+        strategy.decide(deal().view())
 
 
 def test_only_public_actions_and_own_cards_matter(strategy):
@@ -391,10 +503,14 @@ def test_prepare_finds_the_group_of_each_strength(tmp_path):
     numbers, raw = {}, []
     boards = [board for board, _ in zip(trained.different_boards("river"), range(25))]
     for board in boards:
-        margins = river_margins(tuple(DECK[card] for card in board))
-        by_number = {hand_number(hole, board): margin for hole, margin in margins.items()}
+        found = margins(tuple(DECK[card] for card in board))
+        by_number = {hand_number(hole, board): margin for hole, margin in found.items()}
         raw += [numbers.setdefault(by_number[i], len(numbers)) for i in range(1081)]
     np.array(raw, dtype="<u2").tofile(tmp_path / trained.RIVER_GROUPS_RAW)
     trained.prepare(tmp_path)
     table = np.load(tmp_path / trained.RIVER_GROUPS)
     assert {margin - 990: group for margin, group in enumerate(table) if group >= 0} == numbers
+    raw[-1] = max(raw) + 1  # the last hand's strength now has two groups
+    np.array(raw, dtype="<u2").tofile(tmp_path / trained.RIVER_GROUPS_RAW)
+    with pytest.raises(ValueError, match="same strength"):
+        trained.prepare(tmp_path)

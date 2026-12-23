@@ -9,9 +9,12 @@ The trained game is smaller than the real one in two ways:
 - Cards. Before the flop and on the flop every different hand has its own row. On the turn and
   river, hands share a row when they are equally strong against a random hand. For the turn that
   means the middle result over all river cards.
-- Bets. Only a few raise sizes exist, and only a few raises per street. Another size is read as
-  one of the two nearest trained sizes, chosen with the pseudo-harmonic mapping (Ganzfried and
-  Sandholm, 2013, https://www.cs.cmu.edu/~sandholm/reverse%20mapping.ijcai13.pdf).
+- Bets. Only a few raise sizes exist, and only a few raises per street. A size in between is read
+  as a mix of the two nearest trained sizes, with shares from the pseudo-harmonic mapping
+  (Ganzfried and Sandholm, 2013,
+  https://www.cs.cmu.edu/~sandholm/reverse%20mapping.ijcai13.pdf). They pick one size at random
+  and stay with it for the hand. Here every decision averages over both, so the probabilities
+  that `decide_for` returns are exactly the ones played.
 
 `python -m pokerbot.trained FOLDER` prepares a training folder. It needs the trainer's large
 file of river groups once, and writes the small table that replaces it.
@@ -30,7 +33,8 @@ import numpy as np
 
 from pokerbot.baseline import file_sha256
 from pokerbot.cards import COMBOS, DECK, EVAL7
-from pokerbot.strategy import Decision
+from pokerbot.opponents import strength
+from pokerbot.strategy import Decision, rule_action
 from pokerbot.table import (
     BIG_BLIND, FOLD, SMALL_BLIND, STACK, STREETS, Action, PlayerActed, View,
 )
@@ -110,8 +114,11 @@ def hand_number(hole, board=()) -> int:
 
 
 @lru_cache(maxsize=256)
-def river_margins(board: tuple[str, ...]) -> dict[tuple[int, int], int]:
-    """For each hand (higher card number first), hands it beats minus hands that beat it."""
+def margins(board: tuple[str, ...]) -> dict[tuple[int, int], int]:
+    """For each hand (higher card number first), hands it beats minus hands that beat it.
+
+    Before the river, this compares the hands as they are now.
+    """
     shared = [EVAL7[card] for card in board]
     cards = [CARD[card] for card in DECK if card not in board]
     count = len(cards)
@@ -122,14 +129,14 @@ def river_margins(board: tuple[str, ...]) -> dict[tuple[int, int], int]:
     rows, columns = np.triu_indices(count, 1)
     mine = values[rows, columns]
     ranked = np.sort(mine)
-    margins = np.searchsorted(ranked, mine) + np.searchsorted(ranked, mine, "right") - len(mine)
+    result = np.searchsorted(ranked, mine) + np.searchsorted(ranked, mine, "right") - len(mine)
     # An opponent cannot hold either of our cards, so take those hands out again.
     against = np.sign(values[:, :, None] - values[:, None, :])
     against[:, np.arange(count), np.arange(count)] = 0
     against[np.arange(count)[:, None], np.arange(count)[None, :], np.arange(count)[:, None]] = 0
     with_card = against.sum(axis=2)
-    margins = margins - with_card[rows, columns] - with_card[columns, rows]
-    return {(cards[j], cards[i]): int(margin) for i, j, margin in zip(rows, columns, margins)}
+    result = result - with_card[rows, columns] - with_card[columns, rows]
+    return {(cards[j], cards[i]): int(margin) for i, j, margin in zip(rows, columns, result)}
 
 
 # Betting.
@@ -143,7 +150,7 @@ class Node:
     level: int  # in small blinds
     is_call: bool  # whether the first branch is a check or call
     is_fold: bool  # whether there is a branch for folding
-    branches: list["Node"] = field(default_factory=list)
+    branches: list["Node"] = field(default_factory=list, repr=False)
     start: int = 0  # where this node's rows start in the file, counted in actions per hand
 
     @property
@@ -196,32 +203,60 @@ def _street_starts(root: Node) -> dict[str, list[Node]]:
     return starts
 
 
-def read_raise(node: Node, level: int, raised_to: int) -> Node:
-    """The trained raise that stands for a raise from `level` to `raised_to` chips."""
-    sizes = [((STACK if branch.level * SMALL_BLIND == STACK else level * branch.level / node.level)
-              - level) / (2 * level) for branch in node.raises]
-    size = (raised_to - level) / (2 * level)
-    if size >= sizes[-1]:
-        return node.raises[-1]
-    if size <= sizes[0]:
-        return node.raises[0]
-    above = next(i for i, trained in enumerate(sizes) if trained > size)
-    low, high = sizes[above - 1], sizes[above]
+def read_raise(node: Node, level: int, raised_to: int) -> list[tuple[Node, float, bool]]:
+    """The trained raises that stand for a raise from `level` to `raised_to` chips.
+
+    Each comes with its share, and with whether to call where the trained row folds. That is for
+    raises below the smallest trained one: the smaller they are, the less they can make us fold.
+    """
+    targets = [STACK if branch.level * SMALL_BLIND == STACK
+               else round(level * branch.level / node.level) for branch in node.raises]
+    if raised_to >= targets[-1]:
+        return [(node.raises[-1], 1.0, False)]
+    if raised_to in targets:
+        return [(node.raises[targets.index(raised_to)], 1.0, False)]
+    above = next(i for i, target in enumerate(targets) if target > raised_to)
+    size, high = ((amount - level) / (2 * level) for amount in (raised_to, targets[above]))
+    low = (targets[above - 1] - level) / (2 * level) if above else 0.0
     share_of_low = (high - size) * (1 + low) / ((high - low) * (1 + size))
-    return node.raises[above - 1 if share_of_low >= 0.5 else above]
+    return [(node.raises[max(above - 1, 0)], share_of_low, above == 0),
+            (node.raises[above], 1 - share_of_low, False)]
+
+
+# How a decision was found, from the closest match to the most distant one.
+SOURCES = (
+    "exact",  # this betting was trained
+    "translated",  # some size was read as similar ones
+    "jumped",  # the hand went on after a bet that was read as all in
+    "shortened",  # more raises than were trained, read as one bet of the same total size
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """One trained situation that stands for the real one, with its share of the decision."""
+
+    node: Node
+    share: float = 1.0
+    never_folds: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CardGroup:
+    """The row that some cards share, and how they do now against a random hand (0 to 1)."""
+
+    number: int
+    strength: float
 
 
 @dataclass(frozen=True, slots=True)
 class TrainedSpot:
-    """A decision, matched to a trained betting situation."""
+    """A decision, matched to trained betting situations."""
 
     view: View
     actions: tuple[Action, ...]
-    node: Node
-    columns: tuple[int, ...]  # for each trained action, its place in `actions`
-    # "exact": this betting was trained. "translated": some size was read as a similar one, or
-    # the hand went on after a bet that was read as all in.
-    # "shortened": more raises than were trained, read as one bet of the same total size.
+    readings: tuple[Reading, ...]
+    columns: tuple[tuple[int, ...], ...]  # for each reading's actions, their places in `actions`
     source: str
 
 
@@ -270,82 +305,112 @@ class TrainedStrategy:
                 table[i] = self.decide_for(spot, self.card_group(hole, view.board)).probabilities
         return spot.actions, table
 
-    def card_group(self, hole, board) -> int:
-        """The number of the row that these cards share with similar hands."""
+    def card_group(self, hole, board) -> CardGroup:
+        """What the strategy knows about the cards."""
         cards = CARD[hole[0]], CARD[hole[1]]
         board = tuple(board)
         if not board:
-            return int(self._groups[0][hand_number(cards)])
+            return CardGroup(int(self._groups[0][hand_number(cards)]), strength(tuple(hole), ()))
+        # The order of the board does not matter here, so sorting saves work.
+        margin = margins(tuple(sorted(board)))[max(cards), min(cards)]
+        free = 50 - len(board)
+        ahead = (margin / (free * (free - 1) // 2) + 1) / 2
         if len(board) == 5:
-            # The order of the board does not matter here, so sorting saves work.
-            margin = river_margins(tuple(sorted(board)))[max(cards), min(cards)]
-            return int(self._river_groups[margin + MAX_MARGIN])
+            number = int(self._river_groups[margin + MAX_MARGIN])
+            if number < 0:
+                raise ValueError(f"{RIVER_GROUPS} has no group for a margin of {margin}")
+            return CardGroup(number, ahead)
         number, suits = _find_board(board)
         renamed = [_rename(CARD[card], suits) for card in board]
         hand = hand_number([_rename(card, suits) for card in cards], renamed)
         free = 52 - len(board)
-        return int(self._groups[len(board) - 2][number * (free * (free - 1) // 2) + hand])
+        return CardGroup(
+            int(self._groups[len(board) - 2][number * (free * (free - 1) // 2) + hand]), ahead)
 
     def spot(self, view: View) -> TrainedSpot:
-        node, source = self._find(view)
+        readings, source = self._read(view)
+        played = [self._real_actions(view, reading.node) for reading in readings]
+        actions = tuple(dict.fromkeys(action for row in played for action in row))
+        columns = tuple(tuple(map(actions.index, row)) for row in played)
+        return TrainedSpot(view, actions, tuple(readings), columns, source)
+
+    def _real_actions(self, view: View, node: Node) -> list[Action]:
+        """What each trained action at `node` means in this hand."""
         level = max(view.contributed)
         earlier = view.contributed[view.seat] - view.street_bets[view.seat]
-        played = [view.passive] * node.is_call + [FOLD] * node.is_fold
+        actions = [view.passive] * node.is_call + [FOLD] * node.is_fold
         for branch in node.raises:
             if not view.can_raise:
-                played.append(view.passive)
+                actions.append(view.passive)
             elif branch.level * SMALL_BLIND == STACK:
-                played.append(view.raise_to(view.max_raise_to))
+                actions.append(view.raise_to(view.max_raise_to))
             else:
-                played.append(view.raise_to(round(level * branch.level / node.level) - earlier))
-        actions = tuple(dict.fromkeys(played))
-        return TrainedSpot(view, actions, node, tuple(map(actions.index, played)), source)
+                actions.append(view.raise_to(round(level * branch.level / node.level) - earlier))
+        return actions
 
-    def decide_for(self, spot: TrainedSpot, group: int) -> Decision:
+    def decide_for(self, spot: TrainedSpot, group: CardGroup) -> Decision:
         """The action probabilities if the player to act held cards from `group`."""
-        node = spot.node
+        probabilities = [0.0] * len(spot.actions)
+        passive = spot.actions.index(spot.view.passive)
+        trained = 0.0
+        for reading, columns in zip(spot.readings, spot.columns):
+            row = self._row(reading.node, group.number)
+            total = sum(row)
+            if not total:
+                continue
+            trained += reading.share
+            for column, weight in zip(columns, row):
+                if reading.never_folds and spot.actions[column] == FOLD:
+                    column = passive
+                probabilities[column] += reading.share * weight / total
+        if not trained:  # training never got here with these cards
+            action = rule_action(spot.view, spot.actions, group.strength)
+            return Decision(spot.actions, tuple(float(a == action) for a in spot.actions), "rule")
+        return Decision(spot.actions, tuple(p / trained for p in probabilities), spot.source)
+
+    def _row(self, node: Node, group: int) -> list[int]:
         width = len(node.branches)
         start = node.start * self._hands[node.street] + group * width
         row = self._sums[node.street, node.player][start:start + width].tolist()
-        total = sum(row)
-        probabilities = [0.0] * len(spot.actions)
-        if not total:
-            # Training never got here. Like the trainer, check or call.
-            probabilities[spot.actions.index(spot.view.passive)] = 1.0
-            return Decision(spot.actions, tuple(probabilities), "untrained")
-        for column, weight in zip(spot.columns, row):
-            probabilities[column] += weight / total
-        return Decision(spot.actions, tuple(probabilities), spot.source)
+        if min(row) < 0:
+            raise ValueError("A training total is too large for the trainer's file format")
+        return row
 
-    def _find(self, view: View) -> tuple[Node, str]:
-        """The trained betting situation closest to this one, and how it was found."""
+    def _read(self, view: View) -> tuple[list[Reading], str]:
+        """The trained situations that stand for this one, and how they were found."""
         contributed = [0, 0]
         contributed[view.button], contributed[1 - view.button] = SMALL_BLIND, BIG_BLIND
-        node = start = self.root
-        source = "exact"
+        readings = starts = [Reading(self.root)]
+        start_level = BIG_BLIND
+        source = 0
         for event in view.history:
+            level = max(contributed)
             if not isinstance(event, PlayerActed):
-                if len(node.branches) < 2:  # all in, in the trained game only
-                    node = self._similar_start(event.street, contributed[0])
-                start = node
+                # Drop the readings where the trained players are already all in.
+                readings = [r for r in readings if len(r.node.branches) > 1]
+                if not readings:
+                    readings = [Reading(self._similar_start(event.street, level))]
+                    source = max(source, SOURCES.index("jumped"))
+                starts, start_level = readings, level
             else:
-                level = max(contributed)
                 contributed[event.seat] += event.paid
                 if event.action.kind != "raise":
-                    node = node.branches[0]
+                    readings = [Reading(r.node.branches[0], r.share) for r in readings]
                     continue
-                raised_to = contributed[event.seat]
-                if node.raises:
-                    node = read_raise(node, level, raised_to)
-                else:
-                    source = "shortened"
-                    node = start
-                    if node.player != (event.seat == view.button):
-                        node = node.branches[0]
-                    node = read_raise(node, node.level * SMALL_BLIND, raised_to)
-            if source == "exact" and node.level * SMALL_BLIND != max(contributed):
-                source = "translated"
-        return node, source
+                able = [reading for reading in readings if reading.node.raises]
+                if not able:
+                    source = max(source, SOURCES.index("shortened"))
+                    level = start_level
+                    is_button = event.seat == view.button
+                    able = [r if r.node.player == is_button
+                            else Reading(r.node.branches[0], r.share) for r in starts]
+                readings = [Reading(node, reading.share * share, never_folds) for reading in able
+                            for node, share, never_folds in read_raise(
+                                reading.node, level, contributed[event.seat])]
+            if any(r.node.level * SMALL_BLIND != max(contributed) for r in readings):
+                source = max(source, SOURCES.index("translated"))
+        whole = sum(reading.share for reading in readings)
+        return [Reading(r.node, r.share / whole, r.never_folds) for r in readings], SOURCES[source]
 
     def _similar_start(self, street: str, level: int) -> Node:
         """The best trained start of a street with about this much put in by each player."""
@@ -391,8 +456,8 @@ def prepare(folder: Path) -> None:
     for group, first in enumerate(firsts):
         number, hand = divmod(first, hands_per_board)
         board = wanted[number]
-        margins = river_margins(tuple(sorted(DECK[card] for card in board)))
-        margin = next(m for hole, m in margins.items() if hand_number(hole, board) == hand)
+        found = margins(tuple(sorted(DECK[card] for card in board)))
+        margin = next(m for hole, m in found.items() if hand_number(hole, board) == hand)
         if table[margin + MAX_MARGIN] != -1:
             raise ValueError("Two river groups have the same strength")
         table[margin + MAX_MARGIN] = group
