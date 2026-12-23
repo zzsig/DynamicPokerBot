@@ -376,6 +376,9 @@ EXPORT int solver_values(const Problem *given, int me, int best, const int64_t *
     return ready ? 0 : -1;
 }
 
+/* Lets solver.py check that it was written for this version of the file. */
+EXPORT int64_t solver_problem_size(void) { return sizeof(Problem); }
+
 /* For each hand, the total chance of the other player's hands that share no card with it. */
 EXPORT void solver_compatible(const int64_t *cards, const float *range, int64_t hands,
                               double *out) {

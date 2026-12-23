@@ -116,6 +116,8 @@ with `match`, `attack` and `watch`, and together with `--trained`:
 python -m pokerbot watch --solve --opponent maniac
 ```
 
+Every worker process solves on its own, so on a computer with 8 GB of memory add `--workers 1`.
+
 Its C part is built by `pip install`. If there was no compiler then, install one (on a Mac,
 `xcode-select --install`) and run `pip install -e .` again. [SOLVING.md](SOLVING.md) has the limits
 and the measurements.

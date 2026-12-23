@@ -6,6 +6,7 @@ from random import Random
 import numpy as np
 import pytest
 
+from pokerbot import solver
 from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.solver import (
     ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, Sizes, Solution, build,
@@ -49,7 +50,9 @@ def test_the_betting_follows_the_rules_of_the_table(seed):
         hand.act(CHECK)
     while hand.street != "turn":
         hand.act(CHECK)
-    node = build(level, 1 - button, MANY, MANY)
+    # Small sizes too, so that the smallest legal raise matters.
+    sizes = rng.choice([MANY, Sizes((0.1, 1.0), (0.05, 0.5), 5)])
+    node = build(level, 1 - button, sizes, sizes)
     while not hand.finished:
         if node.kind == RIVER_COMES:
             node = node.river
@@ -84,6 +87,21 @@ def test_small_bets_are_moved_up_to_the_smallest_legal_one():
     root = build(100, 0, Sizes((0.1,), (0.1,), 2))
     assert root.moves[1] == 100
     assert root.children[1].moves[2] == 200
+
+
+def test_a_reraise_is_at_least_as_big_as_the_last_raise():
+    root = build(1000, 0, Sizes((1.0,), (0.01,), 3))
+    after_bet = root.children[1]  # a bet of 2,000
+    assert after_bet.moves[2] == 4000
+    assert after_bet.children[2].moves[2] == 6000
+
+
+def test_all_in_is_left_out_when_it_is_many_pots():
+    sizes = Sizes((1.0,), (1.0,), 2, all_in_until=4)
+    root = build(1000, 0, sizes)  # 9,000 into 2,000 is 4.5 pots
+    assert root.moves == (CALL_MOVE, 2000)
+    assert root.children[1].moves == (FOLD_MOVE, CALL_MOVE, 9000)  # 7,000 more into 6,000
+    assert build(1200, 0, sizes).moves == (CALL_MOVE, 2400, 8800)
 
 
 def test_extra_bets_are_added_only_where_asked():
@@ -129,6 +147,47 @@ def test_showdowns_match_comparing_every_pair_of_hands(board):
     expected = amount * brute_force(board, *ranges)
     assert solution.value(0) == pytest.approx(expected, abs=0.01 * amount)
     assert solution.value(1) == pytest.approx(-expected, abs=0.01 * amount)
+
+
+def always(column, moves):
+    return np.eye(moves)[[column] * len(COMBOS)]
+
+
+def small_ranges(board, hands=25):
+    rng, ranges = np.random.default_rng(3), np.zeros((2, len(COMBOS)))
+    free = [i for i, hole in enumerate(COMBOS) if not set(hole) & set(board)]
+    for row in ranges:
+        row[rng.choice(free, hands, replace=False)] = rng.random(hands)
+    return ranges
+
+
+def test_checking_to_the_end_from_the_turn_matches_comparing_every_pair_of_hands():
+    ranges = small_ranges(TURN)
+    # No bets exist at all, so the river always comes.
+    never = Sizes((), (), 0, all_in_until=0)
+    solution = Solution(TURN, build(500, 0, never, never), ranges, 1, keep_rivers=True)
+    expected = 500 * brute_force(TURN, *ranges)
+    assert solution.value(0) == pytest.approx(expected, abs=5)
+    assert solution.value(1) == pytest.approx(-expected, abs=5)
+
+
+def test_a_fold_wins_what_the_other_player_put_in_with_every_hand():
+    ranges = small_ranges(RIVER)
+    sizes = Sizes((1.0,), (), 1, all_in_until=0)
+    root = build(500, 0, sizes)
+    locks = {(): always(1, 2), (1000,): always(0, 2)}  # bet, then fold
+    solution = Solution(RIVER, root, ranges, 1, locks=locks)
+    cards = [set(COMBOS[i]) for i in range(len(COMBOS))]
+    values = np.empty(len(solution._cards.cards), np.float32)
+    solver._library.solver_values(solution._problem, 0, False, np.arange(1), values)
+    theirs = solution._ranges[1]
+    # The other player's likeliest hands, because one's own hand must be left out only once.
+    for column in np.argsort(theirs)[-5:]:
+        mine = cards[solution._cards.combos[column]]
+        possible = sum(float(share) for share, i in zip(theirs, solution._cards.combos)
+                       if not mine & cards[i])
+        assert values[column] == pytest.approx(500 * possible, rel=1e-3)
+    assert solution.value(0) == pytest.approx(500, rel=1e-3)
 
 
 def test_bluffs_and_calls_have_the_known_right_frequencies():
@@ -201,6 +260,16 @@ def test_what_cannot_be_solved_is_refused():
         Solution(TURN, root, some_ranges(), 1)
     with pytest.raises(ValueError, match="keep_rivers"):
         Solution(TURN, build(1000, 0, ONE_BET, ONE_BET), some_ranges(), 1).gain()
+
+
+def test_an_outdated_c_part_is_not_used():
+    assert solver._fits(solver._library)
+    assert not solver._fits(object())
+
+    def other_size():
+        return 8
+
+    assert not solver._fits(type("Old", (), {"solver_problem_size": other_size}))
 
 
 def test_a_missing_c_part_is_explained(monkeypatch):
