@@ -3,14 +3,16 @@ import json
 import sys
 from random import Random
 from threading import Thread
+from urllib.request import urlopen
 
 import numpy as np
 import pytest
 
 from pokerbot import play
 from pokerbot.cards import DECK
-from pokerbot.play import BOT, YOU, Game, Refused
+from pokerbot.play import BOT, YOU, Choice, Game, Refused
 from pokerbot.public import PublicState
+from pokerbot.strategy import Decision
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 from test_opponent_model import make_prior
 
@@ -101,8 +103,6 @@ def test_the_bot_learns_only_what_it_may_see(game, monkeypatch):
 
 
 def test_the_bot_plays_its_adapted_strategy(game, monkeypatch):
-    from pokerbot.strategy import Decision
-
     monkeypatch.setattr(game.bot, "adjust", lambda view, base: Decision(
         base.actions, tuple(float(a == view.passive) for a in base.actions), base.source))
     while not game.hand.finished:
@@ -196,7 +196,7 @@ def test_showdown_names_both_hands(game):
     game.hand = Hand("As Ad 7c 2d Ah Kc 7d 7h 3s".split(), YOU)
     for action in [CALL] + [CHECK] * 7:
         game.hand.act(action)
-    assert game.state()["made"] == ["full house", "trips"]
+    assert game.state()["made"] == ["a full house", "trips"]
 
 
 def test_the_turn_lists_what_is_legal(game):
@@ -240,10 +240,34 @@ def test_the_bots_decisions_are_shown_next_to_the_baseline(game):
     choices = game.state()["choices"]
     assert len(choices) == len(game.choices) > 0
     for shown, choice in zip(choices, game.choices):
-        assert shown["street"] == choice.street
+        assert shown["street"] == choice.view.street
         assert [o["usual"] for o in shown["options"]] == list(choice.base.probabilities)
         assert [o["played"] for o in shown["options"]] == list(choice.adapted.probabilities)
         assert [o["chosen"] for o in shown["options"]].count(True) == 1
+
+
+def test_a_first_bet_is_not_called_a_raise():
+    hand = Hand(DECK[:9], YOU)
+    for action in (CALL, CHECK):
+        hand.act(action)
+    actions = (CHECK, Action("raise", 200), Action("raise", 9_900))
+    decision = Decision(actions, (0.5, 0.25, 0.25), "exact")
+    shown = play.describe_choice(Choice(hand.view(), decision, decision, CHECK))
+    assert [o["text"] for o in shown["options"]] == ["Check", "Bet 200", "Bet 9,900, all in"]
+
+
+def test_the_read_says_how_far_the_play_moved(game, monkeypatch):
+    assert (game.state()["read"]["moved"], game.state()["read"]["decisions"]) == (0, 0)
+    monkeypatch.setattr(game.bot, "adjust", lambda view, base: Decision(
+        base.actions, (0.0,) * (len(base.actions) - 1) + (1.0,), base.source))
+    act(game, "call")
+    # The bot has now decided, but that may hint at its cards until the hand is over.
+    assert game.choices and game.state()["read"]["decisions"] == 0
+    play_on(game, Random(1), (1, 0, 0))
+    read = game.state()["read"]
+    moves = [1 - choice.base.probabilities[-1] for choice in game.choices]
+    assert read["decisions"] == len(moves)
+    assert read["moved"] == pytest.approx(np.mean(moves)) and read["moved"] > 0
 
 
 def test_habits_are_counted_from_your_actions_only(game):
@@ -279,7 +303,9 @@ def test_the_bot_remembers_you_after_a_restart(game, stub_strategy, file):
     again = Game(stub_strategy, make_prior(), file, Random(3))
     before, after = game.state(), again.state()
     assert len(before["results"]) == 26 and again.number == 27 and again.hand.button == YOU
-    for part in ("results", "recent", "read", "habits", "rate"):
+    for part in ("trust", "model", "hands", "resets"):
+        assert after["read"][part] == before["read"][part]
+    for part in ("results", "recent", "habits", "rate"):
         assert after[part] == before[part]
     for name, model in game.bot.model.models["habits"].counts.items():
         assert np.array_equal(model, again.bot.model.models["habits"].counts[name])
@@ -293,6 +319,18 @@ def test_a_line_cut_off_by_a_crash_is_dropped(game, stub_strategy, file):
     assert again.results == game.results
     act(again, "fold")
     assert len(play.read_hands(file)) == 3
+
+
+@pytest.mark.parametrize("damaged", [
+    "nonsense", "[]", '{"button": 0}', '{"button": 0, "deck": ["As"], "actions": []}',
+    json.dumps({"button": 0, "deck": DECK[:9], "actions": [["call", 0]]}),
+])
+def test_a_damaged_line_is_named(game, file, damaged):
+    play_hands(game, 2)
+    first, second = file.read_text().splitlines()
+    file.write_text(f"{first}\n{damaged}\n{second}\n")
+    with pytest.raises(ValueError, match="Line 2 of .*hands.jsonl is damaged"):
+        play.read_hands(file)
 
 
 def test_starting_over_keeps_the_old_hands_in_another_file(game, file):
@@ -325,6 +363,7 @@ def ask(game):
         connection.close()
         return answer.status, json.loads(text) if is_json else text
 
+    ask.server = server
     yield ask
     server.shutdown()
     server.server_close()
@@ -364,8 +403,19 @@ def test_other_websites_cannot_play(ask, game):
     assert ask("POST", "/api/act", fold, **{"Content-Type": "text/plain"})[0] == 415
     assert ask("POST", "/api/act", fold, Host="evil.example:8000")[0] == 403
     assert ask("GET", "/api/state", Host="evil.example")[0] == 403
+    assert ask("GET", "/api/state", Host="127.0.0.1.evil.example")[0] == 403
+    assert ask("GET", "/api/state", Host="localhost.evil.example:8000")[0] == 403
     assert ask("GET", "/api/state", Host="localhost:8000")[0] == 200
     assert not game.hand.history
+
+
+def test_only_this_computer_can_connect(ask):
+    assert ask.server.server_address[0] == "127.0.0.1"
+
+
+def test_other_websites_cannot_frame_the_page(ask):
+    with urlopen(f"http://127.0.0.1:{ask.server.server_port}/") as answer:
+        assert answer.headers["X-Frame-Options"] == "DENY"
 
 
 def test_unknown_addresses(ask):
@@ -424,4 +474,13 @@ def test_a_port_in_use_says_what_to_do(start, monkeypatch, capsys):
     monkeypatch.setattr(play, "make_server", busy)
     with pytest.raises(SystemExit):
         start()
-    assert "--port 8001" in capsys.readouterr().err
+    message = capsys.readouterr().err
+    assert "already running" in message and "--port 8001" in message
+
+
+def test_damaged_hands_stop_the_start_with_a_message(start, tmp_path, capsys):
+    (tmp_path / "play").mkdir()
+    (tmp_path / "play" / "hands.jsonl").write_text("nonsense\n")
+    with pytest.raises(SystemExit):
+        start()
+    assert "Line 1 of" in capsys.readouterr().err

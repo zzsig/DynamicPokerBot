@@ -48,8 +48,8 @@ python -m pokerbot.play        # opens the table in your browser
 ```
 
 You and the bot both start every hand with 10,000 chips and take turns on the button. The page shows
-your result, how you play compared with the bot's standard strategy, and how far the bot trusts its
-read on you. After a hand you can look at the bot's cards and at how it changed its play for you.
+your result, how you play compared with the bot's standard strategy, and how far the bot has
+moved its play because of you. After a hand you can look at the bot's cards and at how it changed its play for you.
 
 Only this computer can open the page. Finished hands are kept in `data/play/hands.jsonl`, so the bot
 still knows you the next time. **Start over** makes it forget you and keeps the old hands in a file

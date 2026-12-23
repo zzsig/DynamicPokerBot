@@ -122,7 +122,7 @@ th:first-child, td:first-child { text-align: left; padding-left: 0; }
     <section class="panel">
       <h2>The bot's read on you</h2>
       <p id="read"></p>
-      <div class="meter" aria-hidden="true"><div id="trust"></div></div>
+      <div class="meter" aria-hidden="true"><div id="moved"></div></div>
       <p class="soft" id="read-note"></p>
     </section>
   </div>
@@ -284,11 +284,12 @@ function drawPanels() {
     : `After ${hands} ${hands === 1 ? "hand" : "hands"}. This is mostly luck until you have played many more.`;
   drawChart();
 
-  const {trust, model, hands: seen, resets} = state.read;
-  $("trust").style.width = percent(trust);
+  const {trust, model, hands: seen, resets, moved, decisions} = state.read;
+  $("moved").style.width = percent(trust > 0 ? moved : 0);
   $("read").textContent = trust <= 0 ? "It is playing its standard strategy, because it has found nothing in your play that it can use."
-    : (trust < 1 ? `It is ${percent(trust)} sure of its read, and is starting to adjust. ` : "It trusts its read and is adjusting to you. ") +
-      (model === "habits" ? "It is using how often you fold, call and raise in each spot." : "It is using how strong your hand is when you fold, call or raise.");
+    : (model === "habits" ? "It has a read on how often you fold, call and raise in each spot. " : "It has a read on how strong your hand is when you fold, call or raise. ") +
+      (decisions ? `That changed ${moved < .01 ? "less than 1%" : percent(moved)} of its play over its last ${decisions === 1 ? "decision" : decisions + " decisions"}. It changes more as it sees more hands.`
+        : "It has made no decisions since you started it.");
   $("read-note").textContent = `Learned from ${seen} ${seen === 1 ? "hand" : "hands"}.` +
     (resets ? ` It has dropped a wrong read ${resets === 1 ? "once" : resets + " times"}.` : "");
 
@@ -410,6 +411,10 @@ $("chart").onpointerleave = () => state && drawChart();
 window.addEventListener("resize", () => state && drawChart());
 document.addEventListener("keydown", event => {
   if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  if (event.target === $("amount")) {
+    if (event.key === "Enter" && !$("raise").disabled) $("raise").click();
+    return;
+  }
   const button = $({f: "fold", c: "passive", r: "raise", n: "next"}[event.key.toLowerCase()]);
   if (button && !button.disabled && button.offsetParent) button.click();
 });
