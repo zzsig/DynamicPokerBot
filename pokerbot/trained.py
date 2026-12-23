@@ -49,6 +49,8 @@ RIVER_GROUPS = "river-groups.npy"
 SUMS = "sumprobs.x.0.0.{street}.{stage}.p{player}.i"
 # Wins minus losses against the 990 hands an opponent can hold on the river.
 MAX_MARGIN = 990
+# How many times larger or smaller than the real one a trained pot may be when a street begins.
+MAX_DRIFT = 1.5
 SUIT_ORDERS = tuple(permutations(range(4)))
 
 
@@ -203,6 +205,11 @@ def _street_starts(root: Node) -> dict[str, list[Node]]:
     return starts
 
 
+def _distance(node: Node, level: int) -> float:
+    """How far the trained amount put in by each player is from the real one, as a log ratio."""
+    return abs(math.log(node.level * SMALL_BLIND / level))
+
+
 def read_raise(node: Node, level: int, raised_to: int) -> list[tuple[Node, float, bool]]:
     """The trained raises that stand for a raise from `level` to `raised_to` chips.
 
@@ -227,7 +234,7 @@ def read_raise(node: Node, level: int, raised_to: int) -> list[tuple[Node, float
 SOURCES = (
     "exact",  # this betting was trained
     "translated",  # some size was read as similar ones
-    "jumped",  # the hand went on after a bet that was read as all in
+    "jumped",  # a street began with no trained pot close enough, so the closest one stands in
     "shortened",  # more raises than were trained, read as one bet of the same total size
 )
 
@@ -386,8 +393,10 @@ class TrainedStrategy:
         for event in view.history:
             level = max(contributed)
             if not isinstance(event, PlayerActed):
-                # Drop the readings where the trained players are already all in.
-                readings = [r for r in readings if len(r.node.branches) > 1]
+                # Drop the readings where the trained players are already all in, or have put in
+                # far more or less than the real ones.
+                readings = [r for r in readings if len(r.node.branches) > 1
+                            and _distance(r.node, level) <= math.log(MAX_DRIFT)]
                 if not readings:
                     readings = [Reading(self._similar_start(event.street, level))]
                     source = max(source, SOURCES.index("jumped"))
@@ -414,11 +423,8 @@ class TrainedStrategy:
 
     def _similar_start(self, street: str, level: int) -> Node:
         """The best trained start of a street with about this much put in by each player."""
-        def distance(node):
-            return abs(math.log(node.level * SMALL_BLIND / level))
-
-        closest = min(map(distance, self._starts[street]))
-        return max((node for node in self._starts[street] if distance(node) == closest),
+        closest = min(_distance(node, level) for node in self._starts[street])
+        return max((node for node in self._starts[street] if _distance(node, level) == closest),
                    key=self._training)
 
     @lru_cache(maxsize=None)

@@ -328,10 +328,25 @@ def test_the_shares_of_two_raises_multiply(strategy):
 
 
 def test_readings_that_are_all_in_are_dropped_when_play_goes_on(strategy):
-    # 700 is read as 300 or as all in. After a call, only the first can have a flop.
-    spot = strategy.spot(deal_after([700, "-"]))
+    # 440 is read as 300 or as all in. After a call, only the first can have a flop.
+    spot = strategy.spot(deal_after([440, "-"]))
     assert readings_of(spot) == [(6, 1, False)]
     assert spot.source == "translated"
+
+
+@pytest.mark.parametrize("raised_to, source", [(449, "translated"), (451, "jumped")])
+def test_a_street_needs_a_trained_pot_of_similar_size(strategy, raised_to, source):
+    # The surviving reading has 300 in from each player, 1.5 times less than 450.
+    assert strategy.spot(deal_after([raised_to, "-"])).source == source
+
+
+def test_the_depth_is_right_after_a_large_bet_and_call(strategy):
+    # Only 2% of this bet is read as 300. Playing on as if 9,700 were behind would be wrong.
+    spot = strategy.spot(deal_after([9_000, "-"]))
+    assert spot.source == "jumped" and len(spot.readings) == 1
+    largest = max(node.level for node in strategy._starts["flop"])
+    assert spot.readings[0].node.level == largest > 6
+    assert spot.actions[-1] == Action("raise", 1_000)
 
 
 @pytest.mark.parametrize("first", [200, 240])
@@ -365,25 +380,16 @@ def test_too_many_raises_are_measured_from_the_real_pot(strategy):
     assert [(r.node.level, r.never_folds) for r in spot.readings] == [(12, False), (18, False)]
 
 
-def test_play_goes_on_after_a_bet_that_was_read_as_all_in(strategy):
-    # The trained game has no raise between 300 and all in here, so close to all in the reading
-    # that goes on has almost no share, but it is the only one left.
-    spot = strategy.spot(deal_after([9_000, "-"]))
-    assert readings_of(spot) == [(6, 1, False)]
-    # A raise after a trained size close to the limit can only be all in.
-    hand = play([300, 900, "-"])
-    hand.act(Action("raise", 1_800))
-    hand.act(CALL)
-    hand.act(Action("raise", 6_000))
-    hand.act(CALL)
+def test_the_best_trained_of_the_closest_pots_stands_in(strategy):
+    hand = play([300, 900, "-", 1_800, "-", 6_000, "-"])  # 900, 2,700 and 8,700 each
     spot = strategy.spot(hand.view())
+    assert spot.view.street == "river" and max(spot.view.contributed) == 8_700
     assert spot.source == "jumped" and len(spot.readings) == 1
-    level = spot.readings[0].node.level
+    node = spot.readings[0].node
     starts = strategy._starts["river"]
-    closest = min({node.level for node in starts}, key=lambda n: abs(np.log(n * 50 / 8_700)))
-    assert level == closest
-    totals = {node: strategy._training(node) for node in starts if node.level == closest}
-    assert totals[spot.readings[0].node] == max(totals.values())
+    assert node.level == min((n.level for n in starts), key=lambda n: abs(np.log(n / 174)))
+    same = [strategy._training(other) for other in starts if other.level == node.level]
+    assert strategy._training(node) == max(same) > min(same)
 
 
 def test_raises_become_calls_when_nobody_can_raise(strategy):
