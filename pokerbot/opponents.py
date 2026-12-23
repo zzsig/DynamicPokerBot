@@ -96,6 +96,27 @@ class AllInBot:
         return view.raise_to(view.max_raise_to) if view.can_raise else view.passive
 
 
+@dataclass
+class BettingBot:
+    """Bets often with any hand, and mostly gives up when the other player raises or bets."""
+
+    bet: float = 0.7  # chance of betting when it is free to check
+    size: float = 0.67
+    continue_above: float = 0.8
+
+    def new_hand(self):
+        pass
+
+    def act(self, view: View, rng: Random) -> Action:
+        opening = not view.to_call or (view.street == "preflop" and max(view.street_bets) == 100)
+        if opening and view.can_raise and rng.random() < self.bet:
+            pot = view.pot + view.to_call
+            return view.raise_to(max(view.street_bets) + round(self.size * pot))
+        if opening or strength(view.hole, view.board) >= self.continue_above:
+            return view.passive
+        return FOLD
+
+
 OPPONENTS = {
     "always-all-in": AllInBot,
     "random": RandomBot,
@@ -103,5 +124,11 @@ OPPONENTS = {
     "calls-too-much": lambda: StyleBot(call_above=0.25, raise_above=0.92, bluff=0.01, size=0.5),
     "folds-too-much": lambda: StyleBot(call_above=0.7, raise_above=0.9, bluff=0.02, size=0.75),
     "tight-aggressive": lambda: StyleBot(call_above=0.5, raise_above=0.8, bluff=0.06, size=0.75),
+    # Added after the rules in `strategy` were chosen, to test them on opponents they never saw.
+    "bets-often": BettingBot,
+    "traps": lambda: StyleBot(call_above=0.4, raise_above=0.97, bluff=0, size=1.0),
+    "bets-big": lambda: StyleBot(call_above=0.5, raise_above=0.85, bluff=0.12, size=1.5),
+    "bets-small": lambda: StyleBot(call_above=0.4, raise_above=0.6, bluff=0.1, size=0.3),
+    "solid": lambda: StyleBot(call_above=0.4, raise_above=0.7, bluff=0.1, size=0.6),
     "maniac": lambda: StyleBot(call_above=0.3, raise_above=0.55, bluff=0.35, size=1.0),
 }

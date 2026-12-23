@@ -1,0 +1,279 @@
+import copy
+from random import Random
+
+import numpy as np
+import pytest
+
+from pokerbot import adaptive
+from pokerbot.adaptive import AdaptiveBot, AdaptSettings, action_values, shift
+from pokerbot.match import play_hand
+from pokerbot.opponent_model import OpponentModel
+from pokerbot.opponents import OPPONENTS, GtoBot
+from pokerbot.sessions import record_hand
+from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from test_opponent_model import Fixed, make_prior
+
+SETTINGS = AdaptSettings()
+MIX = np.array([0.3, 0.5, 0.2])
+PLENTY = np.full(3, 1e6)
+
+
+class Rates:
+    """Beliefs that every hand acts at the same rates."""
+
+    def __init__(self, fold, call, up):
+        self.row = np.array([fold, call, up], dtype=float)
+
+    def chances(self, state, seat, weights, table):
+        row = (self.row + 1e-9) * [state.to_call(seat) > 0, 1, state.can_raise(seat)]
+        return np.tile(row / row.sum(), (len(weights), 1))
+
+
+def river_view(mine="7s 2h"):
+    """Seat 0 is first to act on the river, with 600 in the pot."""
+    hand = Hand(f"{mine} Ks Kh As Qd 9h Js 3c".split(), 1)
+    hand.act(Action("raise", 300))
+    hand.act(CALL)
+    for _ in range(2):
+        hand.act(CHECK)
+        hand.act(CHECK)
+    return hand.view()
+
+
+def trained(strategy, opponent, hands=120):
+    bot = AdaptiveBot.fresh(strategy, make_prior())
+    play_against(bot, opponent, hands)
+    return bot
+
+
+def play_against(bot, opponent, hands, seed="train"):
+    actions = []
+    for number in range(hands):
+        rng = Random(f"{seed}-{number}")
+        hand = Hand.deal(rng, number % 2)
+        play_hand(hand, (bot, opponent), (rng, rng))
+        actions += [str(e) for e in hand.history]
+        if hasattr(bot, "hand_over"):
+            bot.hand_over(record_hand(hand, 0))
+    return actions
+
+
+# What each action is worth
+
+
+def test_a_bluff_earns_what_the_folds_are_worth():
+    view = river_view()
+    bluff = Action("raise", 600)
+    values = action_values(view, (CHECK, bluff), Rates(0.6, 0.4, 0)).chips
+    ahead = values[0] / 300  # checking plays for the 300 that each player has put in
+    assert -1 < ahead < -0.7
+    # The bluff wins 300 with a fold, and plays for 900 with a call.
+    assert values[1] == pytest.approx(0.6 * 300 + 0.4 * 900 * ahead)
+
+
+def test_folding_costs_what_was_put_in():
+    hand = Hand("7s 2h Ks Kh As Qd 9h Js 3c".split(), 1)
+    hand.act(Action("raise", 300))
+    values = action_values(hand.view(), (FOLD, CALL), Rates(0.3, 0.3, 0.4))
+    assert values.chips[0] == -100 and values.situations[0] == ()
+    assert values.situations[1] == ("preflop blind",)
+
+
+def test_calling_all_in_is_worth_its_equity():
+    hand = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 1)
+    hand.act(Action("raise", STACK))
+    values = action_values(hand.view(), (FOLD, CALL), Rates(0, 0, 1)).chips
+    assert values[1] == pytest.approx(0.70 * STACK, abs=0.05 * STACK)  # aces win about 85%
+
+
+def test_strong_hands_prefer_callers_and_weak_hands_prefer_folders():
+    bet = (CHECK, Action("raise", 600))
+    gain = {}
+    for hand in ("Ac Ah", "7s 2h"):
+        view = river_view(hand)
+        gain[hand] = [np.diff(action_values(view, bet, Rates(f, 1 - f, 0)).chips)[0]
+                      for f in (0.1, 0.9)]
+    assert gain["Ac Ah"][0] > gain["Ac Ah"][1] > 0
+    assert gain["7s 2h"][0] < 0 < gain["7s 2h"][1]
+
+
+def test_a_hand_that_is_behind_is_worth_less_before_the_river():
+    hand = Hand("7s 2h Ks Kh As Qd 9h Js 3c".split(), 1)
+    hand.act(CALL)
+    hand.act(CHECK)
+    even = AdaptSettings(behind_costs=0)
+    harsh = AdaptSettings(behind_costs=100)
+    values = [action_values(hand.view(), (CHECK,), Rates(0, 1, 0), s).chips[0]
+              for s in (even, SETTINGS, harsh)]
+    assert 0 > values[0] > values[1] >= values[2] == -100
+    river = [action_values(river_view(), (CHECK,), Rates(0, 1, 0), s).chips[0]
+             for s in (even, harsh)]
+    assert river[0] == river[1]
+
+
+def test_a_reraise_never_costs_more_than_giving_up():
+    view = river_view()
+    values = action_values(view, (CHECK, Action("raise", 600)), Rates(0, 0, 1)).chips
+    assert values[1] == pytest.approx(-900, abs=0.01)
+
+
+# How far to move
+
+
+def test_no_difference_means_no_move():
+    values = np.array([-100.0, 50.0, 80.0])
+    assert shift(MIX, values, values, PLENTY, 1, SETTINGS) is MIX
+
+
+@pytest.mark.parametrize("trust, evidence", [(0, 1e6), (1, 0)])
+def test_no_trust_or_evidence_means_no_move(trust, evidence):
+    learned = np.array([0.0, 0.0, 9999.0])
+    moved = shift(MIX, learned, np.zeros(3), np.full(3, evidence), trust, SETTINGS)
+    assert moved == pytest.approx(MIX)
+
+
+def test_the_move_never_passes_the_cap():
+    rng = np.random.default_rng(1)
+    for _ in range(500):
+        baseline = rng.dirichlet(np.full(4, 0.3))
+        settings = AdaptSettings(cap=rng.random())
+        moved = shift(baseline, rng.normal(0, 1e6, 4), rng.normal(0, 1e6, 4),
+                      np.full(4, 1e9), 1.0, settings)
+        assert moved.min() >= 0 and moved.sum() == pytest.approx(1)
+        assert np.abs(moved - baseline).sum() / 2 <= settings.cap + 1e-9
+
+
+def test_the_move_grows_with_evidence_gain_and_trust():
+    def size(n=20, gain=100, trust=0.5):
+        learned = np.array([0.0, 0.0, gain])
+        return shift(MIX, learned, np.zeros(3), np.full(3, n), trust, SETTINGS)[2] - MIX[2]
+
+    assert 0 < size() < size(n=200) and size() < size(gain=1000) and size() < size(trust=1)
+
+
+def test_an_action_the_baseline_avoids_must_be_good_in_itself():
+    baseline, usual = np.array([1.0, 0.0]), np.array([0.0, -1000.0])
+    better = np.array([0.0, -500.0])  # improved, but still worse than the baseline's choice
+    assert shift(baseline, better, usual, PLENTY[:2], 1, SETTINGS) is baseline
+    good = np.array([0.0, 500.0])
+    assert shift(baseline, good, usual, PLENTY[:2], 1, SETTINGS)[1] > 0.5
+
+
+def test_an_action_that_only_got_less_bad_is_not_enough():
+    usual, learned = np.array([-100.0, -100.0, -900.0]), np.array([-100.0, -100.0, -500.0])
+    assert shift(MIX, learned, usual, PLENTY, 1, SETTINGS) is MIX
+
+
+def test_a_reraise_is_never_called_for_more_than_the_stack():
+    hand = Hand("Ac Ah Ks Kh Ad As 9h 9s 3c".split(), 1)  # four aces cannot lose
+    hand.act(Action("raise", 4000))
+    hand.act(CALL)
+    for _ in range(2):
+        hand.act(CHECK)
+        hand.act(CHECK)
+    values = action_values(hand.view(), (Action("raise", 5000),), Rates(0, 0, 1)).chips
+    assert values[0] == pytest.approx(STACK, rel=1e-3)
+
+
+def test_never_moves_toward_an_action_that_is_not_allowed():
+    learned, allowed = np.array([0.0, 300.0, 9999.0]), np.array([True, True, False])
+    moved = shift(MIX, learned, np.zeros(3), PLENTY, 1, SETTINGS, allowed)
+    assert moved is MIX  # the forbidden action is the only good one, so stay
+    # Leaving a bad action behind is still fine.
+    away = shift(MIX, np.array([0.0, 0.0, -9999.0]), np.zeros(3), PLENTY, 1, SETTINGS, allowed)
+    assert away[2] < MIX[2]
+
+
+# The bot
+
+
+def test_a_new_bot_plays_exactly_like_the_baseline(stub_strategy):
+    frozen = AdaptiveBot(stub_strategy, OpponentModel(make_prior()), learning=False)
+    for name in ("maniac", "calls-too-much"):
+        assert (play_against(frozen, OPPONENTS[name](), 40)
+                == play_against(GtoBot(stub_strategy), OPPONENTS[name](), 40))
+    assert frozen.moved == 0 and frozen.model.hands == 0
+
+
+def test_bluffs_more_against_a_folder_and_less_against_a_caller(stub_strategy):
+    view = river_view("7s 2h")
+    base = stub_strategy.decide(view)
+    raises = [i for i, a in enumerate(base.actions) if a.kind == "raise"]
+    chance = {}
+    for name, opponent in (("folder", Fixed(0.9, 0.0)), ("caller", Fixed(0.0, 0.0))):
+        decision = trained(stub_strategy, opponent).decide(view)
+        assert sum(decision.probabilities) == pytest.approx(1)
+        chance[name] = sum(decision.probabilities[i] for i in raises)
+    usual = sum(base.probabilities[i] for i in raises)
+    assert chance["caller"] < usual < chance["folder"]
+
+
+def test_values_are_compared_with_the_baselines_own_habits(stub_strategy, monkeypatch):
+    asked = []
+    real = adaptive.action_values
+    monkeypatch.setattr(adaptive, "action_values", lambda view, actions, beliefs, settings:
+                        asked.append(beliefs) or real(view, actions, beliefs, settings))
+    bot = trained(stub_strategy, Fixed(0.9, 0.0), 40)
+    asked.clear()
+    bot.decide(river_view())
+    assert asked == [bot.model, bot.model.prior]
+
+
+def test_folding_counts_the_evidence_of_the_other_actions(stub_strategy, monkeypatch):
+    given = []
+    real = adaptive.shift
+    monkeypatch.setattr(adaptive, "shift", lambda *args: given.append(args[3]) or real(*args))
+    bot = trained(stub_strategy, Fixed(0.0, 0.6), 60)
+    given.clear()
+    hand = Hand("7s 2h Ks Kh As Qd 9h Js 3c".split(), 1)
+    hand.act(Action("raise", 300))
+    decision = bot.decide(hand.view())
+    fold = decision.actions.index(FOLD)
+    assert given[0][fold] == given[0].max() > 0
+
+
+@pytest.mark.parametrize("opponent", [
+    Fixed(0.9, 0.0), Fixed(0.0, 0.0), Fixed(0.3, 0.6), OPPONENTS["maniac"]()])
+def test_never_raises_over_a_bet_more_than_the_baseline(stub_strategy, opponent):
+    more = {"over a bet": [], "first": []}
+
+    class Watched(AdaptiveBot):
+        def adjust(self, view, base):
+            decision = super().adjust(view, base)
+            change = sum(new - old for a, new, old in zip(
+                base.actions, decision.probabilities, base.probabilities) if a.kind == "raise")
+            more["over a bet" if view.to_call else "first"].append(change)
+            return decision
+
+    play_against(Watched.fresh(stub_strategy, make_prior()), opponent, 80)
+    assert max(more["over a bet"]) <= 1e-9
+    assert min(more["over a bet"]) < 0 or max(more["first"]) > 0
+
+
+@pytest.mark.parametrize("name", ["maniac", "random", "always-all-in"])
+def test_plays_legally_and_within_the_cap(stub_strategy, name):
+    bot = AdaptiveBot.fresh(stub_strategy, make_prior())
+    limit = bot.settings.cap + 1e-9
+
+    class Checked(AdaptiveBot):
+        def adjust(self, view, base):
+            decision = super().adjust(view, base)
+            new, old = np.array(decision.probabilities), np.array(base.probabilities)
+            assert new.min() >= 0 and new.sum() == pytest.approx(1)
+            assert np.abs(new - old).sum() / 2 <= limit and decision.actions == base.actions
+            return decision
+
+    bot = Checked(stub_strategy, bot.model)
+    play_against(bot, OPPONENTS[name](), 60)  # the table refuses illegal actions
+    assert bot.moved > 0 and bot.decisions >= 60 and sum(bot.sources.values()) == bot.decisions
+
+
+def test_a_fixed_model_does_not_learn(stub_strategy):
+    model = trained(stub_strategy, Fixed(0.9, 0.0), 40).model
+    before = copy.deepcopy(model.models["habits"].counts)
+    bot = AdaptiveBot(stub_strategy, model, learning=False)
+    play_against(bot, OPPONENTS["maniac"](), 20)
+    after = model.models["habits"].counts
+    assert model.hands == 40 and all((before[k] == after[k]).all() for k in before)
+
+

@@ -4,7 +4,7 @@ import pytest
 
 from conftest import PREFLOP_GROUPS, make_strategy_data, toy_bucket
 from pokerbot import baseline
-from pokerbot.strategy import Decision, GtoStrategy, rule_action
+from pokerbot.strategy import VERY_STRONG, Decision, GtoStrategy, rule_action
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
 
@@ -164,7 +164,7 @@ def test_aces_never_fold_to_an_all_in_without_a_row(toy):
 OPEN_500, OPEN_1500 = [raise_to(500)], [raise_to(1500)]  # the strategy has no open to 1500
 
 
-def strategy_facing_500(tmp_path, chances, gaps):
+def strategy_facing_500(tmp_path, chances, gaps="nearest", visits=5000, **options):
     """A strategy that only knows an open to 500.
 
     `chances` maps hands to chances of folding, or to None for a row that never learned.
@@ -185,8 +185,9 @@ def strategy_facing_500(tmp_path, chances, gaps):
             rest = (1 - fold) / (len(names) - 1)
         rows.append([information_key(observation, spot.menu, schema=baseline.SCHEMA,
                                      equity_cards=cards),
-                     names, [fold] + [rest] * (len(names) - 1), 5.0, 3])
-    return GtoStrategy(make_strategy_data(tmp_path / "second", rows), gaps, bucket=toy_bucket)
+                     names, [fold] + [rest] * (len(names) - 1), 5.0, visits])
+    return GtoStrategy(make_strategy_data(tmp_path / "second", rows), gaps,
+                       bucket=toy_bucket, **options)
 
 
 @pytest.mark.parametrize("gaps", ["nearest", "uniform"])
@@ -217,6 +218,54 @@ def test_a_similar_hand_can_be_found_at_a_similar_size(project_code, tmp_path):
     assert decision.probability(FOLD) == pytest.approx(0.3)
 
 
+def raised(decision):
+    return sum(p for a, p in zip(decision.actions, decision.probabilities) if a.kind == "raise")
+
+
+@pytest.mark.parametrize("thin_raises, visits, hand, calls", [
+    ("call", 2999, "QJs", True), ("call", 3000, "QJs", False), ("call", 0, "AA", True),
+    ("strong", 2999, "QJs", True), ("strong", 3000, "QJs", False), ("strong", 0, "AA", False),
+    ("keep", 0, "QJs", False)])
+def test_raises_in_thinly_trained_spots(project_code, tmp_path, thin_raises, visits, hand, calls):
+    strategy = strategy_facing_500(tmp_path, {hand: 0.4}, visits=visits, thin_raises=thin_raises)
+    hole = {"QJs": "Qd Jd", "AA": "As Ah"}[hand]
+    # The same must hold for the exact row and for one borrowed from a similar size.
+    for size, source in ((OPEN_500, "exact"), (OPEN_1500, "translated")):
+        decision = strategy.decide(view_after(size, hole))
+        assert decision.source == ("called" if calls else source)
+        assert decision.probability(FOLD) == pytest.approx(0.4)
+        assert decision.probability(CALL) == pytest.approx(0.6 if calls else 0.1)
+        assert raised(decision) == pytest.approx(0 if calls else 0.5)
+
+
+def test_a_row_borrowed_from_a_similar_hand_follows_the_same_rule(project_code, tmp_path):
+    for thin_raises, source in (("keep", "neighbour"), ("strong", "called"), ("call", "called")):
+        strategy = strategy_facing_500(tmp_path / thin_raises, {"KQo": 0.3}, visits=10,
+                                       thin_raises=thin_raises)
+        for size in (OPEN_500, OPEN_1500):
+            assert strategy.decide(view_after(size, "Qd Jd")).source == source
+
+
+@pytest.mark.parametrize("thin_raises", ["strong", "call"])
+def test_only_raises_over_a_bet_change(toy, thin_raises):
+    plain = GtoStrategy(toy[0], bucket=toy_bucket)
+    limited = GtoStrategy(toy[0], thin_raises=thin_raises, bucket=toy_bucket)
+    called = kept = 0
+    for view in toy[2]:
+        before, after = plain.decide(view), limited.decide(view)
+        very_strong = plain._strength[view.street][
+            plain.card_group(view.hole, view.board)] >= VERY_STRONG[view.street]
+        if view.to_call and before.source != "rule" and (
+                thin_raises == "call" or not very_strong):
+            assert after.source == "called" and raised(after) == 0
+            assert after.probability(FOLD) == before.probability(FOLD)
+            called += 1
+        else:
+            assert after == before
+            kept += bool(view.to_call)
+    assert called > 20 and kept > 0
+
+
 def test_unknown_bet_sizes_use_a_similar_known_size(toy):
     strategy = GtoStrategy(toy[0], bucket=toy_bucket)
     sources = {}
@@ -239,6 +288,8 @@ def test_decision_probability_and_pick():
 def test_clear_errors(tmp_path, toy):
     with pytest.raises(ValueError, match="gaps"):
         GtoStrategy(toy[0], "random")
+    with pytest.raises(ValueError, match="thin_raises"):
+        GtoStrategy(toy[0], thin_raises="never")
     with pytest.raises(FileNotFoundError, match="pokerbot.baseline"):
         GtoStrategy(tmp_path)
 

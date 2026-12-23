@@ -11,11 +11,12 @@ from random import Random
 from pokerbot.attack import Attacker, measure
 from pokerbot.match import play_match
 from pokerbot.opponents import OPPONENTS, GtoBot
-from pokerbot.strategy import GAPS, GtoStrategy
+from pokerbot.strategy import GAPS, THIN_RAISES, GtoStrategy
 from pokerbot.table import STREETS, Hand, PlayerActed
 
-# "itself-random-gaps" is the bot with the original's random play where the strategy has gaps.
-OPPONENT_NAMES = [*OPPONENTS, "itself", "itself-random-gaps"]
+# "original" is the strategy exactly as published: random play in its gaps, with all its raises.
+# "default-bot" is the bot with default options, to compare other options with.
+OPPONENT_NAMES = [*OPPONENTS, "itself", "default-bot", "original"]
 
 
 def describe_sources(sources: Counter) -> str:
@@ -37,18 +38,25 @@ def save(args, strategy, name: str, result, samples: list[float], **extra) -> No
     folder = Path(__file__).resolve().parent.parent
     commit = subprocess.run(["git", "-C", folder, "describe", "--always", "--dirty"],
                             capture_output=True, text=True).stdout.strip()
-    record = {"name": name, "seed": args.seed, "gaps": args.gaps, "commit": commit or None,
+    record = {"name": name, "seed": args.seed, "gaps": args.gaps, "thin_raises": args.thin_raises,
+              "commit": commit or None,
               "strategy_sha256": strategy.checksums(), "big_blinds_per_100": result.rate,
               "margin_95": result.margin, "hands": result.hands, **extra,
               "chips_per_hand_by_pair": samples}
     args.save.mkdir(parents=True, exist_ok=True)
-    (args.save / f"{name}.json").write_text(json.dumps(record) + "\n")
+    (args.save / f"{name}-{args.gaps}-{args.thin_raises}-seed-{args.seed}.json").write_text(json.dumps(record) + "\n")
+
+
+def make_strategy(args) -> GtoStrategy:
+    return GtoStrategy(gaps=args.gaps, thin_raises=args.thin_raises)
 
 
 def make_opponent(name: str, bot: GtoBot):
     if name == "itself":
         return GtoBot(bot.strategy)
-    if name == "itself-random-gaps":
+    if name == "default-bot":
+        return GtoBot(GtoStrategy())
+    if name == "original":
         return GtoBot(GtoStrategy(gaps="uniform"))
     return OPPONENTS[name]()
 
@@ -56,7 +64,7 @@ def make_opponent(name: str, bot: GtoBot):
 def match(args):
     names = OPPONENT_NAMES if args.opponent == "all" else [args.opponent]
     for name in names:
-        bot = GtoBot(GtoStrategy(gaps=args.gaps))
+        bot = GtoBot(make_strategy(args))
         opponent = make_opponent(name, bot)
         played = play_match(bot, opponent, args.hands // 2, args.seed, args.workers)
         print(f"{name:17}{played.result}\n{'':17}{describe_sources(played.sources)}", flush=True)
@@ -65,7 +73,7 @@ def match(args):
 
 
 def attack(args):
-    attacker = Attacker(GtoStrategy(gaps=args.gaps), args.first_street, args.unknown_sizes)
+    attacker = Attacker(make_strategy(args), args.first_street, args.unknown_sizes)
     result, samples = measure(attacker, args.hands, args.seed, args.workers)
     sizes = "-unknown-sizes" if args.unknown_sizes else ""
     save(args, attacker.strategy, f"attack-from-{args.first_street}{sizes}", result, samples)
@@ -73,7 +81,7 @@ def attack(args):
 
 
 def watch(args):
-    bot = GtoBot(GtoStrategy(gaps=args.gaps))
+    bot = GtoBot(make_strategy(args))
     opponent = make_opponent(args.opponent, bot)
     rng = Random(args.seed)
     names = ("Bot", "Opponent")
@@ -104,6 +112,8 @@ def main():
         sub.add_argument("--seed", type=int, default=1, help="the same seed repeats the result")
         sub.add_argument("--gaps", choices=GAPS, default="nearest",
                          help="what to do in situations the strategy does not cover")
+        sub.add_argument("--thin-raises", choices=THIN_RAISES, default="keep",
+                         help="how to raise over a bet in situations with little training")
         return sub
 
     sub = command("match", match, "play the bot against scripted opponents", 20_000)

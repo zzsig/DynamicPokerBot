@@ -118,6 +118,29 @@ def test_opponents_have_the_habits_they_are_named_for():
     assert folds("calls-too-much") < folds("tight-aggressive") < folds("folds-too-much")
 
 
+def test_betting_bot_bets_often_and_gives_up_to_raises():
+    rng, bot = Random(6), OPPONENTS["bets-often"]()
+    bets = folds = 0
+    for _ in range(400):
+        hand = Hand.deal(rng, 0)
+        hand.act(CALL)
+        hand.act(CHECK)
+        bets += bot.act(hand.view(), rng).kind == "raise"
+        hand.act(Action("raise", 200))
+        hand.act(Action("raise", 800))
+        folds += bot.act(hand.view(), rng) == FOLD
+    assert 0.6 < bets / 400 < 0.8 and folds / 400 > 0.6
+
+
+def test_betting_bot_never_folds_for_free():
+    rng, bot = Random(8), OPPONENTS["bets-often"]()
+    for number in range(300):
+        hand = Hand.deal(rng, 0)
+        if number % 2:  # it checks behind or bets; otherwise it calls the blind or raises
+            hand.act(CALL)
+        assert bot.act(hand.view(), rng) != FOLD
+
+
 def test_style_bot_wants_more_for_a_higher_price():
     bot = StyleBot(call_above=0.5, raise_above=2, bluff=0, size=0)
     answers = []
