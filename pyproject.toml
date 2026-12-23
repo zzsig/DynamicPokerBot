@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pokerbot"
+version = "0.1.0"
+description = "Heads-up no-limit hold'em bot that plays a near-GTO strategy in simulation"
+requires-python = ">=3.11"
+dependencies = ["eval7>=0.1.10", "numpy>=1.26", "orjson>=3.9"]
+
+[project.optional-dependencies]
+test = ["pokerkit>=0.6", "pytest>=8"]
+
+[tool.setuptools]
+packages = ["pokerbot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:eval7"]
