@@ -9,9 +9,17 @@ from pokerbot import __main__ as cli
 from pokerbot import baseline
 
 
+options = []
+
+
+def make_stub(**chosen):
+    options.append(chosen)
+    return StubStrategy()
+
+
 @pytest.fixture
 def run(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "GtoStrategy", lambda gaps: StubStrategy())
+    monkeypatch.setattr(cli, "GtoStrategy", make_stub)
 
     def run(*args):
         monkeypatch.setattr(sys, "argv", ["pokerbot", *args])
@@ -29,15 +37,16 @@ def test_match_against_everyone(run):
 def test_playing_itself_uses_the_same_strategy(monkeypatch):
     made = []
 
-    def make(gaps):
-        made.append(gaps)
+    def make(**chosen):
+        made.append(chosen)
         return StubStrategy()
 
     monkeypatch.setattr(cli, "GtoStrategy", make)
     bot = cli.GtoBot(StubStrategy())
     assert cli.make_opponent("itself", bot).strategy is bot.strategy and not made
-    assert isinstance(cli.make_opponent("itself-random-gaps", bot), cli.GtoBot)
-    assert made == ["uniform"]
+    assert isinstance(cli.make_opponent("original", bot), cli.GtoBot)
+    assert isinstance(cli.make_opponent("itself-not-cautious", bot), cli.GtoBot)
+    assert made == [{"gaps": "uniform", "cautious": False}, {"cautious": False}]
     for name, kind in cli.OPPONENTS.items():
         assert type(cli.make_opponent(name, bot)) is type(kind())
 
@@ -54,6 +63,19 @@ def test_saved_results_can_be_recomputed(run, tmp_path):
         assert (saved["big_blinds_per_100"], saved["margin_95"]) == (result.rate, result.margin)
         assert saved["strategy_sha256"] == {"meta.json": "stub"}
         assert (saved["hands"], saved["seed"]) == (8, 5)
+
+
+@pytest.mark.parametrize("command", ["match", "attack", "watch"])
+def test_options_reach_the_strategy(run, tmp_path, command):
+    options.clear()
+    extra = [] if command == "watch" else ["--save", str(tmp_path), "--workers", "1"]
+    run(command, "--hands", "4", "--gaps", "uniform", "--no-cautious", *extra)
+    assert options[0] == {"gaps": "uniform", "cautious": False}
+    options.clear()
+    run(command, "--hands", "4")
+    assert options[0] == {"gaps": "nearest", "cautious": True}
+    for file in tmp_path.iterdir():
+        assert json.loads(file.read_text())["cautious"] is False
 
 
 def test_attack(run):

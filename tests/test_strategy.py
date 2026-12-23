@@ -56,7 +56,7 @@ def test_rule_checks_when_free_and_bets_strong_hands():
 
 @pytest.fixture(scope="module", params=["nearest", "uniform"])
 def strategy(request, toy):
-    return GtoStrategy(toy[0], request.param, bucket=toy_bucket)
+    return GtoStrategy(toy[0], request.param, cautious=False, bucket=toy_bucket)
 
 
 def test_every_situation_gets_a_legal_answer(strategy, toy):
@@ -164,7 +164,7 @@ def test_aces_never_fold_to_an_all_in_without_a_row(toy):
 OPEN_500, OPEN_1500 = [raise_to(500)], [raise_to(1500)]  # the strategy has no open to 1500
 
 
-def strategy_facing_500(tmp_path, chances, gaps):
+def strategy_facing_500(tmp_path, chances, gaps="nearest", visits=5000, **options):
     """A strategy that only knows an open to 500.
 
     `chances` maps hands to chances of folding, or to None for a row that never learned.
@@ -185,8 +185,9 @@ def strategy_facing_500(tmp_path, chances, gaps):
             rest = (1 - fold) / (len(names) - 1)
         rows.append([information_key(observation, spot.menu, schema=baseline.SCHEMA,
                                      equity_cards=cards),
-                     names, [fold] + [rest] * (len(names) - 1), 5.0, 3])
-    return GtoStrategy(make_strategy_data(tmp_path / "second", rows), gaps, bucket=toy_bucket)
+                     names, [fold] + [rest] * (len(names) - 1), 5.0, visits])
+    return GtoStrategy(make_strategy_data(tmp_path / "second", rows), gaps,
+                       bucket=toy_bucket, **options)
 
 
 @pytest.mark.parametrize("gaps", ["nearest", "uniform"])
@@ -217,6 +218,33 @@ def test_a_similar_hand_can_be_found_at_a_similar_size(project_code, tmp_path):
     assert decision.probability(FOLD) == pytest.approx(0.3)
 
 
+@pytest.mark.parametrize("cautious, visits, source", [
+    (True, 2999, "cautious"), (True, 3000, "exact"), (False, 0, "exact")])
+def test_cautious_calls_instead_of_raising_where_training_was_thin(
+        project_code, tmp_path, cautious, visits, source):
+    strategy = strategy_facing_500(tmp_path, {"QJs": 0.4}, visits=visits, cautious=cautious)
+    decision = strategy.decide(view_after(OPEN_500, "Qd Jd"))
+    raised = sum(p for a, p in zip(decision.actions, decision.probabilities) if a.kind == "raise")
+    assert decision.source == source
+    assert decision.probability(FOLD) == pytest.approx(0.4)
+    assert decision.probability(CALL) == pytest.approx(0.6 if source == "cautious" else 0.1)
+    assert raised == pytest.approx(0 if source == "cautious" else 0.5)
+
+
+def test_cautious_only_changes_answers_to_a_bet(toy):
+    plain = GtoStrategy(toy[0], cautious=False, bucket=toy_bucket)
+    cautious = GtoStrategy(toy[0], bucket=toy_bucket)
+    changed = 0
+    for view in toy[2]:
+        before, after = plain.decide(view), cautious.decide(view)
+        if view.to_call and before.source == "exact":
+            assert after.source == "cautious"
+            changed += 1
+        else:
+            assert after == before
+    assert changed > 20
+
+
 def test_unknown_bet_sizes_use_a_similar_known_size(toy):
     strategy = GtoStrategy(toy[0], bucket=toy_bucket)
     sources = {}
@@ -226,7 +254,7 @@ def test_unknown_bet_sizes_use_a_similar_known_size(toy):
         decision = strategy.decide(view)
         sources[decision.source] = sources.get(decision.source, 0) + 1
         assert all(a.kind != "raise" or a.raise_to >= view.min_raise_to for a in decision.actions)
-    assert set(sources) <= {"translated", "neighbour", "exact"}
+    assert set(sources) <= {"translated", "neighbour", "exact", "cautious"}
 
 
 def test_decision_probability_and_pick():

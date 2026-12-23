@@ -47,7 +47,7 @@ SHA256 = {
     "river-k50.bin": "70c1cb5ecf4cd292e4c89dc2200f7c8381100be3b0288ceeb0a12a3e83977629",
 }
 
-STORE_FORMAT = 1
+STORE_FORMAT = 2
 ZERO_MASS, UNIFORM, LEARNED = 0, 1, 2
 STRENGTH_SAMPLES = 300_000
 _BLOCK_BYTES = 1 << 24
@@ -143,17 +143,18 @@ def _blocks(stream, room: Semaphore, stopped: Event):
 
 def _parse(block: bytes):
     """Rows of (key, action names, probabilities, total weight, visits) as packed arrays."""
-    keys, sizes, probabilities, states = bytearray(), [], [], bytearray()
+    keys, sizes, probabilities, states, visits = bytearray(), [], [], bytearray(), []
     menu_ids: dict[tuple, int] = {}
     menus = bytearray()
     for line in block.splitlines():
-        key, names, row, total, _ = orjson.loads(line)
+        key, names, row, total, visited = orjson.loads(line)
         if len(key) != 32 or len(names) != len(row) or not names:
             raise ValueError("Malformed strategy row")
         keys += bytes.fromhex(key)
         menus.append(menu_ids.setdefault(tuple(names), len(menu_ids)))
         sizes.append(len(names))
         probabilities += row
+        visits.append(visited)
         # A row that is still exactly uniform was visited but never learned anything.
         states.append(ZERO_MASS if not total else UNIFORM if min(row) == max(row) else LEARNED)
     values = np.array(probabilities, dtype="<f4")
@@ -161,7 +162,7 @@ def _parse(block: bytes):
     starts = (np.cumsum(sizes) - sizes).astype(np.int64)
     if values.min() < 0 or np.abs(np.add.reduceat(values.astype("f8"), starts) - 1).max() > 1e-5:
         raise ValueError("A strategy row does not add up to 1")
-    return bytes(keys), list(menu_ids), bytes(menus), sizes, values, bytes(states)
+    return bytes(keys), list(menu_ids), bytes(menus), sizes, values, bytes(states), np.array(visits, "<u4")
 
 
 def _check_header(line: bytes) -> None:
@@ -186,14 +187,14 @@ def convert(parts, target: Path, workers: int, expected_entries: int) -> dict:
     entries = offset = 0
     last_key = b""
     counts = np.zeros(3, dtype=np.int64)
-    names = ("keys", "menus", "offsets", "probabilities", "states")
+    names = ("keys", "menus", "offsets", "probabilities", "states", "visits")
     files = {name: (target / f"{name}.bin").open("wb") for name in names}
     room, stopped = Semaphore(4 * workers), Event()
     with gzip.open(io.BufferedReader(_Joined(parts), 1 << 20)) as stream, Pool(workers) as pool:
         _check_header(stream.readline())
         reading = _blocks(stream, room, stopped)
         try:
-            for keys, menus, menu, sizes, values, states in pool.imap(_parse, reading):
+            for keys, menus, menu, sizes, values, states, visits in pool.imap(_parse, reading):
                 room.release()
                 last_key = _check_order(keys, last_key)
                 ids = np.array([all_menus.setdefault(m, len(all_menus)) for m in menus], "u1")
@@ -203,6 +204,7 @@ def convert(parts, target: Path, workers: int, expected_entries: int) -> dict:
                 files["offsets"].write(offsets.astype("<u4").tobytes())
                 files["probabilities"].write(values.tobytes())
                 files["states"].write(states)
+                files["visits"].write(visits.tobytes())
                 counts += np.bincount(np.frombuffer(states, dtype="u1"), minlength=3)
                 entries += len(sizes)
                 offset += len(values)

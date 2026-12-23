@@ -11,8 +11,8 @@ from pokerbot import baseline
 NAMES = ["check", "min"]
 
 
-def row(key, values, total=1.0):
-    return [f"{key:032x}", NAMES, values, total, 1]
+def row(key, values, total=1.0, visits=1):
+    return [f"{key:032x}", NAMES, values, total, visits]
 
 
 def convert(tmp_path, rows, expected=None):
@@ -27,12 +27,12 @@ def test_rows_survive_conversion(tmp_path):
     from pokerbot.strategy import Rows
 
     # A key that ends in zero bytes and two keys that differ only in the last byte.
-    rows = [row(5 << 64, [0.25, 0.75]), row(7, [0.5, 0.5]), row(8, [0.5, 0.5], total=0.0)]
+    rows = [row(5 << 64, [0.25, 0.75], visits=12), row(7, [0.5, 0.5]), row(8, [0.5, 0.5], total=0.0)]
     meta, store = convert(tmp_path, rows)
     assert (meta["learned"], meta["never_learned"], meta["never_reached"]) == (1, 1, 1)
     stored = Rows(store, meta)
     assert len(stored) == 3
-    assert stored.find(f"{5 << 64:032x}") == (("check", "min"), [0.25, 0.75], baseline.LEARNED)
+    assert stored.find(f"{5 << 64:032x}") == (("check", "min"), [0.25, 0.75], baseline.LEARNED, 12)
     assert stored.find(f"{7:032x}")[2] == baseline.UNIFORM
     assert stored.find(f"{8:032x}")[2] == baseline.ZERO_MASS
     for absent in (0, 6, 9, 5 << 72, 2**128 - 1):
@@ -176,7 +176,7 @@ def test_prepare_builds_a_strategy_that_loads(project_code, tmp_path, monkeypatc
     assert len(strategy._strength["preflop"]) == 169 and set(strategy._strength["river"]) == {7}
     before = strategy.checksums()
     assert set(before) == {"keys.bin", "menus.bin", "offsets.bin", "probabilities.bin",
-                           "states.bin", "meta.json"}
+                           "states.bin", "visits.bin", "meta.json"}
     with (strategy.folder / "meta.json").open("a") as file:
         file.write(" ")
     changed = {name for name, value in strategy.checksums().items() if value != before[name]}

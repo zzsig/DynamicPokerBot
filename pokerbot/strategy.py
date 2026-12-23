@@ -8,7 +8,10 @@ fill, and `gaps` picks how:
 - "nearest" borrows the row of the closest hand strength with the same betting. If there is
   none, `rule_action` decides from the hand's strength and the price of calling.
 
-Neither depends on who the opponent is or how they have played.
+`cautious` is a separate rule, on by default. The strategy raises too freely over bets in
+situations it was trained on only a little, so there the bot calls instead.
+
+None of this depends on who the opponent is or how they have played.
 """
 
 import json
@@ -36,6 +39,8 @@ MAX_TRANSLATED_NEIGHBOURS = 6
 # close to the choice that gives an all-in player the least.
 CALL_MARGIN = 1.3
 RAISE_STRENGTH = 0.8
+# Below this many training visits, `cautious` turns raises over a bet into calls.
+CAUTIOUS_VISITS = 3000
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +48,7 @@ class Decision:
     actions: tuple[Action, ...]
     probabilities: tuple[float, ...]
     # "exact": the stored row. "translated": the row for a similar bet size.
+    # "cautious": the stored row with its raises turned into calls.
     # "neighbour": the row for a similar hand. "rule" and "uniform": no row was found.
     source: str
 
@@ -79,12 +85,13 @@ class Rows:
         self._offsets = mapped("offsets", "<u4")
         self._probabilities = mapped("probabilities", "<f4")
         self._states = mapped("states", "u1")
+        self._visits = mapped("visits", "<u4")
 
     def __len__(self):
         return len(self._keys)
 
     def find(self, key: str):
-        """(action names, probabilities, state), or None if the situation is not stored."""
+        """(action names, probabilities, state, training visits), or None if the situation is not stored."""
         digest = bytes.fromhex(key)
         i = int(np.searchsorted(self._keys, digest))
         if i == len(self._keys) or self._raw[i].tobytes() != digest:
@@ -92,7 +99,7 @@ class Rows:
         names = self.menus[self._menu[i]]
         start = int(self._offsets[i])
         row = self._probabilities[start:start + len(names)].tolist()
-        return names, row, int(self._states[i])
+        return names, row, int(self._states[i]), int(self._visits[i])
 
 
 class _Usable:
@@ -127,7 +134,8 @@ class Spot:
 
 
 class GtoStrategy:
-    def __init__(self, data: Path | None = None, gaps: str = "nearest", bucket=None):
+    def __init__(self, data: Path | None = None, gaps: str = "nearest", cautious: bool = True,
+                 bucket=None):
         """`bucket(hole, board)` replaces the downloaded card tables, for tests."""
         if gaps not in GAPS:
             raise ValueError(f"gaps must be one of {GAPS}")
@@ -139,6 +147,7 @@ class GtoStrategy:
         if meta["format"] != baseline.STORE_FORMAT:
             raise ValueError(f"Delete {folder} and run `python -m pokerbot.baseline` again")
         self.gaps = gaps
+        self.cautious = cautious
         self.folder = folder
         self.rows = Rows(folder, meta)
         baseline.use_source(data)
@@ -196,8 +205,10 @@ class GtoStrategy:
         """The action probabilities if the player to act held cards from `group`."""
         found = self._row(spot, group)
         if found is not None:
-            row, state = found
+            row, state, visits = found
             if state == baseline.LEARNED:
+                if self.cautious and spot.view.to_call and visits < CAUTIOUS_VISITS:
+                    return _calls_for_raises(spot, row)
                 return Decision(spot.actions, tuple(row), "exact")
             if self.gaps == "uniform":
                 return self._uniform(spot)
@@ -241,10 +252,10 @@ class GtoStrategy:
         found = self.rows.find(key)
         if found is None:
             return None
-        names, row, state = found
+        names, row, state, visits = found
         if names != tuple(choice.name for choice in spot.menu):
             raise ValueError("The stored actions do not match this situation")
-        return row, state
+        return row, state, visits
 
     def _translate(self, spot, group):
         """(row for the most similar known bet sizes or None, whether any size was unknown)."""
@@ -277,6 +288,13 @@ class GtoStrategy:
                                    view.min_raise_to, view.max_raise_to)
         events.append(observation.Decision(view.seat, legal))
         return observation.replay(tuple(events), view.seat, view.hole)
+
+
+def _calls_for_raises(spot, row) -> Decision:
+    raised = sum(p for a, p in zip(spot.actions, row) if a.kind == "raise")
+    chances = tuple(p + raised if a == CALL else 0.0 if a.kind == "raise" else p
+                    for a, p in zip(spot.actions, row))
+    return Decision(spot.actions, chances, "cautious")
 
 
 def _group(street, name):

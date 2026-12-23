@@ -57,6 +57,12 @@ was never learned, the bot tries these in order:
 
 `--gaps uniform` switches 2 and 3 off and plays such situations at random, as the original does.
 
+One more fixed rule is on by default. The strategy raises too freely over bets in situations it was
+trained on only a little (under 3,000 visits), so the bot calls there instead. `--no-cautious`
+switches it off. Neither rule looks at how the opponent plays.
+
+`MEASUREMENTS.md` says how the bot is measured and what came out.
+
 ## Tests
 
 The tests run without the strategy download. Tests of the strategy lookup need the original
