@@ -1,12 +1,15 @@
 import gzip
+import importlib.util
 import io
 import json
 import os
 import re
+import runpy
 import ssl
 import subprocess
 import sys
 import tarfile
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import URLError
 
@@ -100,11 +103,18 @@ def test_split_files_read_as_one(tmp_path):
         assert stream.read() == b"some text\n" * 1000
 
 
-def test_damaged_download_is_refused(tmp_path):
-    name = "flop-k50.bin"
-    (tmp_path / name).write_bytes(b"damaged")
-    with pytest.raises(ValueError, match="does not match"):
-        baseline.fetch_asset(tmp_path, name)
+def test_running_again_repairs_a_download_that_was_cut_off(tmp_path, monkeypatch):
+    content = b"card table"
+    monkeypatch.setitem(baseline.SHA256, "x.bin", baseline.hashlib.sha256(content).hexdigest())
+    answers = [content[:4], content]
+    monkeypatch.setattr(baseline.urllib.request, "urlopen",
+                        lambda url, context: io.BytesIO(answers.pop(0)))
+    with pytest.raises(OSError, match="x.bin was cut off"):
+        baseline.fetch_asset(tmp_path, "x.bin")
+    assert not list(tmp_path.iterdir())
+    (tmp_path / "x.bin").write_bytes(content[:4])  # as an earlier version left it
+    baseline.fetch_asset(tmp_path, "x.bin")
+    assert [path.read_bytes() for path in tmp_path.iterdir()] == [content]
 
 
 def test_download_is_saved_and_checked(tmp_path, monkeypatch):
@@ -118,8 +128,10 @@ def test_download_is_saved_and_checked(tmp_path, monkeypatch):
         return io.BytesIO(content)
 
     monkeypatch.setattr(baseline.urllib.request, "urlopen", fake_open)
-    baseline.fetch_asset(tmp_path, "x.bin")
-    baseline.fetch_asset(tmp_path, "x.bin")  # already there, so it is not fetched again
+    progress = baseline._Progress()
+    baseline.fetch_asset(tmp_path, "x.bin", progress)
+    assert progress._bytes == len(content)
+    baseline.fetch_asset(tmp_path, "x.bin", progress)  # already there, so it is not fetched again
     assert (tmp_path / "x.bin").read_bytes() == content and len(asked) == 1
     assert asked[0].endswith("/releases/download/v0.5.3/x.bin")
 
@@ -141,6 +153,8 @@ def trusted_certificates(monkeypatch, system_file):
 def test_the_systems_certificates_are_used(monkeypatch, tmp_path):
     file = tmp_path / "cert.pem"
     assert trusted_certificates(monkeypatch, file) == 0
+    file.write_text("damaged")
+    assert trusted_certificates(monkeypatch, file) == 0
     file.write_text(CERTIFICATE)
     assert trusted_certificates(monkeypatch, file) == 1
 
@@ -148,6 +162,7 @@ def test_the_systems_certificates_are_used(monkeypatch, tmp_path):
 @pytest.mark.parametrize("error, advice", [
     (URLError(ssl.SSLCertVerificationError("verify failed")), "Install Certificates.command"),
     (URLError("no network"), "no network.*\n?.*Run this command again"),
+    (IncompleteRead(b"half", 4), "IncompleteRead.*\n.*Run this command again"),
     (OSError(28, "No space left on device"), "No space left"),
     (ValueError("x.bin does not match. Delete it"), "x.bin does not match. Delete it"),
 ])
@@ -184,6 +199,15 @@ def test_missing_libraries_are_explained(name):
     done = run_module(name, "-S")  # without installed libraries, as outside the environment
     assert done.returncode == 1
     assert "source .venv/bin/activate" in done.stderr and "Traceback" not in done.stderr
+
+
+@pytest.mark.parametrize("missing", ["eval7", "numpy", "orjson"])
+def test_one_missing_library_is_enough_to_stop(monkeypatch, missing):
+    find = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name: None if name == missing else find(name))
+    with pytest.raises(SystemExit, match="libraries are missing"):
+        runpy.run_path(baseline.__file__.replace("baseline.py", "__init__.py"))
 
 
 def test_calibrating_before_the_download_is_explained(tmp_path):

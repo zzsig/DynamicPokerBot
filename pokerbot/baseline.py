@@ -107,8 +107,10 @@ def check_source(folder: Path) -> None:
 def _open(url: str):
     """Open an address, always checking that the server is who it says it is."""
     context = ssl.create_default_context()
-    if SYSTEM_CERTIFICATES.exists():
+    try:
         context.load_verify_locations(SYSTEM_CERTIFICATES)
+    except OSError:  # it is missing or damaged, so only Python's own certificates count
+        pass
     return urllib.request.urlopen(url, context=context)
 
 
@@ -145,18 +147,22 @@ def fetch_source(data: Path) -> None:
 
 
 def fetch_asset(folder: Path, name: str, progress: _Progress | None = None) -> None:
+    """Download a file, unless a good copy is there already."""
     path = folder / name
-    if not path.exists():
-        url = f"https://github.com/{REPOSITORY}/releases/download/{RELEASE}/{name}"
-        temporary = path.with_name(name + ".partial")
-        with _open(url) as response, temporary.open("wb") as output:
-            while block := response.read(1 << 20):
-                output.write(block)
-                if progress:
-                    progress.add(len(block))
-        temporary.rename(path)
-    if file_sha256(path) != SHA256[name]:
-        raise ValueError(f"{path} does not match the published file. Delete it and try again.")
+    if path.exists() and file_sha256(path) == SHA256[name]:
+        return
+    url = f"https://github.com/{REPOSITORY}/releases/download/{RELEASE}/{name}"
+    temporary = path.with_name(name + ".partial")
+    with _open(url) as response, temporary.open("wb") as output:
+        while block := response.read(1 << 20):
+            output.write(block)
+            if progress:
+                progress.add(len(block))
+    # A dropped connection looks like the end of the file, so only the checksum shows it.
+    if file_sha256(temporary) != SHA256[name]:
+        temporary.unlink()
+        raise OSError(f"The download of {name} was cut off or damaged.")
+    temporary.replace(path)
 
 
 class _Joined(io.RawIOBase):
