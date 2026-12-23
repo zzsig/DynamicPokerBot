@@ -16,7 +16,7 @@ from random import Random
 import numpy as np
 
 from pokerbot import baseline
-from pokerbot.cli import add_strategy_options, make_strategy, strategy_name
+from pokerbot.cli import add_strategy_options, make_strategy, strategy_label
 from pokerbot.match import run_parallel
 from pokerbot.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
 from pokerbot.public import KIND, HandRecord, walk
@@ -73,7 +73,7 @@ def measure_prior(strategy, hands: int, seed: int = 1, workers: int = 1) -> Prio
 
 
 def prior_path(name: str = "nearest") -> Path:
-    """Where the habits of a strategy are kept, by its `strategy_name`."""
+    """Where the habits of a strategy are kept, by its `strategy_label`."""
     return baseline.data_dir() / f"habits-{name}.json"
 
 
@@ -98,7 +98,7 @@ def main():
     add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     args = parser.parse_args()
-    path = prior_path(strategy_name(args))
+    path = prior_path(strategy_label(args))
     prior = measure_prior(make_strategy(args), args.hands, args.seed, args.workers)
     prior.save(path)
     print(f"Saved the habits of {len(prior.table)} kinds of situation in {path}")

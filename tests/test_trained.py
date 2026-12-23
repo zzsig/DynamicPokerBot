@@ -1,15 +1,20 @@
 """The reader for our own slumbot2019 strategies, on a tiny made-up training folder."""
 
 import json
+import os
+import shlex
+import subprocess
 import sys
+from argparse import Namespace
 from itertools import combinations
+from pathlib import Path
 from random import Random
 from struct import pack
 
 import numpy as np
 import pytest
 
-from pokerbot import __main__, calibrate, sessions, trained
+from pokerbot import __main__, calibrate, cli, sessions, trained
 from pokerbot.attack import Attacker, measure
 from pokerbot.cards import DECK, compare
 from pokerbot.match import play_match
@@ -527,3 +532,24 @@ def test_the_command_lines_play_it(folder, monkeypatch, capsys, tmp_path):
                            "--players", "baseline", "adapting", "--save", str(tmp_path / "out"))
     saved = json.loads((tmp_path / "out").read_text())
     assert saved["trained"] == str(folder) and "gaps" not in saved
+
+
+def test_the_current_folder_has_a_name_too(folder, monkeypatch):
+    monkeypatch.chdir(folder)
+    assert cli.strategy_label(Namespace(trained=Path("."))) == f"trained-{folder.name}"
+
+
+def test_the_command_to_run_first_can_be_pasted(folder, tmp_path):
+    spaced = tmp_path / "our strategy"
+    spaced.symlink_to(folder)
+    with pytest.raises(FileNotFoundError) as error:
+        calibrate.load_prior(TrainedStrategy(spaced), tmp_path / "missing.json")
+    assert shlex.split(str(error.value).split("`")[1])[3:5] == ["--trained", str(spaced)]
+
+
+@pytest.mark.parametrize("command", [["pokerbot", "match", "--adapt"], ["pokerbot.sessions"]])
+def test_missing_habits_give_a_short_message(folder, tmp_path, command):
+    done = subprocess.run([sys.executable, "-m", *command, "--trained", folder], text=True,
+                          capture_output=True, env=os.environ | {"POKERBOT_DATA": str(tmp_path)})
+    assert done.returncode == 1 and done.stderr.startswith("Run `python -m pokerbot.calibrate")
+    assert len(done.stderr.splitlines()) == 1

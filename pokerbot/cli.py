@@ -21,7 +21,7 @@ def make_strategy(args) -> GtoStrategy | TrainedStrategy:
     return TrainedStrategy(args.trained) if args.trained else GtoStrategy(gaps=args.gaps)
 
 
-def strategy_name(args) -> str:
+def strategy_label(args) -> str:
     """Tells the strategies apart in the names of files."""
     return f"trained-{args.trained.resolve().name}" if args.trained else args.gaps
 

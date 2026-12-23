@@ -15,6 +15,7 @@ import argparse
 import copy
 import json
 import os
+import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 from random import Random
@@ -26,7 +27,7 @@ from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior, prior_path
 from pokerbot.cards import DECK
 from pokerbot.cli import (
-    add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_name,
+    add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label,
 )
 from pokerbot.match import Result, play_hand, run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings, OpponentModel
@@ -265,7 +266,7 @@ def main():
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
-    setup = Setup(strategy, load_prior(strategy, prior_path(strategy_name(args))),
+    setup = Setup(strategy, load_prior(strategy, prior_path(strategy_label(args))),
                   hands=args.hands, seed=args.seed)
     if "average-model" in args.players:
         setup.train_average_model()
@@ -276,4 +277,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FileNotFoundError as error:  # it says what to run first
+        sys.exit(str(error))
