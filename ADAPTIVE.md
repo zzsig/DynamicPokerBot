@@ -299,7 +299,7 @@ clearly worse than the baseline there. The leaky average is also shown without i
 - **The fault:** adapting did not lose to any of the three new opponents that raise too much. The gains
   are +2.3 ± 4.7, +12.6 ± 12.4 and +0.4 ± 3.1. That rules out a loss as large as the old one, but
   not one of a few bb/100.
-- **Near-GTO players:** the gain is real but small. Without the best opponent it is +4.4 ± 3.6.
+- **Near-GTO players:** the gain in this run is small. Without the best opponent it is +4.4 ± 3.6.
 - **Reading the opponent:** the condition set before the run is met. But the average model did
   5.8 ± 6.8 worse than the baseline on the leaky opponents, so the +11.8 over it overstates what
   reading is worth. The figure for near-GTO players is +6.0 ± 3.9 over the baseline, but run D did not
@@ -349,10 +349,17 @@ seed 2033, in bb/100. Each cell compares the same 40,000 hands.
 | 4 with rules of their own | +43.6 ± 3.6 | -0.1 ± 1.2 |
 | all 10 | +16.1 ± 2.5 | -0.4 ± 0.9 |
 
-**This weakens the result of run C.** There, adapting gained +6.0 ± 3.9 on seven near-GTO players with one
-leak. Here it gained nothing on six others, whose leaks are on one or two streets only. Over all
-thirteen that is about +2.2 ± 2.6, so a gain on near-GTO players is not shown. The large gains on
-players with simple rules of their own appear again.
+**This run does not repeat the result of run C.** There, adapting gained +6.0 ± 3.9 on seven near-GTO
+players with one leak. Here it gained nothing on six others. So a gain on near-GTO players is not shown.
+
+- **The runs really differ:** run C less run D is +8.3 ± 5.0. The average over all thirteen opponents,
+  +2.2 ± 2.5, mixes two unlike groups. That range covers only luck with the cards. With the
+  thirteen taken as a sample of possible opponents it is about ± 4.1.
+- **A likely reason, not tested:** the leaks in run D are on one or two streets only.
+- **Playing longer did not help:** the gain on the leaky opponents was -0.1 ± 3.4 in the first half of a
+  session and -4.4 ± 4.7 in the second. The worst were `leaky-reraises-first`, -10.0 ± 9.6 in the second half, and
+  `leaky-raises-flop`, -4.8 ± 4.5. With six opponents, one or two such results can be chance.
+- **Simple players:** the large gains on players with rules of their own appear again.
 
 ## Plan for run E: misleading the bot on purpose
 

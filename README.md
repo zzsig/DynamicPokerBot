@@ -28,7 +28,8 @@ because Windows lacks a feature that sharing the work needs.
 ### On a Mac with an M1 or newer
 
 Use Python 3.12. One of the libraries (`eval7`) has no ready-made version for newer Pythons on a Mac.
-8 GB of memory is enough. With [Homebrew](https://brew.sh) installed:
+8 GB of memory is enough. With [Homebrew](https://brew.sh) installed (or skip the first line if you
+have Git and Python 3.12 from python.org):
 
 ```sh
 brew install python@3.12 git
@@ -43,7 +44,24 @@ python -m pokerbot.play
 ```
 
 `--workers 1` keeps the third step in one process, because macOS does not reliably support the way
-the others are started. Next time only `source .venv/bin/activate` and the last line are needed.
+the others are started. Run the steps in this order, and wait for each to finish before the next.
+
+From then on, open the `DynamicPokerBot` folder in Finder and double-click `Play Poker.command`. A
+Terminal window opens, and then the table in your browser. Keep that window open while you play, and
+close it to stop the bot. If you closed only the browser page, double-click the file again.
+
+The file has to stay in that folder. To start from your desktop, right-click it, choose **Make Alias**
+and move the alias there. If you downloaded the project as a ZIP file instead of with `git clone`,
+macOS blocks the file the first time: allow it in System Settings, under Privacy & Security, with
+**Open Anyway**.
+
+If it says that port 8000 cannot be used and the bot is not running, another program has that port. Quit
+that program, or start the bot on another port from the `DynamicPokerBot` folder in Terminal:
+`.venv/bin/python -m pokerbot.play --port 8001`.
+
+If the download stops with a message about certificates, your Python is from python.org and has not
+been given any. Open `Python 3.12` in Applications, double-click `Install Certificates.command`, and
+run `python -m pokerbot.baseline` again.
 
 ## Play against it
 
@@ -59,6 +77,12 @@ moved its play because of you. After a hand you can look at the bot's cards and 
 Only this computer can open the page. Finished hands are kept in `data/play/hands.jsonl`, so the bot
 still knows you the next time. **Start over** makes it forget you and keeps the old hands in a file
 next to it.
+
+Poker swings a lot, so next to the chips you won the page shows your result without the luck of the
+flop, turn and river cards. The luck of the starting cards, and of the bot's choices where it mixes
+its play, stays in. Over 6,000 hands each from five computer players against the standard bot, results
+swung 14 to 41% less, so the same certainty would take 26 to 65% fewer hands. The number changes only
+when a hand is over, because it uses the bot's cards. `pokerbot/luck.py` explains why it is fair.
 
 ## Use
 
@@ -96,6 +120,8 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
 | `pokerbot/play.py`, `play.html` | The table for playing against the bot in a browser. |
+| `pokerbot/luck.py` | Takes the luck of the board cards out of a finished hand. |
+| `Play Poker.command` | Starts that table with a double-click on a Mac. |
 | `pokerbot/attack.py` | An attacker that knows the strategy, to measure how much the bot can lose. |
 
 The strategy has a row for 97 million situations, but not for all of them. When a row is missing or

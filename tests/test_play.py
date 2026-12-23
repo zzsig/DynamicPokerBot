@@ -286,6 +286,39 @@ def test_the_rate_needs_some_hands():
     assert result["margin"] == pytest.approx(1.96 * np.std([100, -50] * 50, ddof=1) / 10)
 
 
+@pytest.mark.parametrize("mean, hands, expected", [
+    # Every other hand is 100 chips above or below the mean, so the margin is close to
+    # 196 / sqrt(hands): 19.6 chips over 100 hands, and 36 over 30.
+    (1000, 28, None), (0, 100, "close"), (19, 100, "close"), (21, 100, "ahead"),
+    (29, 100, "ahead"), (31, 100, "winning"), (-21, 100, "behind"), (-31, 100, "losing"),
+    (1000, 30, "ahead"), (1000, 98, "ahead"), (-1000, 98, "behind"),
+])
+def test_a_winner_is_only_named_on_strong_evidence(mean, hands, expected):
+    assert play.verdict([mean + 100, mean - 100] * (hands // 2)) == expected
+
+
+def test_equal_players_are_rarely_given_a_winner():
+    """The page is read after every hand, so every hand is a chance to be wrong."""
+    rng, named, left_out = Random(6), 0, 0
+    for _ in range(100):
+        results = [rng.choice((-1, 1)) * rng.choice((50, 100, 300, 1000)) for _ in range(300)]
+        seen = {play.verdict(results[:hands]) for hands in range(30, 301, 3)}
+        named += bool(seen & {"winning", "losing"})
+        left_out += bool(seen - {"close"})
+    assert left_out > 10 and named <= 5
+
+
+def test_the_verdict_judges_the_adjusted_result(game):
+    game.results, game.adjusted = [1000, 900] * 60, [-1000, -900] * 60
+    assert game.state()["verdict"] == "losing"
+
+
+def test_the_page_has_words_for_every_verdict():
+    page = play.PAGE.read_text()
+    for name in ("close", "ahead", "behind", "winning", "losing"):
+        assert f'    {name}: "' in page
+
+
 def test_only_the_last_hands_are_listed(game):
     while len(game.results) < play.RECENT_HANDS + 3:
         play_on(game, Random(1), (1, 0, 0))
@@ -294,6 +327,32 @@ def test_only_the_last_hands_are_listed(game):
     recent = game.state()["recent"]
     assert [hand["number"] for hand in recent] == list(range(play.RECENT_HANDS + 3, 3, -1))
     assert [hand["won"] for hand in recent] == game.results[:2:-1]
+
+
+def test_the_adjusted_result_leaves_out_the_board_cards_luck(game):
+    play_hands(game, 40)
+    hands, state = play.read_hands(game.file), game.state()
+    assert state["results"] == [hand.winnings()[YOU] for hand in hands]
+    assert state["adjusted"] == [round(hand.winnings()[YOU] - play.board_luck(hand))
+                                 for hand in hands]
+    assert state["adjusted"] != state["results"]
+    assert state["adjusted_rate"] == play.rate(state["adjusted"])
+
+
+def test_the_adjusted_result_says_nothing_during_a_hand(game):
+    """It uses the bot's cards, so it may only change once the hand is over."""
+    rng = Random(9)
+    before = {"adjusted": [], "adjusted_rate": None, "verdict": None}
+    for number in range(1, 41):
+        while not game.hand.finished:
+            state = game.state()
+            for part in ("adjusted", "adjusted_rate", "verdict"):
+                assert state[part] == before[part]
+            view = game.hand.view()
+            act(game, "fold" if view.to_call and rng.random() < 0.2 else view.passive.kind)
+        before = json.loads(json.dumps(game.state()))
+        assert len(before["adjusted"]) == number
+        game.next_hand(game.number)
 
 
 # Keeping the hands
@@ -305,7 +364,7 @@ def test_the_bot_remembers_you_after_a_restart(game, stub_strategy, file):
     assert len(before["results"]) == 26 and again.number == 27 and again.hand.button == YOU
     for part in ("trust", "model", "hands", "resets"):
         assert after["read"][part] == before["read"][part]
-    for part in ("results", "recent", "habits", "rate"):
+    for part in ("results", "adjusted", "recent", "habits", "rate", "adjusted_rate"):
         assert after[part] == before[part]
     for name, model in game.bot.model.models["habits"].counts.items():
         assert np.array_equal(model, again.bot.model.models["habits"].counts[name])
@@ -337,7 +396,8 @@ def test_starting_over_keeps_the_old_hands_in_another_file(game, file):
     act(game, "fold")
     saved = file.read_text()
     game.start_over()
-    assert (game.number, game.results, game.recent, game.bot.model.hands) == (1, [], [], 0)
+    assert (game.number, game.results, game.adjusted, game.recent) == (1, [], [], [])
+    assert game.bot.model.hands == 0
     assert not game.habits and not file.exists()
     (old,) = file.parent.iterdir()
     assert old.read_text() == saved
