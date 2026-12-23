@@ -121,8 +121,9 @@ for some attacks to read, probably because it no longer bluffs when it raises in
 
 ## Shorter stacks and whole games
 
-These ran on commit 5149ff8 with seed 2051. The runs at 75 big blinds were added after the review. The raw results are in the project's shared folder
-`stack-measurements`, with the commands in `run.sh`.
+These ran on commit 5149ff8 with seed 2051. The runs at 75 big blinds were added after the review, on
+commit df900ad with the changes that became bfd6c67. The raw results are in the project's shared
+folder `stack-measurements`, with the commands in `run.sh`.
 
 **The bot can play every stack from 1 to 100 big blinds, but above 10 and below 100 it uses a
 stopgap.** The strategy never trained for those stacks. With 25 to 75 big blinds each, the bot clearly
