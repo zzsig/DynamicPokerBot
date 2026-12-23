@@ -16,7 +16,7 @@ from random import Random
 import numpy as np
 
 from pokerbot import baseline
-from pokerbot.cli import add_strategy_options, check_strategy, make_strategy, strategy_label
+from pokerbot.cli import add_strategy_options, make_strategy, strategy_label
 from pokerbot.match import run_parallel
 from pokerbot.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
 from pokerbot.public import KIND, HandRecord, walk
@@ -110,7 +110,6 @@ def main():
     add_strategy_options(parser, solve=False)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     args = parser.parse_args()
-    check_strategy(parser, args)
     path = prior_path(strategy_label(args))
     prior = measure_prior(make_strategy(args), args.hands, args.seed, args.workers)
     prior.save(path)

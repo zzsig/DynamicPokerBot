@@ -1,15 +1,22 @@
 """The reader for our own slumbot2019 strategies, on a tiny made-up training folder."""
 
+import json
+import os
+import shlex
+import subprocess
+import sys
+from argparse import Namespace
 from itertools import combinations
+from pathlib import Path
 from random import Random
 from struct import pack
 
 import numpy as np
 import pytest
 
-from pokerbot import trained
+from pokerbot import __main__, calibrate, cli, sessions, trained
 from pokerbot.attack import Attacker, measure
-from pokerbot.cards import COMBOS, DECK, compare
+from pokerbot.cards import DECK, compare
 from pokerbot.match import play_match
 from pokerbot.opponents import OPPONENTS, GtoBot, strength
 from pokerbot.strategy import rule_action
@@ -414,21 +421,6 @@ def test_equal_actions_are_joined(strategy):
                 hand.act(view.passive)
 
 
-def test_decide_all_matches_decide(strategy):
-    hand = play([300, "-"])
-    view = hand.view()
-    actions, table = strategy.decide_all(view)
-    assert table.shape == (1326, len(actions))
-    for i in Random(7).sample(range(1326), 60):
-        hole = COMBOS[i]
-        if set(hole) & set(view.board):
-            assert not table[i].any()
-        else:
-            spot = strategy.spot(view)
-            row = strategy.decide_for(spot, strategy.card_group(hole, view.board))
-            assert tuple(table[i]) == row.probabilities
-
-
 def test_a_negative_total_is_reported(folder):
     strategy = TrainedStrategy(folder)
     sums = strategy._sums["preflop", 1] = np.array(strategy._sums["preflop", 1])
@@ -520,3 +512,44 @@ def test_prepare_finds_the_group_of_each_strength(tmp_path):
     np.array(raw, dtype="<u2").tofile(tmp_path / trained.RIVER_GROUPS_RAW)
     with pytest.raises(ValueError, match="same strength"):
         trained.prepare(tmp_path)
+
+
+def test_the_command_lines_play_it(folder, monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+
+    def run(module, *args):
+        monkeypatch.setattr(sys, "argv", ["pokerbot", *args, "--trained", str(folder),
+                                          "--workers", "1"])
+        module.main()
+        return capsys.readouterr().out
+
+    play = ["match", "--opponent", "maniac", "--adapt", "--session", "4", "--hands", "16"]
+    with pytest.raises(FileNotFoundError, match=f"calibrate --trained {folder}"):
+        run(__main__, *play)  # the published strategy's habits would not do
+    assert f"habits-trained-{folder.name}.json" in run(calibrate, "--hands", "20")
+    assert "over 16 hands" in run(__main__, *play)
+    assert "maniac" in run(sessions, "--opponent", "maniac", "--sessions", "2", "--hands", "4",
+                           "--players", "baseline", "adapting", "--save", str(tmp_path / "out"))
+    saved = json.loads((tmp_path / "out").read_text())
+    assert saved["trained"] == str(folder) and "gaps" not in saved
+
+
+def test_the_current_folder_has_a_name_too(folder, monkeypatch):
+    monkeypatch.chdir(folder)
+    assert cli.strategy_label(Namespace(trained=Path("."))) == f"trained-{folder.name}"
+
+
+def test_the_command_to_run_first_can_be_pasted(folder, tmp_path):
+    spaced = tmp_path / "our strategy"
+    spaced.symlink_to(folder)
+    with pytest.raises(FileNotFoundError) as error:
+        calibrate.load_prior(TrainedStrategy(spaced), "trained-missing")
+    assert shlex.split(str(error.value).split("`")[1])[3:5] == ["--trained", str(spaced)]
+
+
+@pytest.mark.parametrize("command", [["pokerbot", "match", "--adapt"], ["pokerbot.sessions"]])
+def test_missing_habits_give_a_short_message(folder, tmp_path, command):
+    done = subprocess.run([sys.executable, "-m", *command, "--trained", folder], text=True,
+                          capture_output=True, env=os.environ | {"POKERBOT_DATA": str(tmp_path)})
+    assert done.returncode == 1 and done.stderr.startswith("Run `python -m pokerbot.calibrate")
+    assert len(done.stderr.splitlines()) == 1

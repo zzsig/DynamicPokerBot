@@ -23,6 +23,7 @@ from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cards import hand_value
+from pokerbot.luck import board_luck
 from pokerbot.match import summarize
 from pokerbot.opponent_model import group
 from pokerbot.public import FOLD_, KIND, RAISE_, PublicState, walk
@@ -36,6 +37,9 @@ RECENT_HANDS = 20
 RECENT_DECISIONS = 50
 NO_ARTICLE = ("two pair", "trips", "quads")
 MAX_REQUEST = 10_000  # bytes
+# A winner is only named after this many hands, with a rate this many margins away from zero.
+CLEAR_HANDS = 100
+CLEAR_MARGINS = 1.5
 
 
 class Refused(Exception):
@@ -74,6 +78,7 @@ class Game:
     def _clear(self):
         self.bot = AdaptiveBot.fresh(self.strategy, self.prior)
         self.results: list[int] = []  # your chips won in each hand
+        self.adjusted: list[int] = []  # the same without the luck of the board cards
         self.recent: list[dict] = []
         self.moves = deque(maxlen=RECENT_DECISIONS)  # from finished hands since the start
         # For each (street, group of situations): decisions, your actions, the usual actions.
@@ -147,6 +152,7 @@ class Game:
         """Add a finished hand to the results, and let the bot learn from it."""
         self.bot.hand_over(record_hand(hand, BOT))
         self.results.append(hand.winnings()[YOU])
+        self.adjusted.append(round(self.results[-1] - board_luck(hand)))
         shown = hand.folded is None
         self.recent = [*self.recent, {
             "number": len(self.results), "cards": hand.holes[YOU], "board": hand.board,
@@ -177,7 +183,10 @@ class Game:
             "made": [made_hand(hole + hand.board) for hole in hand.holes]
                     if hand.finished and hand.folded is None else None,
             "choices": [describe_choice(choice) for choice in self.choices] if shown else [],
-            "results": self.results, "rate": rate(self.results), "recent": self.recent[::-1],
+            "results": self.results, "rate": rate(self.results),
+            "adjusted": self.adjusted, "adjusted_rate": rate(self.adjusted),
+            "verdict": verdict(self.adjusted),
+            "recent": self.recent[::-1],
             "read": self._read(), "habits": self._habit_rows(),
         }
 
@@ -255,6 +264,27 @@ def rate(results: list[int]) -> dict | None:
         return None
     result = summarize(results, 1)
     return {"rate": result.rate, "margin": result.margin}
+
+
+def verdict(results: list[int]) -> str | None:
+    """Who is ahead: "winning" or "losing" if that is clear, "ahead" or "behind" if it may still
+    flip, "close" if it is open, and None before there is a rate.
+
+    The page is read after every hand, and a 95% range is only meant for one look. Between equal
+    players it left out zero at some point in 27 to 43% of simulated 500-hand matches. With the
+    limits here that fell to 1 to 5% for most styles, but it was about 1 in 10 in one sample of a
+    player with rare, very large results.
+    """
+    found = rate(results)
+    if found is None:
+        return None
+    size = abs(found["rate"])
+    if size <= found["margin"]:
+        return "close"
+    clear = len(results) >= CLEAR_HANDS and size > CLEAR_MARGINS * found["margin"]
+    if found["rate"] > 0:
+        return "winning" if clear else "ahead"
+    return "losing" if clear else "behind"
 
 
 def save_hand(file: Path, hand: Hand) -> None:
