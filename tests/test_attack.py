@@ -1,0 +1,133 @@
+import math
+from random import Random
+
+import numpy as np
+import pytest
+
+from conftest import StubStrategy
+from pokerbot.attack import COMBOS, Attacker, attack_hand, measure
+from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+
+
+def prepared(strategy, deck, actions, button=0, **options):
+    """An attacker in seat 0 and the hand after `actions`."""
+    hand = Hand(deck.split(), button)
+    for action in actions:
+        hand.act(action)
+    attacker = Attacker(strategy, **options)
+    attacker.new_hand()
+    return attacker, hand
+
+
+def test_beats_a_player_who_always_folds():
+    folder = StubStrategy(strong=(1, 0, 0), weak=(1, 0, 0))
+    # It wins the big blind on the button and the small blind otherwise.
+    assert measure(Attacker(folder), 40).rate == pytest.approx(75)
+
+
+def test_never_bluffs_a_player_who_never_folds():
+    caller = StubStrategy(strong=(0, 1, 0), weak=(0, 1, 0))
+    attacker, hand = prepared(caller, "7s 2h As Ad Kc Kd Qh Jh 9c",
+                              [CALL, CHECK, CHECK, CHECK, CHECK, CHECK, CHECK])
+    assert attacker.act(hand.view(), Random(1)) == CHECK
+
+
+def test_bets_a_certain_winner():
+    caller = StubStrategy(strong=(0, 1, 0), weak=(0, 1, 0))
+    attacker, hand = prepared(caller, "As Ks 2d 3h Qs Js Ts 4c 5c", [CALL, CHECK, CHECK])
+    raises = [a.raise_to for a in caller.spot(hand.view()).actions if a.kind == "raise"]
+    assert attacker.act(hand.view(), Random(1)) == Action("raise", max(raises))
+
+
+def test_range_follows_the_bots_actions():
+    # The bot only ever raises strong hands, so a raise rules out every weak one.
+    honest = StubStrategy(strong=(0, 0, 1), weak=(0.5, 0.5, 0))
+    attacker, hand = prepared(honest, "Ks Qh As Ad 2c 7d 9h Js 3c", [Action("raise", 300)], 1)
+    attacker.act(hand.view(), Random(1))
+    possible = {COMBOS[i] for i in np.flatnonzero(attacker.weights)}
+    assert possible and all(honest.card_group(combo, ()) for combo in possible)
+    assert not any(card in combo for combo in possible for card in ("Ks", "Qh"))
+
+
+def test_an_impossible_action_is_noticed():
+    never_raises = StubStrategy(strong=(0, 1, 0), weak=(0, 1, 0))
+    attacker, hand = prepared(never_raises, "Ks Qh As Ad 2c 7d 9h Js 3c",
+                              [Action("raise", 300)], 1)
+    with pytest.raises(RuntimeError):
+        attacker.act(hand.view(), Random(1))
+
+
+def test_the_bots_cards_are_never_used(stub_strategy):
+    results = []
+    for bot_cards in ("As Ad", "4c 5d"):
+        attacker, hand = prepared(stub_strategy, f"Ks Qh {bot_cards} 2c 7d 9h Js 3c",
+                                  [CALL, CHECK, Action("raise", 200)])
+        results.append((attacker.act(hand.view(), Random(1)), attacker.weights.tolist()))
+    assert results[0] == results[1]
+
+
+def test_waits_for_its_first_street(stub_strategy):
+    attacker, hand = prepared(stub_strategy, "As Ah Ks Kh 2c 7d 9h Js 3c", [],
+                              first_street="turn")
+    assert attacker.act(hand.view(), Random(1)) == CALL
+
+
+def test_unknown_sizes_are_added(stub_strategy):
+    attacker, hand = prepared(stub_strategy, "As Ah Ks Kh 2c 7d 9h Js 3c", [],
+                              unknown_sizes=True)
+    known, extra = Attacker(stub_strategy)._raises(hand.view()), attacker._raises(hand.view())
+    assert set(known) < set(extra) and Action("raise", STACK) in extra
+    assert len(extra) == len(set(extra))
+
+
+def test_averaging_over_the_bots_hands_does_not_change_the_average(stub_strategy):
+    """Scoring with every possible hand must agree with scoring the cards actually dealt."""
+    differences = []
+    for index in range(1500):
+        rng = Random(index)
+        hand = Hand.deal(rng, index % 2)
+        attacker = Attacker(stub_strategy)
+        attacker.new_hand()
+        while not hand.finished:
+            view, board = hand.view(), hand.board
+            if hand.actor == 1:
+                hand.act(stub_strategy.decide(view).pick(rng))
+            else:
+                # Cheap fixed play: this test is about the scoring, not the choices.
+                hand.act(rng.choice([view.passive, view.passive, view.raise_to(3 * view.pot)
+                                     if view.can_raise else view.passive]))
+        if hand.folded is None:
+            differences.append(attacker.expected_showdown(hand, 0, board, rng) - hand.winnings()[0])
+    n = len(differences)
+    spread = np.std(differences) / math.sqrt(n)
+    assert n > 300 and abs(np.mean(differences)) < 3.5 * spread
+
+
+def test_same_seed_same_result(stub_strategy):
+    attacker = Attacker(stub_strategy)
+    assert attack_hand(attacker, 1, 0) == attack_hand(attacker, 1, 0)
+    assert measure(attacker, 8, seed=2) == measure(attacker, 8, seed=2, workers=2)
+
+
+def test_attacks_the_real_format(toy):
+    from conftest import toy_bucket
+    from pokerbot.strategy import GtoStrategy
+
+    strategy = GtoStrategy(toy[0], bucket=toy_bucket)
+    for index in range(6):
+        assert abs(attack_hand(Attacker(strategy), 1, index)) <= STACK
+
+
+def test_fold_is_chosen_when_it_loses_least():
+    honest = StubStrategy(strong=(0, 0, 1), weak=(1, 0, 0))
+    attacker, hand = prepared(honest, "7s 2h As Ad 2c 7d 9h Js 3c", [Action("raise", 5000)], 1)
+    honest.spot = lambda view, spot=honest.spot: _with_size(spot(view), 5000)
+    assert attacker.act(hand.view(), Random(1)) == FOLD
+
+
+def _with_size(spot, amount):
+    from dataclasses import replace
+
+    if spot.view.min_raise_to is None or spot.view.min_raise_to > amount:
+        return spot
+    return replace(spot, actions=(*spot.actions[:2], Action("raise", amount)))

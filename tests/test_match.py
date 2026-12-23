@@ -1,0 +1,125 @@
+from collections import Counter
+from random import Random
+
+import pytest
+
+from pokerbot.match import (
+    average_all_in, play_deal, play_hand, play_match, run_parallel, summarize)
+from pokerbot.opponents import OPPONENTS, AllInBot, GtoBot, StyleBot, strength
+from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+
+
+class Folder:
+    def new_hand(self):
+        pass
+
+    def act(self, view, rng):
+        return FOLD if view.to_call else CHECK
+
+
+class Watcher(Folder):
+    """Folds, and remembers every deal it saw."""
+
+    def __init__(self):
+        self.seen = []
+
+    def act(self, view, rng):
+        self.seen.append((view.hole, view.seat == view.button))
+        return super().act(view, rng)
+
+
+def test_summary_of_known_numbers():
+    result = summarize([100.0, -100.0, 300.0, 100.0], hands_per_sample=2)
+    assert result.rate == 100 and result.hands == 8
+    assert result.margin == pytest.approx(1.96 * 163.299 / 2, rel=1e-3)
+    assert "+100.0" in str(result)
+
+
+def test_always_folding_first_loses_the_blinds():
+    result, _ = play_match(Folder(), AllInBot(), 50)
+    assert result.rate == -75 and result.margin == 0
+
+
+def test_identical_players_come_out_exactly_even():
+    result, _ = play_match(AllInBot(), AllInBot(), 30)
+    assert result.rate == 0 and result.margin == 0
+
+
+def test_both_sides_of_a_deal_are_played():
+    bot, opponent = Watcher(), Watcher()
+    play_deal(bot, opponent, seed=1, index=0)
+    # Only the button acts in these hands, and both players get the button's cards once.
+    assert len(bot.seen) == len(opponent.seen) == 1
+    assert bot.seen == opponent.seen
+
+
+def test_same_seed_same_result_with_any_number_of_workers(stub_strategy):
+    opponent = OPPONENTS["maniac"]()
+    first = play_match(GtoBot(stub_strategy), opponent, 40, seed=3)
+    assert first == play_match(GtoBot(stub_strategy), opponent, 40, seed=3, workers=2)
+    assert first != play_match(GtoBot(stub_strategy), opponent, 40, seed=4)
+
+
+def test_changing_one_player_does_not_change_the_deals(stub_strategy):
+    deals = []
+    for opponent in OPPONENTS.values():
+        bot = Watcher()
+        for index in range(5):
+            play_deal(bot, opponent(), seed=1, index=index)
+        deals.append([hole for hole, on_button in bot.seen if on_button])
+    assert all(deal == deals[0] for deal in deals)
+
+
+def test_all_in_average_is_close_to_the_true_chance():
+    deck = "As Ah Ks Kh 2c 7d 9h Js 3c".split()
+    hand = Hand(deck, 0)
+    hand.act(Action("raise", STACK))
+    hand.act(CALL)
+    values = [average_all_in(hand, (), Random(i)) / STACK for i in range(20)]
+    # Aces beat kings about 82% of the time, so they win about 0.64 of a stack on average.
+    assert sum(values) / 20 == pytest.approx(0.64, abs=0.03)
+
+
+def test_no_averaging_when_the_betting_ends_on_the_river():
+    hand = Hand("As Ah Ks Kh 2c 7d 9h Js Kc".split(), 0)
+    caller = StyleBot(call_above=-1, raise_above=2, bluff=0, size=0)
+    assert play_hand(hand, (caller, caller), [Random(1), Random(2)]) == -100
+
+
+def test_run_parallel_keeps_the_order():
+    assert run_parallel(lambda i: i * i, 50, 3) == [i * i for i in range(50)]
+
+
+def test_sources_are_counted(stub_strategy):
+    _, sources = play_match(GtoBot(stub_strategy), OPPONENTS["always-calls"](), 20, workers=2)
+    assert isinstance(sources, Counter) and set(s for _, s in sources) == {"exact"}
+    assert sources["preflop", "exact"] >= 40
+
+
+@pytest.mark.parametrize("name", OPPONENTS)
+def test_opponents_play_complete_legal_hands(name):
+    rng = Random(2)
+    for number in range(150):
+        hand = Hand.deal(rng, number % 2)
+        play_hand(hand, (OPPONENTS[name](), OPPONENTS["random"]()), (rng, rng))
+        assert hand.finished and sum(hand.winnings()) == 0
+
+
+def test_opponents_have_the_habits_they_are_named_for():
+    def folds(name):
+        rng, bot, count = Random(5), OPPONENTS[name](), 0
+        for number in range(300):
+            hand = Hand.deal(rng, 0)
+            hand.act(Action("raise", 300))
+            count += bot.act(hand.view(), rng) == FOLD
+        return count / 300
+
+    assert folds("always-calls") == 0
+    assert folds("calls-too-much") < folds("tight-aggressive") < folds("folds-too-much")
+
+
+def test_strength():
+    assert strength(("As", "Ah"), ()) > strength(("9s", "8s"), ()) > strength(("7s", "2h"), ())
+    assert strength(("As", "Ks"), ("Qs", "Js", "Ts")) == 1
+    on_board = ("As", "Ks", "Qs", "Js", "Ts")
+    assert strength(("2h", "3d"), on_board) == 0.5  # everyone ties

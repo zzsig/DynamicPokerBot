@@ -1,0 +1,97 @@
+"""Command line: `python -m pokerbot match`, `attack` or `watch`."""
+
+import argparse
+import os
+from collections import Counter
+from random import Random
+
+from pokerbot.attack import Attacker, measure
+from pokerbot.match import play_match
+from pokerbot.opponents import OPPONENTS, GtoBot
+from pokerbot.strategy import GAPS, GtoStrategy
+from pokerbot.table import STREETS, Hand, PlayerActed
+
+
+def describe_sources(sources: Counter) -> str:
+    """The share of decisions that did not come straight from the stored strategy."""
+    parts = []
+    for street in STREETS:
+        total = sum(n for (s, _), n in sources.items() if s == street)
+        shares = [f"{source} {n / total:.1%}" for (s, source), n in sorted(sources.items())
+                  if s == street and source != "exact"]
+        if shares:
+            parts.append(f"{street}: {', '.join(shares)}")
+    return "; ".join(parts) or "every decision had its own row"
+
+
+def match(args):
+    names = [*OPPONENTS, "itself"] if args.opponent == "all" else [args.opponent]
+    for name in names:
+        bot = GtoBot(GtoStrategy(gaps=args.gaps))
+        opponent = GtoBot(bot.strategy) if name == "itself" else OPPONENTS[name]()
+        result, sources = play_match(bot, opponent, args.hands // 2, args.seed, args.workers)
+        print(f"{name:17}{result}\n{'':17}{describe_sources(sources)}", flush=True)
+
+
+def attack(args):
+    attacker = Attacker(GtoStrategy(gaps=args.gaps), args.first_street, args.unknown_sizes)
+    result = measure(attacker, args.hands, args.seed, args.workers)
+    print(f"The attacker wins {result}. The bot can lose at least about this much.")
+
+
+def watch(args):
+    bot = GtoBot(GtoStrategy(gaps=args.gaps))
+    opponent = GtoBot(bot.strategy) if args.opponent == "itself" else OPPONENTS[args.opponent]()
+    rng = Random(args.seed)
+    names = ("Bot", "Opponent")
+    for number in range(args.hands):
+        hand = Hand.deal(rng, button=number % 2)
+        for player in (bot, opponent):
+            player.new_hand()
+        while not hand.finished:
+            hand.act((bot, opponent)[hand.actor].act(hand.view(), rng))
+        print(f"\nHand {number + 1}. Bot has {' '.join(hand.holes[0])}, opponent has "
+              f"{' '.join(hand.holes[1])}. {names[hand.button]} has the button.")
+        for event in hand.history:
+            if isinstance(event, PlayerActed):
+                print(f"  {names[event.seat]}: {event.action}")
+            else:
+                print(f"  {event.street.capitalize()}: {' '.join(event.cards)}")
+        print(f"  Bot's result: {hand.winnings()[0]:+} chips")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="pokerbot", description=__doc__)
+    commands = parser.add_subparsers(required=True)
+    opponents = [*OPPONENTS, "itself"]
+
+    def command(name, function, help, hands):
+        sub = commands.add_parser(name, help=help)
+        sub.set_defaults(function=function)
+        sub.add_argument("--hands", type=int, default=hands)
+        sub.add_argument("--seed", type=int, default=1, help="the same seed repeats the result")
+        sub.add_argument("--gaps", choices=GAPS, default="nearest",
+                         help="what to do in situations the strategy does not cover")
+        return sub
+
+    sub = command("match", match, "play the bot against scripted opponents", 20_000)
+    sub.add_argument("--opponent", choices=[*opponents, "all"], default="all")
+    sub.add_argument("--workers", type=int, default=os.cpu_count())
+    sub = command("attack", attack, "measure how much the bot can lose", 2_000)
+    sub.add_argument("--first-street", choices=STREETS, default="preflop",
+                     help="the attacker only checks and calls before this street")
+    sub.add_argument("--unknown-sizes", action="store_true",
+                     help="also attack with bet sizes the strategy was not trained on (slow)")
+    sub.add_argument("--workers", type=int, default=os.cpu_count())
+    sub = command("watch", watch, "print hands as they are played", 3)
+    sub.add_argument("--opponent", choices=opponents, default="itself")
+
+    args = parser.parse_args()
+    smallest = 1 if args.function is watch else 4
+    if args.hands < smallest:
+        parser.error(f"--hands must be at least {smallest}")
+    args.function(args)
+
+
+if __name__ == "__main__":
+    main()
