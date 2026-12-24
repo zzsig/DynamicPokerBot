@@ -941,3 +941,98 @@ Marks, all for the gain over the bot before:
 
 If mark 1, 5 or 7 is missed, the advice is not to merge this. The run does not test an opponent who knows the
 bot, and it does not test solving.
+
+## Results of run H
+
+Raw results: `type-measurements/run-h` in the project's files. Code 66c1aee, in bb/100 with 95% ranges.
+**All seven marks were met.** "Gain" is over the bot before, on the same cards.
+
+**Weak players drawn from real people,** 100 sessions of 300 deals each, seed 51:
+
+| Player | Before, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 hands |
+| --- | --- | --- | --- | --- | --- |
+| final-9 | +9.3 | +33.0 | +6.8 ± 11.6 | +16.7 ± 8.0 | +23.7 ± 6.6 |
+| final-10 | -1.4 | +62.9 | +43.5 ± 21.1 | +50.9 ± 14.0 | +64.3 ± 8.3 |
+| final-11 | +75.0 | +73.2 | -5.2 ± 19.7 | -1.1 ± 14.4 | -1.7 ± 9.0 |
+| final-12 | +174.4 | +204.3 | +75.8 ± 26.3 | +50.3 ± 20.9 | +29.9 ± 11.0 |
+| final-13 | +0.9 | +25.4 | +13.0 ± 11.7 | +16.5 ± 8.6 | +24.5 ± 5.8 |
+| final-14 | +73.9 | +70.5 | +14.7 ± 16.8 | +6.3 ± 14.8 | -3.4 ± 10.0 |
+| final-15 | +156.4 | +163.1 | +40.0 ± 29.2 | +21.5 ± 21.3 | +6.6 ± 11.3 |
+| final-16 | +77.7 | +70.2 | +0.9 ± 17.8 | -4.9 ± 12.0 | -7.6 ± 8.7 |
+| **average** | **+70.8 ± 6.4** | **+87.8 ± 5.8** | **+23.7 ± 8.5** | **+19.5 ± 6.6** | **+17.1 ± 3.7** |
+| without the player it gains most from | | | +16.2 ± 8.6 | +15.0 ± 6.9 | +10.3 ± 4.0 |
+| usual casual player (seed 52) | +44.6 | +61.8 | +11.5 ± 17.0 | +15.3 ± 13.0 | +17.2 ± 9.2 |
+
+- In the first 50 hands the bot now wins +81.7 ± 14.6 on average, where it won +58.0 ± 14.9.
+- The player it gains most from is final-12 in the first 50 hands, and final-10 in the first 100 and in all 300.
+- The gain is uneven. Over 300 hands the new bot clearly wins more from four of the eight players and
+  clearly less from none. The other four show no clear difference.
+
+**Near-GTO players and simple rules,** 24 sessions of 300 deals each, seed 2051:
+
+| Opponent | Before | New | Gain |
+| --- | --- | --- | --- |
+| leaky-calls-flop | +28.2 | +33.7 | +5.5 ± 8.7 |
+| leaky-folds-river | +21.1 | +24.9 | +3.8 ± 4.6 |
+| leaky-raises-river | +12.4 | +12.6 | +0.2 ± 3.9 |
+| leaky-passive-late | +17.5 | +18.2 | +0.7 ± 5.4 |
+| leaky-bluffs-early | +22.3 | +22.5 | +0.2 ± 2.9 |
+| leaky-tightens-up | +117.6 | +117.3 | -0.3 ± 15.3 |
+| loose-passive | +508.4 | +508.0 | -0.4 ± 7.8 |
+| loose-aggressive | +84.4 | +88.4 | +3.9 ± 10.4 |
+| overbettor | +62.3 | +55.9 | -6.4 ± 7.9 |
+| steady-bettor | +153.9 | +149.9 | -4.0 ± 10.4 |
+| itself | +7.3 | +12.1 | +4.7 ± 5.0 |
+| **6 leaky** | | | **+1.7 ± 3.8** |
+| **4 with rules of their own** | | | **-1.7 ± 4.8** |
+
+- No clear difference against any of them. An average loss of more than about 2 bb/100 to the six leaky
+  ones is unlikely.
+- The types of run G won +15.0 ± 7.2 more from the four with rules of their own. That is gone, because
+  the types now describe real people, and those four don't play like real people.
+
+**What this doesn't show:** the weak players come from the same crowd as the types, people who played online in
+2009. A crowd that plays in another way could give a smaller gain. Solving was off, and nobody misled the
+bot (run I does that).
+
+**A fault of these players,** found after the run by those who made them: when someone else bet or raised
+last, real people nearly always check to that person, whatever they hold. On the flop they bet 12% of the
+time then, on the turn 8%, on the river 15%. These players did so 23, 32 and 34% of the time, and over 70%
+with two pair or better. So their checks told more about their hands than real people's do, and every
+bot's winnings against them are probably too high. The comparison of the two bots is still fair, but
+the gain against real people could differ. The next check repeats it with corrected players.
+
+## Plan for run I: misleading the bot that recognizes types
+
+Written before the run. The bot now goes most of the way to its read from the second hand on, so someone who
+knows this could mislead it quickly. This run repeats the attack of run E with a shorter show: the opponent
+plays 25 deals with a big false habit (`folds`, `calls` or `raises`) and then attacks for 50 deals, knowing
+how the bot plays by now. A fourth attacker shows no false habit. All attack from before the flop on.
+
+Three bots play the same cards against each attack: the baseline, the bot before (main at b2f5e73), and the
+new one. 48 sessions of 75 deals each, seed 2052, without solving. A cost is what the attacker wins from
+the new bot, less what it wins from another one. The three attacks that mislead first are averaged within
+each session, because they play the same deals.
+
+1. **Main mark:** the average cost over the bot before of the three who mislead, while attacking, does not
+   have its whole 95% range above zero.
+2. The same for the average cost over the baseline.
+3. The same for both costs of the attacker who shows no false habit.
+
+This run has fewer hands than run E, so it can only find a large cost. The result must name the largest
+cost that the ranges leave possible. If a mark is missed, Zachary has to weigh that cost against what the bot
+wins from weak players.
+
+## Plan for a check on corrected weak players
+
+Written before the run. Both bots of run H (this branch, and main with the same players) play the
+corrected players of pull request 26 at 8b446c8, which mostly check to whoever bet last and hide great
+hands about as often as real people: the nine of `weak.PRACTICE`, 48 sessions of 300 deals each, seed 75, and
+the usual casual player, 48 sessions of 300 deals, seed 76. No settings change. The final set isn't
+ready yet, so these are practice players, but nothing here was fitted to them.
+
+1. **Main mark:** over all 300 hands, the whole 95% range of the average gain over the nine is above zero.
+2. Over the first 50 hands, the best estimate of that average is above zero.
+3. Against the usual casual player, no range of the gain lies wholly below zero.
+
+If one is missed, the advice is to wait with merging.

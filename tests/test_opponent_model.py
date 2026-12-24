@@ -400,6 +400,11 @@ class OfType:
         return FOLD if kind == 0 else view.passive
 
 
+def test_the_bot_mostly_trusts_its_picture_of_people_after_one_hand():
+    trust = [learned(OfType(name, 1), 1).trust for name in COMMON]
+    assert 0.8 < np.mean(trust) < 0.95
+
+
 def test_people_of_a_common_type_are_recognized_within_25_hands():
     """Real groups overlap, so the right type only has to stand out from what it was before."""
     before = TypeModel(make_prior()).likely()
@@ -528,6 +533,20 @@ def test_what_a_type_expects_changes_with_every_hand():
         expected.append(model.by_type(state, 0, everyone, table))
     folds = [chances[:, :, 0].mean(axis=1) for chances in expected]
     assert (folds[-1] > folds[0] + 0.01).all()
+
+
+def test_each_price_gets_its_own_answer():
+    """Also when one model is asked about two prices in what counts as the same situation."""
+    model, table = TypeModel(make_prior()), board_table(("2c", "7d", "9h", "Js", "3c"))
+    state = PublicState(0)
+    state.street, state.board = "river", ("2c", "7d", "9h", "Js", "3c")
+    state.bets, state.paid = [0, 0], [300, 300]
+    small, large = state.after_raise(0, 540), state.after_raise(0, 2100)  # 0.9 and 3.5 pots
+    assert small.situation(1) == large.situation(1)
+    weights = table.possible / table.possible.sum()
+    first = weights @ model.chances(small, 1, weights, table)[:, 0]
+    assert weights @ model.chances(large, 1, weights, table)[:, 0] > first + 0.1
+    assert weights @ model.chances(small, 1, weights, table)[:, 0] == first
 
 
 def test_a_leak_of_a_player_near_the_baseline_is_learned():
