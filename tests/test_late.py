@@ -1,5 +1,6 @@
 """The comparison of ways to play the turn and river."""
 
+import copy
 import json
 from dataclasses import replace
 from random import Random
@@ -8,10 +9,11 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import late
+from pokerbot import late, weak
+from pokerbot.adaptive import AdaptSettings
 from pokerbot.boards import combo_index
 from pokerbot.cards import COMBOS
-from pokerbot.opponent_model import LOOSENESS, Prior
+from pokerbot.opponent_model import LOOSENESS, OpponentModel, Prior
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import SOLVED, LeakyBot, PickyLeakyBot
 from pokerbot.search import Settings
@@ -86,28 +88,47 @@ def test_the_opponent_gets_cards_that_fit_their_betting(stack):
     hand.act(CALL)
     asked, spot = set(), bot.strategy.spot
     bot.strategy.spot = lambda view: asked.add(view.stack) or spot(view)
-    observer.watch(hand)
+    hero = StubStrategy(strong=(0, 1, 0), weak=(1, 0, 0))  # calls with strong hands only
+    observer.watch(hand, hero)
     assert asked == {stack}
     rng = Random(1)
-    rivers = set()
+    rivers, ours = set(), set()
     for _ in range(50):
         deal = observer.another_deal(hand, rng)
-        assert deal.holes[0] == hand.holes[0] and deal.board == hand.board
+        assert deal.board == hand.board
         assert deal.history == hand.history and deal.actor == hand.actor
         assert deal.view().stack == stack
-        assert StubStrategy().card_group(deal.holes[1], ())
+        assert all(StubStrategy().card_group(hole, ()) for hole in deal.holes)
+        assert not observer.weights[combo_index(deal.holes[0])]
+        ours.add(deal.holes[0])
         rivers.add(deal.runout[4])
         assert len({*deal.holes[0], *deal.holes[1], *deal.runout}) == 9
-    assert len(rivers) > 20
+    assert len(rivers) > 20 and len(ours) > 20
+
+
+def watched(hand, ours=None):
+    observer = late.Observer(late.KnownStrategy(GtoBot(StubStrategy())))
+    observer.watch(hand, StubStrategy())
+    if ours:
+        observer.ours[:] = 0
+        observer.ours[combo_index(ours)] = 1
+    return observer
+
+
+def test_the_bots_cards_are_as_likely_as_its_betting_makes_them():
+    observer = watched(play(*TO_TURN))  # it raised before the flop and checked after it
+    strong, weak = (observer.ours[combo_index(hole)] for hole in (("Qd", "Qs"), ("3c", "8d")))
+    assert strong == pytest.approx(0.5 * 0.5) and weak == pytest.approx(0.1 * 0.9)
+    assert observer.ours[combo_index(("Ah", "Kd"))] == 0  # on the board
 
 
 def test_likelier_cards_come_more_often():
-    observer = late.Observer(late.KnownStrategy(GtoBot(StubStrategy())))
     hand = play(*TO_TURN)
-    observer.watch(hand)
+    observer = watched(hand, ("Ac", "Kc"))
     often, seldom = (combo_index(hole) for hole in (("Qd", "Qs"), ("3c", "8d")))
-    observer.weights[:] = 0
-    observer.weights[[often, seldom]] = 9, 1
+    observer.theirs[:] = 0
+    observer.theirs[[often, seldom]] = 9, 1
+    observer.theirs[combo_index(("Ac", "Ad"))] = 9  # impossible against this hand
     rng = Random(2)
     drawn = [observer.another_deal(hand, rng).holes[1] for _ in range(400)]
     assert drawn.count(COMBOS[often]) / 400 == pytest.approx(0.9, abs=0.05)
@@ -120,10 +141,10 @@ def test_a_showdown_counts_as_the_average_over_the_opponents_hands():
             return view.passive
 
     hand = play(*TO_TURN)
-    observer = late.Observer(late.KnownStrategy(GtoBot(StubStrategy())))
-    observer.watch(hand)
+    observer = watched(hand, ("Ac", "Kc"))
+    deal = observer.another_deal(hand, Random(3))
     before = observer.weights.copy()
-    results = {observer.finish(play(*TO_TURN), Checks(), Checks(), (Random(1), Random(2)))
+    results = {observer.finish(copy.deepcopy(deal), Checks(), Checks(), (Random(1), Random(2)))
                for _ in range(2)}
     assert (observer.weights == before).all()  # ready to be used again
     (result,) = results
@@ -141,11 +162,11 @@ def test_a_fold_counts_as_the_chips_lost():
         def act(self, view, rng):
             return view.raise_to(600) if view.can_raise else view.passive
 
-    observer = late.Observer(late.KnownStrategy(GtoBot(StubStrategy())))
-    observer.watch(play(*TO_TURN))
+    observer = watched(play(*TO_TURN))
     rngs = Random(1), Random(2)
-    assert observer.finish(play(*TO_TURN), Folds(), Bets(), rngs) == -300
-    assert observer.finish(play(*TO_TURN), Bets(), Folds(), rngs) == 300
+    for bot, opponent, result in ((Folds(), Bets(), -300), (Bets(), Folds(), 300)):
+        deal = observer.another_deal(play(*TO_TURN), Random(1))
+        assert observer.finish(deal, bot, opponent, rngs) == result
 
 
 def session(prior, players=late.PLAYERS, **options):
@@ -162,6 +183,63 @@ def test_sessions_repeat_exactly_and_players_do_not_affect_each_other(prior):
     assert (session(prior, index=1) != results).any()
     reached = (results != 0).any(axis=0)
     assert 0 < reached.sum() < 8  # hands that end before the turn count as no difference
+
+
+def test_one_in_so_many_deals_is_measured_from_both_positions(prior, monkeypatch):
+    seen = []
+    watch = late.Observer.watch
+    monkeypatch.setattr(late.Observer, "watch", lambda self, hand, bot: (
+        seen.append((bot.model.hands, hand.button)), watch(self, hand, bot)))
+    assert session(prior, learn=2, deals=41, every=4, repeats=1).shape == (3, 10)
+    assert {(hands - 2) % 4 for hands, _ in seen} == {0} and max(seen)[0] < 42
+    assert {button for _, button in seen} == {0, 1}
+
+
+def test_weak_people_can_be_the_opponent(prior):
+    results = late.play_session(
+        StubStrategy(), prior, lambda: weak.PRACTICE["station"].meet("a"), 2, 6, 1, 1, 0,
+        late.ALL_PLAYERS, solving=QUICK)
+    assert results.shape == (5, 6) and (results != 0).any()
+
+
+def test_every_player_is_what_its_name_says(prior):
+    model, settings = OpponentModel(prior), AdaptSettings(cap=0.5)
+    players = late.make_players(StubStrategy(), model, settings, QUICK)
+    assert set(players) == set(late.ALL_PLAYERS)
+    assert type(players["adapting"].strategy) is StubStrategy
+    for name in ("adapting", "adapting-solved"):
+        assert players[name].model is model and players[name].settings == settings
+    for name in ("solving", "adapting-solved"):
+        assert type(players[name].strategy) is late.SearchStrategy
+    for name, bigger in (("both", True), ("small-bets", False)):
+        strategy = players[name].strategy
+        assert strategy.bigger_bets == bigger
+        assert strategy.reading.model is model and strategy.reading.settings == settings
+
+
+def test_a_whole_set_of_people_can_be_played(prior, monkeypatch, tmp_path):
+    monkeypatch.setattr(late, "make_strategy", lambda args: StubStrategy())
+    monkeypatch.setattr(late, "load_prior", lambda strategy, label: prior)
+    met = []
+
+    def play_session(strategy, prior, meet, learn, deals, *rest, every):
+        met.append(meet())
+        return np.ones((2, deals // every))
+
+    monkeypatch.setattr(late, "play_session", play_session)
+    path = tmp_path / "set.json"
+    common = ["late", "--sessions", "2", "--deals", "6", "--workers", "1"]
+    monkeypatch.setattr("sys.argv", [*common, "--set", "practice", "--every", "3", "--players",
+                                     "both", "small-bets", "--save", str(path)])
+    late.main()
+    assert len({person.habits for person in met}) == 2 * len(weak.PRACTICE)
+    saved = json.loads(path.read_text())
+    assert saved["every"] == 3 and list(saved["chips_by_session_and_deal"]) == list(weak.PRACTICE)
+    for wrong in (["--set", "final", "--attack"], ["--set", "final", "--opponent", "nit"],
+                  ["--opponent", "nit", "--every", "0"], ["--opponent", "nit", "--every", "7"]):
+        monkeypatch.setattr("sys.argv", [*common, *wrong])
+        with pytest.raises(SystemExit):
+            late.main()
 
 
 def test_only_deals_after_learning_are_measured(prior, monkeypatch):

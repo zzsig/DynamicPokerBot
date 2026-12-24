@@ -12,7 +12,8 @@ from pokerbot import solver
 from pokerbot.boards import board_table
 from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.solver import (
-    ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, Habits, Sizes, Solution, build,
+    ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, BotSizes, Habits, Sizes, Solution,
+    build,
 )
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
@@ -110,6 +111,20 @@ def test_all_in_is_left_out_when_it_is_many_pots():
     assert after_bet.moves == (FOLD_MOVE, CALL_MOVE, 9000)
     sizes = Sizes((1.0,), (1.0,), 2, all_in_until=4)
     assert build(1200, 0, sizes).moves == (CALL_MOVE, 2400, 8800)
+
+
+def test_only_the_bot_gets_its_own_sizes():
+    few, river = Sizes((0.5,), (), 1, all_in_until=1), Sizes((1.0,), (), 1, all_in_until=1)
+    later = BotSizes(0, Sizes((2.0,), (), 1, all_in_until=1))
+    root = build(1000, 1, few, river, bot=BotSizes(0, Sizes((0.5, 3.0), (), 2), later))
+    assert root.moves == (CALL_MOVE, 1000)  # seat 1 acts first
+    checked, bet = root.children
+    assert checked.player == 0 and checked.moves == (CALL_MOVE, 1000, 6000, 9000)  # and all in
+    assert bet.moves == (FOLD_MOVE, CALL_MOVE, 9000)  # may raise all in, unlike seat 1
+    assert checked.children[1].moves == (FOLD_MOVE, CALL_MOVE)
+    after = checked.children[0].river
+    assert after.moves == (CALL_MOVE, 2000)
+    assert after.children[0].moves == (CALL_MOVE, 4000)
 
 
 def test_extra_bets_are_added_only_where_asked():

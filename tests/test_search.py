@@ -185,7 +185,7 @@ def test_each_street_has_its_own_sizes():
     raises = [strategy.spot(play(*moves).view()).actions[1] for moves in (TO_TURN, TO_RIVER)]
     assert raises == [raise_to(300), raise_to(540)]
     start, _ = _split(play(*TO_TURN).history)
-    ending = strategy._root(0, STACK, start, ()).children[0].children[0]
+    ending = strategy._root(1, 0, STACK, start, ()).children[0].children[0]
     assert ending.river.moves == (CALL_MOVE, 420, 9700)
 
 
@@ -222,7 +222,7 @@ def test_the_bets_fit_the_real_stack():
     assert strategy.spot(river).actions == (CHECK, raise_to(1100))
     # During the turn the river is planned for the same stack.
     start, _ = _split(turn.history)
-    ending = strategy._root(0, 2000, start, ()).children[0].children[0]
+    ending = strategy._root(1, 0, 2000, start, ()).children[0].children[0]
     assert ending.river.moves == (CALL_MOVE, 1700)
 
 
