@@ -929,3 +929,22 @@ Marks, all for the gain over the bot before:
 
 If mark 1, 5 or 7 is missed, the advice is not to merge this. The run does not test an opponent who knows the
 bot, and it does not test solving.
+
+## Plan for run I: misleading the bot that recognizes types
+
+Written before the run. The bot now goes most of the way to its read from the second hand on, so someone who
+knows this could mislead it quickly. This run repeats the attack of run E with a shorter show: the opponent
+plays 25 deals with a big false habit (`folds`, `calls` or `raises`) and then attacks for 75 deals, knowing
+how the bot plays by now. A fourth attacker shows no false habit. All attack from before the flop.
+
+Three bots play the same cards against each attack: the baseline, the bot before (main at b2f5e73, which is
+this code without the types), and the new one. 16 sessions of 100 deals, seed 2052, without solving. A
+cost is what the attacker wins from the new bot, less what it wins from another one.
+
+1. **Main mark:** over the three attackers who mislead, the average cost over the bot before, while
+   attacking, does not have its whole 95% range above zero.
+2. The same for the cost over the baseline.
+3. The same for both costs of the attacker who shows no false habit.
+
+This run is short, so it can only find a large cost. If a mark is missed, Zachary has to weigh that cost
+against what the bot wins from weak players.
