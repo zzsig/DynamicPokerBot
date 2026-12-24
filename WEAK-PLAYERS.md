@@ -65,19 +65,31 @@ folder; `groups_table.py` there prints the real numbers from them.
 
 | | casual | station | nit | maniac | fit-or-fold | one-shot | cheapskate |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Raises first on the button | 56 / 55 | 50 / 51 | 50 / 44 | 76 / 82 | 52 / 52 | 72 / 72 | 60 / 60 |
-| Folds to that raise | 44 / 44 | 37 / 38 | 61 / 71 | 48 / 49 | 36 / 36 | 53 / 53 | 47 / 46 |
-| Raises it again | 14 / 14 | 12 / 11 | 12 / 12 | 25 / 32 | 13 / 13 | 17 / 17 | 14 / 14 |
-| Bets the flop after raising | 63 / 64 | 56 / 56 | 62 / 63 | 76 / 84 | 61 / 60 | 75 / 84 | 65 / 62 |
-| Bets the turn after betting | 49 / 47 | 46 / 46 | 46 / 43 | 54 / 70 | 50 / 50 | 43 / 28 | 46 / 48 |
-| Bets the flop otherwise | 20 / 22 | 14 / 19 | 14 / 18 | 24 / 45 | 26 / 28 | 16 / 20 | 19 / 22 |
-| Folds to a bet on the flop | 45 / 44 | 37 / 30 | 49 / 54 | 44 / 41 | 51 / 59 | 47 / 46 | 47 / 43 |
-| on the turn | 42 / 45 | 33 / 28 | 46 / 54 | 44 / 47 | 45 / 54 | 46 / 49 | 40 / 45 |
-| on the river | 52 / 53 | 46 / 38 | 54 / 61 | 54 / 56 | 55 / 53 | 55 / 57 | 53 / 54 |
-| Folds to small bets (up to 0.4 pot) | 26 / 30 | 21 / 16 | 27 / 28 | 26 / 29 | 27 / 35 | 27 / 29 | 23 / 16 |
-| Folds to about the pot | 56 / 56 | 46 / 38 | 66 / 68 | 60 / 57 | 58 / 65 | 63 / 62 | 63 / 62 |
-| Raises a bet on the flop | 13 / 14 | 10 / 11 | 15 / 14 | 19 / 25 | 12 / 11 | 17 / 17 | 14 / 13 |
-| Shown river bets that were bluffs | 25 / 27 | 26 / 22 | 18 / 25 | 28 / 34 | 25 / 26 | 21 / 15 | 23 / 30 |
+| Raises first on the button | 56 / 56 | 50 / 51 | 50 / 44 | 76 / 82 | 52 / 52 | 72 / 73 | 60 / 60 |
+| Folds to that raise | 44 / 44 | 37 / 38 | 61 / 71 | 48 / 47 | 36 / 36 | 53 / 52 | 47 / 47 |
+| Raises it again | 14 / 14 | 12 / 12 | 12 / 12 | 25 / 33 | 13 / 13 | 17 / 18 | 14 / 14 |
+| Bets the flop after raising | 63 / 64 | 56 / 56 | 62 / 64 | 76 / 85 | 61 / 60 | 75 / 84 | 65 / 64 |
+| Bets the turn after betting | 49 / 49 | 46 / 46 | 46 / 43 | 54 / 70 | 50 / 50 | 43 / 28 | 46 / 47 |
+| Bets the flop otherwise | 20 / 22 | 14 / 20 | 14 / 18 | 24 / 46 | 26 / 28 | 16 / 20 | 19 / 22 |
+| Folds to a bet on the flop | 45 / 44 | 37 / 31 | 49 / 54 | 44 / 40 | 51 / 58 | 47 / 46 | 47 / 43 |
+| on the turn | 42 / 46 | 33 / 28 | 46 / 54 | 44 / 48 | 45 / 52 | 46 / 48 | 40 / 45 |
+| on the river | 52 / 53 | 46 / 36 | 54 / 62 | 54 / 56 | 55 / 54 | 55 / 56 | 53 / 52 |
+| Folds to small bets (up to 0.4 pot) | 26 / 29 | 21 / 17 | 27 / 31 | 26 / 29 | 27 / 32 | 27 / 30 | 23 / 18 |
+| Folds to about the pot | 56 / 55 | 46 / 38 | 66 / 68 | 60 / 58 | 58 / 66 | 63 / 62 | 63 / 61 |
+| Raises a bet on the flop | 13 / 14 | 10 / 11 | 15 / 14 | 19 / 26 | 12 / 11 | 17 / 17 | 14 / 14 |
+| Folds when its bet is raised after the flop | 39 / 42 | 36 / 36 | 39 / 37 | 43 / 43 | 38 / 39 | 43 / 43 | 36 / 37 |
+| Shown river bets that were bluffs | 25 / 28 | 26 / 24 | 18 / 24 | 28 / 33 | 25 / 25 | 21 / 16 | 23 / 29 |
+
+People also react to the size of a bet, and the bot bets other sizes than they do. So the casual player
+was also compared with the bot as its opponent, at the sizes that the bot uses (pooled counts of all
+1,064,120 hands, regulars included). It folds 38% to a first raise (real people 43%), 17% when raised after
+only calling (16%), 42% to a second raise (44%), 46%, 46% and 61% to a bet on the flop, turn and river (48%,
+45% and 58%), and 50% when its bet is raised after the flop (54%). Only when a raise is raised again it folds
+too often, 52% instead of 39% (69 cases, about one hand in 350).
+
+In pots of 6 big blinds or more, it folds 73% to 84% to bets of two pots and more on the turn and river, as
+casual people do (69% to 84%). To a bet of about one pot on the river it folds less than they do, 49% instead
+of 60%. The counts by size are in the same folder.
 
 ## Rules for the final set
 
@@ -100,46 +112,47 @@ prove something while nobody tunes the bot to them, so:
   difference.
 - The average over the players counts each equally. All players of a session share its cards, so the
   95% range is worked out over sessions.
-- 40 sessions against all eight players take about 7 minutes on four processor cores. Solving while
+- 40 sessions against all eight players take about 8 minutes on four processor cores. Solving while
   playing (`--solve`) takes far longer.
 
 ## The bot's score
 
 The default bot for each stack size, without solving, 40 sessions, seed 7, in bb/100 with 95% ranges.
-"Adapting" is the bot with its default settings (0.95 and 10). (Code a43b84d.)
+"Adapting" is the bot with its default settings (0.95 and 10). (Code 46860d1.)
 
 | Player | Not adapting, 300 hands | Adapting, first 50 | Adapting, first 100 | Adapting, 300 hands | Reachable |
 | --- | --- | --- | --- | --- | --- |
-| station | +18.0 ± 18.5 | +39.0 ± 47.2 | +26.5 ± 28.9 | +59.6 ± 21.4 | +171.8 ± 48.9 |
-| nit | +18.4 ± 10.9 | +34.2 ± 29.0 | +27.5 ± 20.2 | +29.1 ± 11.7 | +135.0 ± 36.2 |
-| maniac | +37.3 ± 16.3 | +36.5 ± 41.8 | +32.3 ± 24.7 | +48.7 ± 18.4 | +214.6 ± 52.2 |
-| fit-or-fold | +25.6 ± 11.4 | +51.0 ± 41.1 | +37.7 ± 25.6 | +40.0 ± 16.5 | +179.6 ± 39.3 |
-| one-shot | +28.6 ± 11.7 | +40.5 ± 36.4 | +34.4 ± 22.4 | +30.0 ± 11.4 | +173.6 ± 46.8 |
-| chaser | +23.4 ± 11.7 | +39.0 ± 45.1 | +49.0 ± 25.6 | +64.4 ± 17.6 | +213.2 ± 45.8 |
-| cheapskate | +21.1 ± 12.7 | +46.4 ± 41.4 | +31.6 ± 23.2 | +45.7 ± 16.8 | +206.6 ± 46.4 |
-| slow-player | +25.0 ± 13.0 | +34.4 ± 43.7 | +33.8 ± 24.8 | +27.1 ± 17.4 | +210.2 ± 43.5 |
-| **average** | **+24.7 ± 7.3** | **+40.1 ± 27.4** | **+34.1 ± 13.2** | **+43.1 ± 7.5** | **+188.1 ± 27.3** |
-| casual (100 sessions) | +20.6 ± 8.0 | +47.9 ± 23.2 | +45.4 ± 15.6 | +43.0 ± 9.4 | +175.3 ± 48.2 |
+| station | +18.4 ± 20.0 | +70.1 ± 52.3 | +66.7 ± 34.1 | +121.1 ± 30.1 | +238.8 ± 50.7 |
+| nit | +16.4 ± 11.1 | +41.8 ± 30.6 | +32.6 ± 17.9 | +30.2 ± 11.5 | +151.5 ± 35.6 |
+| maniac | +34.4 ± 16.7 | +36.2 ± 43.5 | +29.7 ± 29.0 | +52.0 ± 19.9 | +233.3 ± 53.3 |
+| fit-or-fold | +25.7 ± 12.5 | +50.8 ± 40.1 | +49.3 ± 30.4 | +52.0 ± 19.0 | +207.0 ± 42.6 |
+| one-shot | +29.3 ± 12.5 | +42.1 ± 36.5 | +37.1 ± 23.3 | +32.7 ± 12.3 | +171.3 ± 48.1 |
+| chaser | +30.7 ± 13.9 | +62.6 ± 50.0 | +68.8 ± 28.7 | +75.5 ± 19.8 | +220.1 ± 47.3 |
+| cheapskate | +20.7 ± 14.1 | +43.1 ± 44.7 | +31.4 ± 25.6 | +45.9 ± 18.7 | +204.3 ± 45.5 |
+| slow-player | +25.8 ± 14.0 | +33.9 ± 43.4 | +30.7 ± 26.3 | +29.6 ± 16.1 | +224.5 ± 46.1 |
+| **average** | **+25.2 ± 8.2** | **+47.6 ± 27.2** | **+43.3 ± 14.6** | **+54.9 ± 8.3** | **+206.3 ± 28.6** |
+| casual (100 sessions) | +22.2 ± 8.7 | +55.0 ± 27.3 | +50.4 ± 18.0 | +56.8 ± 11.2 | +231.3 ± 48.6 |
 
-- **The bot wins from every kind**, 43.1 ± 7.5 on average over 300 hands.
-- **Adapting adds little so far:** 14.8 ± 11.2 over the first 50 hands, 15.0 ± 7.9 over the first 100 and
-  18.4 ± 6.5 over 300. Over 300 hands it clearly wins more from five of the eight, and from none less.
-- **The usual casual player is no harder to beat.** There adapting gains 22.3 ± 7.9 over 300 hands, and
-  11.4 ± 10.3 over the first 50.
+- **The bot wins from every kind**, 54.9 ± 8.3 on average over 300 hands.
+- **Adapting adds** 16.7 ± 10.6 over the first 50 hands, 23.2 ± 7.9 over the first 100 and 29.7 ± 7.2 over 300.
+  Over 300 hands it clearly wins more from six of the eight, and from none less. `station` alone brings
+  much of it: without that player the average gain over 300 hands is 19.3 ± 6.3.
+- **The usual casual player is no harder to beat.** There adapting gains 34.7 ± 8.6 over 300 hands, and
+  14.9 ± 12.8 over the first 50.
 - **Much is left.** "Reachable" is what someone wins who knows each person's exact habits from the first
   hand (seed 7, 3,000 hands for each player, other cards than the score). That is not perfect play, so
   more may be possible, but no bot that has to learn first can be expected to get there. The bot wins
-  less than a quarter of it on average: a third from `station`, and an eighth from `slow-player`.
-- **The bolder settings help a little.** On the same cards and people, the earlier ones (0.8 and 20) won
-  38.7 ± 7.1 over 300 hands. The difference is +2.7 ± 5.3 over the first 50 hands, +1.8 ± 4.3 over the
-  first 100 and +4.4 ± 3.5 over 300. Only `chaser` shows it clearly (+19.1 ± 10.9), and without it the
-  others average +2.3 ± 3.6.
+  about a quarter of it on average: 51% from `station`, and 13% from `slow-player`.
+- **Results with very big bets are less certain.** `station` calls bets of over 2.5 pots on the river in 3 of
+  10 cases. Of the real people in that group, only 53 such decisions were counted.
 
-An earlier version of these players took its habits from poker guides, before any real hands were
-counted. Its `station` could be beaten for at least 485 ± 57. With the earlier settings, the same
-strategies and the same cards, the bot won +93.8 ± 8.3 from that version over 300 hands, 72.9 ± 7.6 of it
-by adapting. From these players that was 14.0 ± 5.3. So results against exaggerated opponents say little
-about real ones, and that includes the check on "the weak practice players" in `ADAPTIVE.md`.
+Two earlier versions of these players gave other results, so scores of different versions can't be
+compared. The first took its habits from poker guides and made too big mistakes: with the earlier settings
+(0.8 and 20) and the same cards, adapting gained 72.9 ± 7.6 from it over 300 hands, and 14.0 ± 5.3 from the
+second, which was fitted to real people. The second folded too often to raises and very big bets. When
+raised after only calling before the flop, it folded half the time, and real people fold 16%. On that version
+the default settings won 4.4 ± 3.5 more than the earlier ones. The check on "the weak practice players" in
+`ADAPTIVE.md` used the first version.
 
 Raw results: `/mnt/project-files/weak-players/` in the project's shared folder.
 
