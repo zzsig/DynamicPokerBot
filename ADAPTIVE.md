@@ -67,11 +67,9 @@ python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed set
 - Opponents with a planted fault play the bot's own stored strategy, without solving. They change
   with the strategy, so results on two strategies are not comparable unless both use
   `--opponents-from published`.
-- A strategy we trained ourselves uses its own settings (`TRAINED_SETTINGS`), which let the bot shift
-  further and sooner. Run F chose them. They were not tested on the published strategy, which keeps the
-  settings it was tuned with.
-- Those settings were tested only with 100 big blinds. `games --adapt --trained` also uses them with
-  shorter stacks, down to the 50 big blinds below which the bot stops adapting.
+- Every strategy uses the same settings. Run F found settings that win more from weak players on the
+  strategy we trained ourselves, but they are easier to attack, so they are not used. To play them in
+  `pokerbot.sessions`, add `--try cap=0.95 evidence_needed=10`.
 
 ## How it is measured
 
@@ -544,8 +542,8 @@ the near-GTO and the simple group with equal weight, as gain over the settings b
 | trust_needed 6 | -0.3 ± 1.1 | -0.5 ± 1.9 | -0.1 ± 0.5 | |
 | **both kept, seed 3002** | **+12.0 ± 2.9** | +5.5 ± 4.1 | +18.6 ± 4.8 | kept |
 
-**Test on new opponents: all five marks were met**, so the new settings are used. Each cell compares the
-same 40,000 hands.
+**Test on new opponents: all five marks were met.** The repeat at the end of this section still led
+back to the old settings. Each cell compares the same 40,000 hands.
 
 | Opponent | Baseline | New settings | Old settings over baseline | New settings over baseline | New over old |
 | --- | --- | --- | --- | --- | --- |
@@ -613,3 +611,20 @@ settings (cap 0.95, evidence_needed 10), commit 22d808b, seed 2034. The columns 
   attacking, so a loss of up to about 68 still fits. Without a false habit, up to about 103 fits.
 - The old settings did not play these attacks, so this run cannot tell whether the new settings or
   adapting itself cause the loss.
+
+**Repeat: the new settings are easier to attack.** The attack on every street without a false habit,
+20 new sessions of 300 deals (12,000 hands each), seed 2037, played with the code of commit 22d808b.
+
+| The attacker wins from | bb/100 | More than from the baseline |
+| --- | --- | --- |
+| Baseline | +14.5 ± 25.2 | |
+| Old settings | +25.3 ± 32.7 | +10.8 ± 26.1 |
+| New settings | +47.2 ± 26.8 | +32.7 ± 25.7 |
+
+- The attacker wins 21.9 ± 17.4 more from the new settings than from the old ones. The whole range is
+  above zero, so by the plan the advice is to go back to the old settings. The code does so.
+- For the old settings the loss is not settled. Up to about 37 more than from the baseline still fits.
+- This attacker knows exactly how the bot plays, which no real opponent does. The new settings do win
+  more from weak players: 11.0 ± 2.2 over the ten opponents of the test. The choice is between the two.
+- The runs with solving and the misleading run above used the new settings. The old ones were not
+  played there on this strategy.
