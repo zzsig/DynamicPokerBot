@@ -13,10 +13,9 @@ import numpy as np
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.attack import Attacker, measure
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, prior_path
+from pokerbot.calibrate import load_prior
 from pokerbot.cli import (
-    add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label,
-)
+    add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label)
 from pokerbot.match import play_match, run_parallel
 from pokerbot.mislead import HABITS, Attack
 from pokerbot.opponents import OPPONENTS, GtoBot
@@ -25,8 +24,7 @@ from pokerbot.strategy import GtoStrategy
 from pokerbot.table import STREETS, Hand, PlayerActed
 
 # "original" is the strategy exactly as published, with random play in its gaps.
-# "default-bot" is the bot with default options, to compare other options or a strategy we
-# trained ourselves with.
+# "default-bot" is the bot with default options, to compare other strategies with.
 OPPONENT_NAMES = [*OPPONENTS, "itself", "default-bot", "original"]
 
 
@@ -68,7 +66,7 @@ def make_opponent(name: str, strategy):
 
 
 def make_prior(args, strategy):
-    return load_prior(strategy, prior_path(strategy_label(args)))
+    return load_prior(strategy, strategy_label(args, solve=False))
 
 
 def session_count(args) -> int:

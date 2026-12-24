@@ -543,7 +543,7 @@ def test_the_command_to_run_first_can_be_pasted(folder, tmp_path):
     spaced = tmp_path / "our strategy"
     spaced.symlink_to(folder)
     with pytest.raises(FileNotFoundError) as error:
-        calibrate.load_prior(TrainedStrategy(spaced), tmp_path / "missing.json")
+        calibrate.load_prior(TrainedStrategy(spaced), "trained-missing")
     assert shlex.split(str(error.value).split("`")[1])[3:5] == ["--trained", str(spaced)]
 
 

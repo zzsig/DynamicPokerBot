@@ -8,6 +8,7 @@ it play the fixed strategy unless you add `--adapt`.
 ## Set up
 
 You need Python 3.11 or newer, about 10 GB of free disk space and 3 GB of free memory.
+Solving the turn and river while playing also needs a C compiler. Everything else works without one.
 
 ```sh
 python -m venv .venv
@@ -118,6 +119,8 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | --- | --- |
 | `pokerbot/table.py` | Runs a hand and enforces the rules. Bots only see a `View` of it. |
 | `pokerbot/strategy.py` | Turns a `View` into a probability for each action. |
+| `pokerbot/search.py` | Works out the turn and river while playing, on top of a stored strategy. |
+| `pokerbot/solver.py`, `_solver.c` | Finds a near-equilibrium strategy for one exact turn or river. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
 | `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
@@ -143,6 +146,23 @@ bet it faces on the turn and river. Two repairs were tried and removed, because 
 test. `ADAPTIVE.md` explains the adapting bot.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
+
+## Solving while playing
+
+`--solve` makes the bot work out the turn and river during the hand, with the real board, pot and
+bets, instead of looking them up. It still uses the stored strategy before the turn. It is off by
+default because it takes seconds per hand, and the page for playing does not use it yet. It works
+with `match`, `attack` and `watch`, and together with `--trained`:
+
+```sh
+python -m pokerbot watch --solve --opponent maniac
+```
+
+On a Mac, add `--workers 1` to `match` and `attack`, because macOS does not start the workers reliably.
+
+Its C part is built by `pip install`. If there was no compiler then, install one (on a Mac,
+`xcode-select --install`) and run `pip install -e .` again. [SOLVING.md](SOLVING.md) has the limits
+and the measurements.
 
 ## Tests
 
