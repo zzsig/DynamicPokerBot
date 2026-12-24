@@ -40,7 +40,7 @@ fades, and a run of bad predictions wipes most of it.
 **Deciding.** For each action the bot estimates the winnings against the opponent as learned, and
 against a player with the baseline's habits. It moves toward the action that gains most from
 the difference, if that action also looks better in itself.
-The move grows with the evidence and the expected gain, and never passes 80% of the way.
+The move grows with the evidence and the expected gain, and never passes 95% of the way.
 It never raises more often than the baseline when there are chips to call. That includes the button's
 first raise before the flop.
 
@@ -71,9 +71,9 @@ python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed set
 - Opponents with a planted fault play the bot's own stored strategy, without solving. They change
   with the strategy, so results on two strategies are not comparable unless both use
   `--opponents-from published`.
-- Every strategy uses the same settings. Run F found settings that win more from weak players on the
-  strategy we trained ourselves, but they are easier to attack, so they are not used. To play them in
-  `pokerbot.sessions`, add `--try cap=0.95 evidence_needed=10`.
+- Every strategy uses the same settings, the bold ones that run F found on the strategy we trained
+  ourselves. To play the cautious ones from before in `pokerbot.sessions`, add
+  `--try cap=0.8 evidence_needed=20`. Runs A to E used the cautious ones.
 
 ## How it is measured
 
@@ -546,8 +546,7 @@ the near-GTO and the simple group with equal weight, as gain over the settings b
 | trust_needed 6 | -0.3 ± 1.1 | -0.5 ± 1.9 | -0.1 ± 0.5 | |
 | **both kept, seed 3002** | **+12.0 ± 2.9** | +5.5 ± 4.1 | +18.6 ± 4.8 | kept |
 
-**Test on new opponents: all five marks were met.** The repeat at the end of this section still led
-back to the old settings. Each cell compares the same 40,000 hands.
+**Test on new opponents: all five marks were met.** Each cell compares the same 40,000 hands.
 
 | Opponent | Baseline | New settings | Old settings over baseline | New settings over baseline | New over old |
 | --- | --- | --- | --- | --- | --- |
@@ -626,7 +625,7 @@ settings (cap 0.95, evidence_needed 10), commit 22d808b, seed 2034. The columns 
 | New settings | +47.2 ± 26.8 | +32.7 ± 25.7 |
 
 - The attacker wins 21.9 ± 17.4 more from the new settings than from the old ones. The whole range is
-  above zero, so by the plan the advice is to go back to the old settings. The code does so.
+  above zero, so by the plan the advice was to go back to the old settings.
 - For the old settings the loss is not settled. Up to about 37 more than from the baseline still fits.
 - The loss seems to grow during a session, though this was noticed afterwards and is only a hint. For
   each 100 deals in turn, the new settings lose -14 ± 54, +40 ± 44 and +73 ± 47 more than the baseline,
@@ -635,3 +634,19 @@ settings (cap 0.95, evidence_needed 10), commit 22d808b, seed 2034. The columns 
   more from weak players: 11.0 ± 2.2 over the ten opponents of the test. The choice is between the two.
 - The runs with solving and the misleading run above used the new settings. The old ones were not
   played there on this strategy.
+
+**Decision: the new settings are used.** The bot is meant to win from weak players, not to be safe against
+an expert who knows it. With that goal, Zachary chose the new settings on 24 December 2026, knowing
+that such an expert wins more from them. They are the normal settings for every strategy.
+
+### Check on the other strategies
+
+Written before the check. The new settings were tuned and tested only on batch 12, at 100 big blinds. The
+published strategy and the folder with one strategy for each stack size, which is to become the default,
+get the same test as batch 12: the ten opponents of `--set retuned`, 40 sessions of 500 deals, 100 big
+blinds, seed 2038. The settings are fixed, so nothing is tuned here. The leaky opponents play the
+strategy that is tested, so they are new, but the four simple ones are not.
+
+- The new settings suit a strategy if the average gain over the old ones, over all ten, is above zero
+  with the whole 95% range. If it is below zero with the whole range, that strategy needs the old ones.
+- Otherwise the result is "not settled", and the new settings stay.
