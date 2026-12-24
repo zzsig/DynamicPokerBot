@@ -64,10 +64,12 @@ class Node:
 
 
 def build(level: int, first: int, sizes: Sizes, river: Sizes | None = None,
-          extra: dict[tuple[int, ...], tuple[int, ...]] | None = None) -> Node:
+          extra: dict[tuple[int, ...], tuple[int, ...]] | None = None,
+          stack: int = STACK) -> Node:
     """The betting on a street that starts with `level` chips in from each player.
 
     `river` gives the sizes for the river if this is the turn. `extra` adds raises, by path.
+    `stack` is what both players started the hand with.
     """
     extra = extra or {}
 
@@ -76,7 +78,7 @@ def build(level: int, first: int, sizes: Sizes, river: Sizes | None = None,
         node = Node(ACTS, player, put_in, path)
         mine, theirs = bets[player], bets[1 - player]
         moves = [CALL_MOVE] if mine == theirs else [FOLD_MOVE, CALL_MOVE]
-        limit = STACK - level
+        limit = stack - level
         if theirs < limit:
             lowest = min(limit, theirs + step)
             pot_after_call = 2 * (level + theirs)
@@ -97,9 +99,9 @@ def build(level: int, first: int, sizes: Sizes, river: Sizes | None = None,
                 matched = (level + theirs,) * 2
                 if not checked and mine == theirs:
                     child = add(after, bets, 1 - player, step, raises, True)
-                elif river is not None and matched[0] < STACK:
+                elif river is not None and matched[0] < stack:
                     child = Node(RIVER_COMES, -1, matched, after)
-                    child.river = build(matched[0], first, river)
+                    child.river = build(matched[0], first, river, stack=stack)
                 else:
                     child = Node(SHOWDOWN, -1, matched, after)
             else:
@@ -201,6 +203,13 @@ _found = importlib.util.find_spec("pokerbot._solver")
 _library = load_library(_found.origin if _found else None)
 
 
+def check_library() -> None:
+    """Raise an error that says what to do if nothing can be solved here."""
+    if _library is None:
+        raise RuntimeError("The solver's C part is missing or out of date. Install a C "
+                           "compiler and run `pip install -e .` again.")
+
+
 # Cards.
 
 @lru_cache(maxsize=1024)
@@ -256,15 +265,14 @@ class Solution:
 
     def __init__(self, board: tuple[str, ...], root: Node, ranges, rounds: int,
                  cards_per_round: int = 48, locks: dict[tuple[int, ...], np.ndarray] | None = None,
-                 keep_rivers: bool = False):
+                 keep_rivers: bool = False, stack: int = STACK):
         """`ranges[seat]` is how likely each of `COMBOS` is, on any scale.
 
         `locks` fixes the strategy at some paths, as tables from `strategy`. `keep_rivers` is
-        only needed for `value` and `gain`, and uses more memory.
+        only needed for `value` and `gain`, and uses more memory. `stack` must be the one that
+        `root` was built with.
         """
-        if _library is None:
-            raise RuntimeError("The solver's C part is missing or out of date. Install a C "
-                               "compiler and run `pip install -e .` again.")
+        check_library()
         if len(board) not in (4, 5):
             raise ValueError("Only the turn and the river can be solved")
         cards = _prepare(tuple(board))
@@ -272,7 +280,7 @@ class Solution:
         nodes, table, starts, slots, river_slots = _lay_out(root)
         if len(board) == 5 and river_slots:
             raise ValueError("There is no card to come after the river")
-        if len(board) == 4 and any(node.kind == SHOWDOWN and min(node.put_in) < STACK
+        if len(board) == 4 and any(node.kind == SHOWDOWN and min(node.put_in) < stack
                                    for node in nodes):
             raise ValueError("The turn needs the river's bet sizes too")
         self._nodes = {node.path: node for node in nodes if node.kind == ACTS}

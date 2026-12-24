@@ -9,6 +9,7 @@ import argparse
 import json
 import math
 import os
+import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -92,7 +93,7 @@ def main():
     parser.add_argument("--adapt", action="store_true",
                         help="use the bot that adapts to its opponent")
     parser.add_argument("--seed", type=int, default=1)
-    add_strategy_options(parser, solve=False)
+    add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FILE", help="also save the results as JSON")
     args = parser.parse_args()
@@ -104,7 +105,7 @@ def main():
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
-    prior = load_prior(strategy, strategy_label(args)) if args.adapt else None
+    prior = load_prior(strategy, strategy_label(args, solve=False)) if args.adapt else None
     if args.adapt:
         warm_up()
 
@@ -136,4 +137,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FileNotFoundError as error:  # it says what to run first
+        sys.exit(str(error))

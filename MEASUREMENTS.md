@@ -7,7 +7,67 @@ removed, so repeating their runs needs commit 52d04b4. And all-ins with one or t
 now averaged over every possible board instead of 500 random ones, which moves results for the same
 seed by a little, but not on average.
 
-## Verdict
+## The default since 24 December 2026
+
+The bot now plays strategies that we trained ourselves, one for each of eleven stack sizes from 3 to 100 big
+blinds, and works out the turn and river while playing. On the page for playing, chips carry over, so hands
+are played for any stack. Each hand uses the nearest size.
+
+They were chosen over two others that were trained for 100 big blinds only and fitted to smaller stacks: the
+long-trained strategy of the next section, and one with 30 groups of hands on every flop. Head to head,
+with solving for both, the stack sizes win this much in bb/100:
+
+| Stack | Against the long-trained strategy | Against the 30 groups |
+| --- | --- | --- |
+| 20 bb | +17.0 ± 6.0 | +9.4 ± 6.2 |
+| 50 bb | +25.6 ± 10.7 | -0.8 ± 12.7 |
+| 75 bb | +9.1 ± 14.2 | +10.2 ± 15.7 |
+| 100 bb | +18.7 ± 16.5 | +8.3 ± 18.9 |
+
+Against the 30 groups only the win at 20 big blinds is clear. Without solving, the stack sizes also win clearly
+at 50 and 75.
+
+With solving, an attacker from before the flop who knows the bot's play did not win against them at any of
+these stacks. It won against both others at 20 big blinds, and against the long-trained one at 50 as well. All
+results of the stack sizes, also against the published strategy that was the default before, are in
+"Strategies trained for each stack size" below. The comparison with the 30 groups is kept with the project's
+files, in `better-start-research/solving-test`.
+
+**Weak spots stay.** Looked up without solving, the attacker from the turn wins 83 ± 46 from them at 100 big
+blinds, and an opponent who is perfect from the flop on wins 106. Solving is there to stop this on the turn
+and river. On the flop it stays.
+
+## Our long-trained strategy for 100 big blinds
+
+This one is not the default, but later results are compared with it. It was trained for 100 big blinds only,
+on 11.7 billion deals. "Published" is the strategy that others published, which was the default before and
+which `--published` still plays.
+
+**Its gain over the published one is mostly safety.** Looked up without solving, it is about as good head to
+head, and much harder to attack from the turn on. With solving, that attacker found no way to win at 20, 50,
+75 or 100 big blinds ([SOLVING.md](SOLVING.md)). The attacker who starts before the flop with shared sizes
+wins a lot from both, and no difference shows.
+
+| Measured without solving, bb/100 | Long-trained | Published |
+| --- | --- | --- |
+| Head to head, 100 bb each, two runs | +4.2 ± 3.8 and +3.2 ± 2.7 | |
+| Head to head, 75 bb each | -2.0 ± 7.9 | |
+| Head to head, 50 bb each | -3.4 ± 6.1 | |
+| Head to head, 20 bb each | -0.5 ± 3.0 | |
+| Attacker from the turn wins | 52.6 ± 22.6 | 309.1 ± 24.1 |
+| Attacker from the turn wins, shared sizes | 101.9 ± 37.6 | 371.1 ± 62 |
+| Attacker from before the flop wins | 12.1 ± 15.7 | 49.5 ± 20.0 |
+| Attacker from before the flop wins, shared sizes | 86.0 ± 28.9 | 102.8, on fewer hands (change on the same deals +0.7 ± 53.7) |
+
+It beat all 12 scripted opponents, where the published one lost to three. It won 95 more from
+`calls-too-much` but 153 less from `random` and 109 less from `maniac`, and on average no more than the
+published one (-1.1 ± 3.4). Winning more from weak players is the job of the adapting part.
+
+The runs at 100 big blinds used seeds 2026, 2027 and 3101, and are kept with the project's files in
+`slumbot-run2`. The ones with shorter stacks used seed 2037, 80,000 hands each, on commit 14c2f7e, and are
+in `default-strategy/short-stacks`.
+
+## Verdict on the published strategy
 
 **The bot plays correctly, but it is not close to unbeatable.** The default version (`keep`) missed its
 pass mark: over 100,000 hands each, it beat 7 of 12 scripted opponents, lost to 3 and was too close to
@@ -179,3 +239,135 @@ above, the bot wins 21.1 ± 5.2 there.
 
 That the bot learns and adapts only with at least 50 big blinds at stake is a judgement. Other limits
 were not tested.
+
+## Strategies trained for each stack size
+
+These tests compare strategies that were trained for 3, 5, 7, 10, 14, 20, 28, 40, 60, 75 and 100 big
+blinds (`pokerbot/depths.py`) with the stopgap above, which fits the published strategy to a shorter
+stack. Each hand uses the nearest size. The tests ran on commit 0c2c633 with seeds from 4000 on, which
+were not used while the training was set up. The strategies, raw results and scripts are in the
+project's shared folder `stack-sizes`.
+
+**The trained sizes beat the stopgap at every tested stack from 6 to 87 big blinds, and from 20 big
+blinds on the attack from the turn wins much less from them.** At 5 big blinds or less there is no
+difference, and at 100 it is not clear. Against scripted opponents they are not clearly better on
+average.
+
+Head to head, in bb/100 over 40,000 hands for each stack:
+
+| Stack | Trained sizes win | Stack | Trained sizes win |
+| --- | --- | --- | --- |
+| 3.5 bb | +0.0 ± 0.0 | 24 bb | +17.1 ± 4.3 |
+| 5 bb | -0.0 ± 0.1 | 28 bb | +10.2 ± 4.9 |
+| 6 bb | +1.1 ± 0.6 | 34 bb | +9.7 ± 5.7 |
+| 7 bb | +2.3 ± 0.7 | 40 bb | +18.5 ± 6.3 |
+| 8.5 bb | +4.5 ± 1.3 | 49 bb | +18.0 ± 7.4 |
+| 10 bb | +6.8 ± 1.4 | 60 bb | +14.6 ± 8.7 |
+| 12 bb | +15.9 ± 2.4 | 67 bb | +23.6 ± 9.6 |
+| 14 bb | +14.6 ± 2.8 | 75 bb | +10.5 ± 10.0 |
+| 17 bb | +15.9 ± 3.4 | 87 bb | +12.8 ± 11.1 |
+| 20 bb | +16.6 ± 3.8 | 100 bb | +9.9 ± 12.6 |
+
+In whole games against the stopgap, 3,000 for each start:
+
+| Start | Trained sizes win | An equal player would win |
+| --- | --- | --- |
+| 100 bb each | 55.6% ± 1.8 | 50% |
+| 50 bb each | 52.8% ± 1.8 | 50% |
+| 30 bb against 170 | 18.7% ± 1.4 | 15% |
+| 170 bb against 30 | 87.0% ± 1.2 | 85% |
+
+An attacker that knows the strategy wins this much, over 2,000 hands against the stopgap and 4,000
+against the trained sizes. Below zero, this attack found no way to win:
+
+| Stack | Before the flop: stopgap | Trained | From the turn: stopgap | Trained |
+| --- | --- | --- | --- | --- |
+| 10 bb | +12.2 ± 7.9 | -5.5 ± 5.8 | -19.0 ± 11.3 | -27.3 ± 8.6 |
+| 20 bb | +22.0 ± 16.4 | -14.3 ± 10.8 | +24.8 ± 23.7 | -20.5 ± 16.3 |
+| 28 bb | +33.2 ± 20.8 | +2.4 ± 13.9 | +107.9 ± 26.9 | -8.7 ± 21.4 |
+| 40 bb | +2.5 ± 26.4 | -4.9 ± 20.1 | +104.3 ± 36.4 | +6.4 ± 27.2 |
+| 60 bb | +13.5 ± 33.7 | +0.1 ± 29.6 | +138.1 ± 44.1 | +29.3 ± 36.9 |
+| 75 bb | -17.3 ± 41.6 | -14.5 ± 35.1 | +233.8 ± 54.9 | +37.9 ± 40.6 |
+| 100 bb | +46.9 ± 69.9 | -10.4 ± 44.1 | +341.7 ± 79.9 | +82.8 ± 46.2 |
+
+Against scripted opponents, over 10,000 hands each. "Change" compares with the stopgap on the same cards:
+
+| Opponent | 20 bb | Change | 40 bb | Change | 75 bb | Change |
+| --- | --- | --- | --- | --- | --- | --- |
+| always-all-in | +36.2 ± 6.1 | +16.1 ± 4.8 | +71.3 ± 10.9 | +38.8 ± 6.8 | +145.3 ± 19.6 | +56.6 ± 12.2 |
+| random | +75.2 ± 11.3 | -28.1 ± 14.0 | +131.2 ± 19.8 | -3.3 ± 23.4 | +152.2 ± 31.1 | -92.5 ± 38.6 |
+| always-calls | +131.5 ± 12.6 | -23.4 ± 16.5 | +191.8 ± 22.1 | -91.2 ± 27.8 | +215.9 ± 31.8 | -112.3 ± 38.8 |
+| calls-too-much | +17.1 ± 9.2 | +17.4 ± 11.5 | +16.0 ± 16.0 | -1.7 ± 19.0 | -7.7 ± 22.8 | +1.3 ± 28.9 |
+| folds-too-much | +38.3 ± 3.9 | +1.5 ± 4.1 | +34.6 ± 5.7 | +5.0 ± 6.0 | +44.5 ± 8.2 | +28.1 ± 10.4 |
+| tight-aggressive | +19.0 ± 6.3 | +4.3 ± 7.0 | +8.3 ± 10.1 | +4.3 ± 11.2 | +13.8 ± 14.7 | +5.8 ± 18.8 |
+| bets-often | +29.8 ± 6.9 | -3.8 ± 8.5 | +34.9 ± 9.8 | -8.2 ± 12.2 | +29.6 ± 12.8 | -1.8 ± 15.5 |
+| traps | +11.7 ± 7.4 | +7.0 ± 8.6 | +12.4 ± 11.7 | +19.4 ± 13.1 | +8.1 ± 16.1 | +19.8 ± 18.5 |
+| bets-big | +22.3 ± 6.8 | +4.8 ± 7.8 | +20.5 ± 10.9 | +8.3 ± 12.3 | +27.5 ± 15.3 | +7.1 ± 18.8 |
+| bets-small | +2.4 ± 7.5 | +12.4 ± 9.5 | +7.8 ± 13.0 | +13.3 ± 16.3 | +10.4 ± 20.4 | +7.7 ± 27.2 |
+| solid | +3.9 ± 7.5 | +9.2 ± 9.4 | +1.5 ± 13.4 | +8.9 ± 16.2 | +26.6 ± 20.9 | +17.7 ± 27.3 |
+| maniac | +15.8 ± 8.9 | +10.8 ± 11.0 | +24.5 ± 16.4 | -2.6 ± 20.1 | +52.9 ± 27.8 | -50.4 ± 32.5 |
+
+The average change over all twelve is +2.4 ± 4.5, -0.7 ± 6.8 and -9.4 ± 10.2. The trained sizes win
+clearly less from `always-calls`, and at 75 big blinds also from `random` and `maniac`.
+
+At most 0.9% of the flop decisions in the head to head matches found no trained row and used the simple
+rule (0.9% at 5 big blinds, at most 0.3% elsewhere).
+
+### Against our long-trained strategy
+
+These tests play the trained sizes against "Our long-trained strategy for 100 big blinds" above, fitted to
+shorter stacks, over 60,000 hands without solving. The next column is what solving for both adds, over 2,500
+deals played in both positions, and the last is the sum. Seeds are 4500 to 4503, and the code is 1029814 with
+`depths.py`, `trained.py` and `stacks.py` from here.
+
+| Stack | Trained sizes win, no solving | Change from solving | With solving |
+| --- | --- | --- | --- |
+| 20 bb | +21.2 ± 2.8 | -4.2 ± 5.2 | +17.0 ± 6.0 |
+| 50 bb | +18.7 ± 5.1 | +7.0 ± 9.4 | +25.6 ± 10.7 |
+| 75 bb | +12.3 ± 6.4 | -3.2 ± 12.6 | +9.1 ± 14.2 |
+| 100 bb | +17.1 ± 7.5 | +1.7 ± 14.7 | +18.7 ± 16.5 |
+
+So they win at every tested stack without solving. With solving they win at 20, 50 and 100 big blinds, and
+at 75 it is not clear.
+
+An attacker from before the flop that knows the strategy wins this much when the bot solves, over 6,000 hands
+against each, dealt from the same seeds:
+
+| Stack | From the long-trained strategy | From the trained sizes | Difference |
+| --- | --- | --- | --- |
+| 20 bb | +14.3 ± 8.2 | -24.9 ± 9.4 | -39.2 ± 9.9 |
+| 50 bb | +45.6 ± 17.7 | -6.4 ± 22.4 | -51.9 ± 20.8 |
+| 75 bb | -2.2 ± 25.4 | -12.8 ± 28.3 | -10.6 ± 27.1 |
+| 100 bb | -4.9 ± 28.9 | -19.3 ± 33.7 | -14.4 ± 33.6 |
+
+### How the sizes were trained
+
+The method is that of slumbot2019, with 0.3 to 1.9 billion deals for each size. A first set treated every
+hand on every flop separately. With 20 big blinds each it folded the big blind 46% of the time against a
+raise to 2 big blinds, because rarely played hands got too little practice. Sorting the hands on each flop
+into at most 100 groups brought that down to 31%. The new set beats the first one by 8.0 ± 1.8 at 20 big
+blinds, 10.0 ± 3.1 at 40, 7.2 ± 5.5 at 75 and 13.9 ± 6.1 at 100, where the first set had up to three times
+as much training.
+
+It has a price with deep stacks. An opponent who knows the strategy and plays perfectly wins this much, on
+the same 8 flops:
+
+| Stack | New set | First set | Difference |
+| --- | --- | --- | --- |
+| 20 bb | 41 | 43 | -1.5 ± 5.5 |
+| 75 bb | 145 | 119 | +26.7 ± 4.3 |
+| 100 bb | 182 | 146 | +35.5 ± 8.2 |
+
+The flop is where it loses this. When the opponent plays perfectly only from the flop on:
+
+| Stack | New set | First set | Difference |
+| --- | --- | --- | --- |
+| 20 bb | 27 | 15 | +11.2 ± 1.6 |
+| 75 bb | 91 | 47 | +44.6 ± 4.0 |
+| 100 bb | 106 | 48 | +57.4 ± 7.4 |
+
+The new set was kept because it wins more head to head.
+
+With 4 big blinds or less the bot goes all in or folds before the flop, as solved exactly. That was better
+than the trained sizes at 2 and 4 big blinds (by 1.8 ± 0.1 and 0.5 ± 0.2). Doing the same with more made no
+real difference at 5 and 6 big blinds and lost 0.5 ± 0.4 at 7 and 2.1 ± 0.9 at 10.
