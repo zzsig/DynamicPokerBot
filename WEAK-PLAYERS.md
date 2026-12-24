@@ -7,6 +7,7 @@ The bot is meant to win from poor players, so its main score is what it wins fro
 python -m pokerbot.score --sessions 10                 # a quick look
 python -m pokerbot.score --seed 7 --save new.json      # the score, kept for comparing
 python -m pokerbot.score --report new.json --over old.json   # two versions, same cards and people
+python -m pokerbot.score --reachable 3000              # how much there is to win from each player
 python -m pokerbot.score --set final --seed 7          # only for the last test of a change
 ```
 
@@ -55,6 +56,34 @@ to them, so:
   95% range is worked out over sessions.
 - 40 sessions against all eight players take about 13 minutes on four processor cores. Solving while
   playing (`--solve`) takes far longer.
+
+## The bot's first score
+
+The strategies for each stack size (pull request 20 at fb7be0c), without solving, 40 sessions, seed 7,
+in bb/100 with 95% ranges. "Adapting" is the bot with its cautious settings (0.8 and 20).
+
+| Player | Not adapting, 300 hands | Adapting, first 50 | Adapting, first 100 | Adapting, 300 hands | Reachable |
+| --- | --- | --- | --- | --- | --- |
+| station | +39.0 ± 19.1 | +236.5 ± 66.6 | +304.5 ± 50.2 | +406.1 ± 35.0 | +485.0 ± 56.8 |
+| nit | +27.1 ± 6.5 | +30.6 ± 15.5 | +34.4 ± 13.6 | +28.2 ± 6.6 | +123.4 ± 20.7 |
+| maniac | +31.4 ± 17.6 | +39.4 ± 45.3 | +34.3 ± 25.4 | +77.3 ± 21.2 | +199.3 ± 60.4 |
+| fit-or-fold | +10.9 ± 12.1 | +44.5 ± 35.1 | +45.2 ± 22.8 | +43.8 ± 14.2 | +151.4 ± 37.8 |
+| one-shot | +7.3 ± 11.8 | +41.3 ± 34.1 | +22.2 ± 22.5 | +13.2 ± 12.8 | +163.4 ± 45.1 |
+| chaser | +16.8 ± 13.5 | +75.0 ± 49.1 | +75.9 ± 31.9 | +117.6 ± 18.7 | +227.1 ± 42.0 |
+| cheapskate | +10.8 ± 11.5 | +34.3 ± 37.6 | +30.6 ± 21.7 | +26.1 ± 11.8 | +131.3 ± 34.2 |
+| slow-player | +23.4 ± 11.9 | +56.9 ± 31.6 | +44.2 ± 27.1 | +37.9 ± 15.0 | +162.5 ± 35.2 |
+| **average** | **+20.8 ± 6.3** | **+69.8 ± 24.2** | **+73.9 ± 17.3** | **+93.8 ± 8.3** | **+205.4 ± 25.5** |
+
+- **Adapting pays:** it wins 34.3 ± 13.5 more over the first 50 hands, 50.2 ± 9.8 over the first 100 and
+  72.9 ± 7.6 over 300.
+- **Most of that comes from two players** who call too much, `station` and `chaser`. The other six gain
+  19.2 ± 5.2 on average over 300 hands.
+- **Much is left.** "Reachable" is what someone wins who knows each person's exact habits from the first
+  hand (seed 7, 3,000 hands for each player, other cards than the score). That is not perfect play, so
+  more may be possible, but no bot that has to learn first can be expected to get there. Against `nit`,
+  `one-shot`, `cheapskate` and `slow-player` the bot wins less than a quarter of it.
+
+Raw results: `/mnt/project-files/weak-players/` in the project's shared folder.
 
 ## Limits
 

@@ -3,12 +3,14 @@ from random import Random
 
 import pytest
 
+from pokerbot.attack import Attacker, attack_hand
+from pokerbot.cards import DECK
 from pokerbot.opponents import GtoBot
 from pokerbot.sessions import play_session
 from pokerbot.table import CALL, FOLD, Action, Hand
 from pokerbot.weak import (
     AVERAGE, FLUSH, FULL_HOUSE, NOTHING, ON_THE_BOARD, PRACTICE, SHARE, Habits, Kind, Person,
-    favourites, feel)
+    KnownPerson, favourites, feel)
 from pokerbot.weak_final import FINAL, Moody
 
 EVERYONE = PRACTICE | FINAL
@@ -277,6 +279,38 @@ def test_people_of_a_kind_vary_around_its_habits():
         assert len(set(values)) > 1 or entry.name in ("limps", "reraises")
     assert habits.vary(Random(1), 0) == habits
     assert Kind(habits, variation=0).meet("anyone").habits == habits
+
+
+def test_known_play_is_the_play_with_every_hand():
+    # Hands that feel the same share a group, so the group must give exactly the hand's own chances.
+    person, rng = PRACTICE["maniac"].meet("a"), Random(3)
+    known, streets = KnownPerson(person), set()
+    for number in range(40):
+        hand = Hand.deal(rng, number % 2)
+        while not hand.finished:
+            view = hand.view()
+            streets.add(view.street)
+            rest = [card for card in DECK if card not in view.board]
+            for hole in [view.hole, *(tuple(rng.sample(rest, 2)) for _ in range(10))]:
+                group = known.card_group(hole, view.board)
+                assert known.decide_for(known.spot(view), group) == person.decide(
+                    replace(view, hole=hole))
+            hand.act(rng.choice([a for a in person.decide(view).actions if a != FOLD]))
+    assert streets == {"preflop", "flop", "turn", "river"}
+
+
+def test_an_attacker_may_bet_these_sizes():
+    view = facing_flop_bet("Kh 9h", "Kc 9d 4s", 400)
+    sizes = [action.raise_to for action in KnownPerson(Person()).spot(view).actions]
+    assert sizes == [1_100, 1_800, 3_200, view.max_raise_to]
+    all_in = facing_flop_bet("Kh 9h", "Kc 9d 4s", 9_700)
+    assert KnownPerson(Person()).spot(all_in).actions == ()
+
+
+def test_knowing_the_habits_wins():
+    folder = Person(replace(AVERAGE, opens=0.02, limps=0.02, defends=0.02))
+    won = [attack_hand(Attacker(KnownPerson(folder)), 1, number) for number in range(40)]
+    assert sum(won) / 40 > 50
 
 
 def test_no_player_is_in_both_sets():

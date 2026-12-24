@@ -300,6 +300,41 @@ def _led_before(view: View) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class Known:
+    """A decision of someone whose habits are known, before their cards are."""
+
+    view: View
+    actions: tuple
+
+
+class KnownPerson:
+    """How a `Person` plays, in the form that `attack.Attacker` reads.
+
+    The attacker may bet half the pot, the pot, twice the pot, or everything.
+    """
+
+    def __init__(self, person: Person):
+        self.person = person
+        self.decide = person.decide
+        self._alike = {}
+
+    def spot(self, view: View) -> Known:
+        if not view.can_raise:
+            return Known(view, ())
+        pot, bet = view.pot + view.to_call, max(view.street_bets)
+        sizes = [bet + pot // 2, bet + pot, bet + 2 * pot, view.max_raise_to]
+        return Known(view, tuple(dict.fromkeys(map(view.raise_to, sizes))))
+
+    def card_group(self, hole, board):
+        """One hand that stands for all those which this person plays the same way."""
+        key = feel(hole, board) if board else preflop_class(hole)
+        return self._alike.setdefault((board, key), hole)
+
+    def decide_for(self, spot: Known, group) -> Decision:
+        return self.person.decide(replace(spot.view, hole=group))
+
+
+@dataclass(frozen=True, slots=True)
 class Kind:
     """A kind of weak player. `meet` finds a new one, who differs a little from all others."""
 
