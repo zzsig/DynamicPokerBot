@@ -667,6 +667,15 @@ def test_the_current_folder_has_a_name_too(tmp_path, monkeypatch):
     assert cli.strategy_label(args, solve=False) == "trained-ours"
 
 
+def test_the_players_use_the_chosen_settings(stub_strategy):
+    chosen = AdaptSettings(cap=0.5)
+    setup = Setup(stub_strategy, make_prior(), hands=0, adapt=chosen)
+    setup.train_average_model()
+    for player in ("adapting", "average-model", "exploiting"):
+        assert sessions.PLAYERS[player](setup).settings == chosen
+    assert sessions.PLAYERS["exploiting"](setup).solver.reading.settings == chosen
+
+
 def test_slow_players_only_play_when_asked_for(stub_strategy, monkeypatch):
     class Stop(Exception):
         pass
