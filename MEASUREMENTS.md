@@ -24,6 +24,9 @@ with solving for both, the stack sizes win this much in bb/100:
 | 75 bb | +9.1 ± 14.2 | +10.2 ± 15.7 |
 | 100 bb | +18.7 ± 16.5 | +8.3 ± 18.9 |
 
+Against the 30 groups only the win at 20 big blinds is clear. Without solving, the stack sizes also win clearly
+at 50 and 75.
+
 With solving, an attacker from before the flop who knows the bot's play did not win against them at any of
 these stacks. It won against both others at 20 big blinds, and against the long-trained one at 50 as well. All
 results of the stack sizes, also against the published strategy that was the default before, are in

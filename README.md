@@ -18,7 +18,7 @@ pip install -e ".[test]"
 python -m pokerbot.download
 ```
 
-The `download` command fetches the strategy (252 MB), checks it and unpacks it to 0.9 GB. Files go in
+The `download` command fetches the strategy (252 MB), checks it and unpacks it to 1 GB. Files go in
 `data/`; set `POKERBOT_DATA` to another folder, for every command, to keep them somewhere else. If you
 already have the file `stack-sizes-v1.tar.xz`, put it in `data/` first, and it is not downloaded again.
 

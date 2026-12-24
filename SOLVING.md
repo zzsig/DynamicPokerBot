@@ -157,9 +157,10 @@ way to win against solving, but a better one still might. The most room left is 
 ## Shorter stacks
 
 On the play page chips carry over, so most hands are not played for 100 big blinds. The solver now uses the
-hand's real stack. Before the turn the bot plays the 100 big blind strategy, fitted to the stack
-([stacks.py](pokerbot/stacks.py)). This was tested on the final trained strategy at 20, 50 and 75 big blinds
-each. The plan was written before these runs, on the new seed 2037, and the code was commit 14c2f7e. None of
+hand's real stack.
+
+**On the final trained strategy.** Before the turn, the bot then plays the 100 big blind strategy, fitted to
+the stack ([stacks.py](pokerbot/stacks.py)). This was tested at 20, 50 and 75 big blinds each. The plan was written before these runs, on the new seed 2037, and the code was commit 14c2f7e. None of
 the solver's settings were changed. The plan, script and raw results are with the project's files, in
 `default-strategy/short-stacks`.
 

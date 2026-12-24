@@ -2,7 +2,7 @@
 
 We trained it ourselves, once for each of eleven stack sizes from 3 to 100 big blinds (see
 MEASUREMENTS.md). It is one packed file in this project's releases on GitHub, with everything that
-`pokerbot.depths` needs and the habits that `pokerbot.calibrate` measured. Unpacked it takes 0.9 GB.
+`pokerbot.depths` needs and the habits that `pokerbot.calibrate` measured. Unpacked it takes 1 GB.
 
 To play another strategy by default, pack its folder the same way, put it in a new release, and
 change `NAME`, `BYTES` and `SHA256`. The old folder stays in the data folder until you delete it.
@@ -19,7 +19,7 @@ from pokerbot.baseline import data_dir, describe_error, fetch
 NAME = "stack-sizes-v1"  # of the folder, and what the release is called after `strategy-`
 BYTES = 252_216_160
 SHA256 = "ec1412f8f338f923bb369a03c33150d1991379dfa98612ac02cc90a68c658da5"
-UNPACKED_GB = 0.94
+UNPACKED_GB = 0.99
 
 
 def folder() -> Path:
