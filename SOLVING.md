@@ -233,4 +233,26 @@ On average, the stored flop play loses 13 to 25% of the pot and the solved play 
 strategy loses more per 100 hands, also because it sees a flop with chips left in 35% of its hands, and
 trained in 13%. The solver is the judge here, so its own simplifications don't show in these numbers.
 
-Measurements 2 to 4 are still running.
+**2 to 4. In real play**, in big blinds per 100 hands. All solving is on trained. In the first two rows a
+lower number is better for the bot, and in the last row a higher one is:
+
+| Measurement | Hands | Solving from the turn | Solving from the flop | Change |
+| --- | --- | --- | --- | --- |
+| 2. Attacker from the flop wins | 4,000 | -1.8 ± 37.5 | -34.7 ± 31.5 | -32.9 ± 44.4 |
+| 4. Attacker from before the flop wins | 4,000 | -35.3 ± 36.8 | -37.7 ± 38.8 | -2.5 ± 31.5 |
+| 3. Head to head, flop against turn | 6,000 | | | +3.9 ± 15.7 |
+
+None of these changes is clear. They rule out that solving the flop makes the bot more than about 12 worse in 2 and 3,
+and 29 worse in 4. A gain of about 8, which measurement 1 suggests, is too small to see with this many hands.
+
+By the rule of the plan, solving the flop is an improvement. What it is worth against real opponents is not
+shown, because measurement 1 is about a perfect one, and the solver itself is the judge there.
+
+**A perfect opponent before the flop.** The bot takes the other player to choose hands like the stored
+strategy, so hands that it does not expect were an open risk. A separate calculation, made for the study of better play
+before the flop, lets the opponent choose its hands perfectly too. On 12 flops it wins 40 ± 8 from trained when
+the turn is solved, and 9 ± 8 when the flop is solved. These numbers are a little low on average. The same
+calculation with the opponent fitted to these 12 flops is too high, and gives 54 and 28. The solver is the judge here as well.
+
+The scripts and raw results are with the project's files, in `flop-solving`, and those of the last
+calculation in `better-start-research/solving-test`.
