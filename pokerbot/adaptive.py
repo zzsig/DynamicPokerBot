@@ -26,10 +26,10 @@ class AdaptSettings:
     # read is compared with, were measured at full stacks. So those hands are neither learned from
     # nor adapted to.
     smallest_stack: int = 50 * BIG_BLIND
-    # A cap of 0.95 and evidence_needed 10 won more from weak players on the strategy we trained, but
-    # were easier to attack for someone who knows the bot (run F in ADAPTIVE.md).
-    cap: float = 0.8  # the most probability that may ever move away from the baseline
-    evidence_needed: float = 20.0  # decisions seen for half of the cap
+    # The next two are bold: they win more from weak players than 0.8 and 20 did, but someone who knows
+    # exactly how the bot plays wins more from them too (run F in ADAPTIVE.md).
+    cap: float = 0.95  # the most probability that may ever move away from the baseline
+    evidence_needed: float = 10.0  # decisions seen for half of the cap
     worthwhile: float = 2 * BIG_BLIND  # expected gain, in chips, for half of the move
     # The baseline is trusted to avoid an action for good reason if it plays it less than this.
     rarely: float = 0.05

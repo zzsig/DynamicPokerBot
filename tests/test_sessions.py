@@ -677,6 +677,6 @@ def test_sessions_use_and_save_the_settings(command, tmp_path, monkeypatch):
             "--save", str(saved))
     assert setups[0].adapt == AdaptSettings()
     kept = json.loads(saved.read_text())
-    assert (kept["adapt"]["cap"], kept["adapt"]["evidence_needed"]) == (0.8, 20)
+    assert (kept["adapt"]["cap"], kept["adapt"]["evidence_needed"]) == (0.95, 10)
     changed = kept["candidate"][0]
     assert changed == kept["adapt"] | {"worthwhile": 100}
