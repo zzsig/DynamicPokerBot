@@ -788,3 +788,58 @@ Marks, all for the gain over the bot before:
 
 If mark 1 or 5 is missed, the advice is not to merge this. The run does not test an opponent who knows
 the bot. Trusting a read sooner should make it easier to mislead in the first hands.
+
+## Results of run G
+
+Raw results and scripts: `type-measurements` in the project's files. Code 2508ce7, in bb/100 with 95%
+ranges. **All five marks were met,** but these weak players make larger mistakes than real people do.
+
+**Weak players,** 60 sessions of 300 deals each, seed 50. "Gain" is over the bot before, on the same cards.
+
+| Player | Before, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 hands |
+| --- | --- | --- | --- | --- | --- |
+| final-1 | +70.5 | +83.3 | +26.4 ± 27.7 | +18.3 ± 19.0 | +12.9 ± 9.6 |
+| final-2 | +27.0 | +45.7 | +21.4 ± 24.3 | +21.4 ± 17.3 | +18.6 ± 9.1 |
+| final-3 | +191.1 | +249.2 | +82.4 ± 37.0 | +91.2 ± 25.2 | +58.1 ± 13.1 |
+| final-4 | +80.2 | +101.1 | +35.0 ± 27.6 | +31.4 ± 20.3 | +20.9 ± 14.0 |
+| final-5 | +15.7 | +46.6 | +27.1 ± 13.1 | +23.6 ± 12.7 | +30.9 ± 7.4 |
+| final-6 | +138.8 | +116.6 | -9.0 ± 35.4 | -17.1 ± 24.0 | -22.2 ± 13.1 |
+| final-7 | +18.1 | +34.3 | +15.9 ± 14.9 | +17.3 ± 12.8 | +16.2 ± 6.1 |
+| final-8 | +45.3 | +79.5 | +34.4 ± 23.9 | +30.7 ± 18.0 | +34.2 ± 13.3 |
+| **average** | **+73.3 ± 7.8** | **+94.5 ± 8.1** | **+29.2 ± 12.1** | **+27.1 ± 7.6** | **+21.2 ± 4.9** |
+
+- Marks 1 to 3: the whole range of the average is above zero in each part. Without `final-3`, the biggest
+  gainer, it is still +21.6 ± 12.0, +17.9 ± 7.8 and +15.9 ± 4.9.
+- Mark 4 was met only just. **Against `final-6` the new bot clearly wins less,** and the range of that loss
+  ends at -9.1, where the mark was -10. It still wins +116.6 from that player.
+
+**Near-GTO players and simple rules,** 24 sessions of 300 deals each, seed 2050:
+
+| Opponent | Before | New | Gain |
+| --- | --- | --- | --- |
+| leaky-calls-flop | +24.3 | +26.4 | +2.2 ± 4.4 |
+| leaky-folds-river | +11.0 | +11.7 | +0.8 ± 1.5 |
+| leaky-raises-river | -3.8 | -2.3 | +1.5 ± 2.8 |
+| leaky-passive-late | +2.4 | +4.6 | +2.2 ± 3.0 |
+| leaky-bluffs-early | +9.0 | +6.3 | -2.8 ± 3.1 |
+| leaky-tightens-up | +103.8 | +105.6 | +1.9 ± 9.0 |
+| loose-passive | +506.4 | +530.9 | +24.5 ± 15.6 |
+| loose-aggressive | +76.6 | +83.7 | +7.1 ± 12.0 |
+| overbettor | +65.7 | +64.5 | -1.2 ± 7.5 |
+| steady-bettor | +153.3 | +182.8 | +29.5 ± 17.7 |
+| itself | -2.6 | -2.8 | -0.1 ± 2.2 |
+| **6 leaky** | | | **+0.9 ± 1.8** |
+| **4 with rules of their own** | | | **+15.0 ± 7.2** |
+
+- Mark 5: against the six leaky ones there is no clear difference, and an average loss of more than 1
+  bb/100 is unlikely.
+
+**More lifelike weak players: too slow.** During the run, the weak players of pull request 22 were fitted
+to counts of 12,564 real people, whose mistakes are much smaller (commit 473d971). In practice against
+the new `weak.PRACTICE`, 24 sessions of 300 deals each, seed 61, the gain over the bot before was +2 ± 12
+in hands 1 to 50, +18 ± 18 in 51 to 100 and +20 ± 8 in 101 to 300. The types here hardly raise first,
+which real people do with 56% of their hands. So the types have to be fitted to real people too.
+
+**A known weakness** (from the review): the type near the baseline may have a leak of its own, but the bot
+trusts its read only as far as it doubts that type. When that type explains a small leak well, the bot
+goes back to the baseline and does not use the leak until the habits model predicts better.
