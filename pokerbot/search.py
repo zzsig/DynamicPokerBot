@@ -26,7 +26,7 @@ import numpy as np
 from pokerbot.boards import HOLDS, combo_index
 from pokerbot.cards import COMBOS, DECK
 from pokerbot.solver import (
-    CALL_MOVE, FOLD_MOVE, Node, Sizes, Solution, build, check_library)
+    CALL_MOVE, FOLD_MOVE, BotSizes, Node, Sizes, Solution, build, check_library)
 from pokerbot.strategy import Decision
 from pokerbot.table import FOLD, Action, BoardDealt, Hand, PlayerActed, View
 
@@ -126,7 +126,7 @@ class SearchStrategy:
         if view.street not in SOLVED_STREETS:
             return self.base.spot(view)
         start, moves = _split(view.history)
-        node, _ = self._follow(view.button, view.stack, start, moves)
+        node, _ = self._follow(view.seat, view.button, view.stack, start, moves)
         return SolvedSpot(view, tuple(
             FOLD if move == FOLD_MOVE else view.passive if move == CALL_MOVE
             else Action("raise", move) for move in node.moves))
@@ -142,13 +142,13 @@ class SearchStrategy:
 
     def _table(self, seat: int, button: int, stack: int, history) -> np.ndarray:
         start, moves = _split(history)
-        node, extra = self._follow(button, stack, start, moves)
+        node, extra = self._follow(seat, button, stack, start, moves)
         return self._solve(seat, button, stack, start, extra).strategy(node.path)
 
     # The betting on a solved street. `extra` lists the (path, seat, move) of every bet that was
     # not considered, in the order they were made.
 
-    def _root(self, button: int, stack: int, start, extra) -> Node:
+    def _root(self, seat: int, button: int, stack: int, start, extra) -> Node:
         def make():
             level = sum(event.paid for event in start
                         if isinstance(event, PlayerActed) and event.seat == button)
@@ -159,18 +159,19 @@ class SearchStrategy:
             for path, _, move in extra:
                 added[path] = (*added.get(path, ()), move)
             return build(level, 1 - button, sizes.turn if on_turn else sizes.river,
-                         sizes.river_on_turn if on_turn else None, added, stack)
+                         sizes.river_on_turn if on_turn else None, added, stack,
+                         self._bot_sizes(seat, stack, on_turn))
 
-        return self._roots.get((button, stack, start, extra), make)
+        return self._roots.get((seat, button, stack, start, extra), make)
 
-    def _follow(self, button: int, stack: int, start, moves) -> tuple[Node, tuple]:
+    def _follow(self, seat: int, button: int, stack: int, start, moves) -> tuple[Node, tuple]:
         """The situation after `moves`, and the bets that had to be added to get there."""
         extra, path = (), ()
-        node = self._root(button, stack, start, extra)
-        for seat, move in moves:
+        node = self._root(seat, button, stack, start, extra)
+        for player, move in moves:
             if move not in node.moves:
-                extra = (*extra, (path, seat, move))
-                node = self._root(button, stack, start, extra)
+                extra = (*extra, (path, player, move))
+                node = self._root(seat, button, stack, start, extra)
                 for step in path:
                     node = node.children[node.moves.index(step)]
             node = node.children[node.moves.index(move)]
@@ -181,10 +182,10 @@ class SearchStrategy:
         """The solution that `seat` plays by from `start`, once the `extra` bets were made."""
         def make():
             settings, locks = self.settings, {}
-            root = self._root(button, stack, start, extra)
+            root = self._root(seat, button, stack, start, extra)
             if extra:
                 before = self._solve(seat, button, stack, start, extra[:-1])
-                node = self._root(button, stack, start, extra[:-1])
+                node = self._root(seat, button, stack, start, extra[:-1])
                 for move in extra[-1][0]:
                     if node.player == seat:
                         locks[node.path] = before.strategy(node.path)
@@ -198,6 +199,10 @@ class SearchStrategy:
                                   settings.turn_cards, locks)
 
         return self._solutions.get((seat, button, stack, start, extra), make)
+
+    def _bot_sizes(self, seat: int, stack: int, on_turn: bool) -> BotSizes | None:
+        """Bets that only the bot, in `seat`, considers."""
+        return None
 
     def _solution(self, button: int, stack: int, start, other: int, *situation) -> Solution:
         """Solve one situation against the player in seat `other`."""
@@ -217,7 +222,7 @@ class SearchStrategy:
         if start[-1].street == "river":
             earlier, moves = _split(start[:-1])
             result = self.ranges(seat, button, stack, earlier).copy()
-            _, extra = self._follow(button, stack, earlier, moves)
+            _, extra = self._follow(seat, button, stack, earlier, moves)
             solution = self._solve(seat, button, stack, earlier, extra)
             path = ()
             for player, move in moves:

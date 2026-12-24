@@ -1,0 +1,349 @@
+"""Weak players who make the mistakes that people make, to measure what the bot wins from them.
+
+The older scripted opponents (`opponents`, `practice`) go by how many hands theirs beats, with one
+hard limit, or play the baseline with one fault. People do neither. `Person` looks at a hand the way
+a beginner does: a top pair, a flush draw, two high cards, nothing. Its `Habits` say how it plays
+each of those, and it is not consistent: near a limit it goes either way.
+
+A kind of player, such as "station", is a set of habits. No two people of a kind are the same, so
+every session meets a new one whose habits all differ a little, from `Kind.meet`.
+
+`PRACTICE` is for building and tuning the bot. The players in `weak_final` are only for final
+tests: do not read that file if you work on the bot. `python -m pokerbot.score` plays both sets.
+"""
+
+import math
+from dataclasses import dataclass, field, fields, replace
+from functools import lru_cache
+from random import Random
+
+import eval7
+
+from pokerbot.cards import EVAL7, RANKS, preflop_class
+from pokerbot.strategy import Decision
+from pokerbot.table import BIG_BLIND, FOLD, PlayerActed, View
+
+HANDS_OF = {"pair": 6, "s": 4, "o": 12}  # how many ways to deal each sort of starting hand
+# How good a hand feels, from 0 to 1. Bets and calls start at some point on this scale.
+NOTHING, HIGH_CARDS, ACE_HIGH = 0.08, 0.2, 0.28
+LOW_PAIR, MIDDLE_PAIR, TOP_PAIR, OVERPAIR = 0.38, 0.48, 0.6, 0.72
+TWO_PAIR, TRIPS, SET, STRAIGHT, FLUSH, FULL_HOUSE = 0.82, 0.86, 0.91, 0.93, 0.95, 0.99
+ON_THE_BOARD = 0.45  # a straight or better that everyone has
+SHARE, POINT, FACTOR = "share", "point", "factor"  # how a habit differs between people
+
+
+def habit(varies: str, default: float):
+    return field(default=default, metadata={"varies": varies})
+
+
+@dataclass(frozen=True, slots=True)
+class Habits:
+    """How one person plays. The defaults are a casual player, a little loose and passive."""
+
+    # Before the flop: the share of all starting hands with which they do something.
+    opens: float = habit(SHARE, 0.35)  # raise first, from the button
+    limps: float = habit(SHARE, 0.4)  # of the rest, only call the big blind from the button
+    raises_limps: float = habit(SHARE, 0.2)
+    defends: float = habit(SHARE, 0.55)  # do not fold to a first raise
+    reraises: float = habit(SHARE, 0.06)
+    stands: float = habit(SHARE, 0.25)  # do not fold to a second raise
+    all_in_with: float = habit(SHARE, 0.05)  # raise once more
+    fears_raises: float = habit(FACTOR, 0.45)  # how fast those shares shrink with the price
+    likes_aces: float = habit(FACTOR, 1.5)
+    likes_suited: float = habit(FACTOR, 2.0)
+    open_size: float = habit(FACTOR, 3.0)  # in big blinds
+
+    # After the flop: how good a hand must feel, from 0 to 1.
+    calls_with: float = habit(POINT, 0.3)  # a bet of half the pot on the flop
+    raises_with: float = habit(POINT, 0.8)
+    bets_with: float = habit(POINT, 0.58)
+    fears_size: float = habit(FACTOR, 0.06)  # added to `calls_with` each time the bet doubles
+    fears_later: float = habit(FACTOR, 0.03)  # added on the turn, and again on the river
+    fears_reraise: float = habit(FACTOR, 0.15)  # added for each raise after the first bet
+    chases: float = habit(FACTOR, 0.3)  # how much better a good draw makes a hand feel
+
+    # The chance of betting with a hand too weak to call with.
+    continues: float = habit(SHARE, 0.5)  # on the flop, after raising last before it
+    barrels: float = habit(SHARE, 0.2)  # on the turn and river, after betting last before it
+    stabs: float = habit(SHARE, 0.15)  # otherwise
+    river_bluffs: float = habit(FACTOR, 1.0)  # times that, on the river
+    bluff_raises: float = habit(SHARE, 0.04)  # when facing a bet
+    traps: float = habit(SHARE, 0.15)  # the chance of only checking or calling with a great hand
+
+    bet_size: float = habit(FACTOR, 0.6)  # the usual bet, as a share of the pot
+    raise_times: float = habit(FACTOR, 3.0)  # a raise, as a multiple of the bet
+    tell: float = habit(POINT, 0.0)  # above 0, better hands bet bigger; below 0, smaller
+    unsteady: float = habit(FACTOR, 0.05)  # how blurred all the limits are
+
+    def vary(self, rng: Random, amount: float = 1.0) -> "Habits":
+        """Another person of the same kind."""
+        changed = {}
+        for entry in fields(self):
+            value, step = getattr(self, entry.name), rng.gauss(0, 1) * amount
+            how = entry.metadata["varies"]
+            if how == POINT:
+                value += 0.03 * step
+            elif how == FACTOR:
+                value *= math.exp(0.15 * step)
+            elif 0 < value < 1:
+                value = 1 / (1 + (1 / value - 1) * math.exp(-0.25 * step))
+            changed[entry.name] = value
+        return Habits(**changed)
+
+
+@dataclass(frozen=True, slots=True)
+class Feel:
+    """A hand after the flop, as a casual player sees it."""
+
+    made: float  # what they have, on the scale above
+    draw: float  # what they may still get: 1 is a good draw, 0 is none
+
+
+def _straight_ranks(ranks: set[int]) -> int:
+    """The highest card of the best straight in `ranks`, or -1. An ace also counts as a one."""
+    low = {rank + 1 for rank in ranks} | ({0} if 12 in ranks else set())
+    return max((top for top in range(4, 14) if all(top - i in low for i in range(5))), default=-1)
+
+
+@lru_cache(maxsize=1 << 17)
+def feel(hole: tuple[str, ...], board: tuple[str, ...]) -> Feel:
+    """What a casual player thinks of `hole` on `board`."""
+    return Feel(_made(hole, board), _draw(hole, board) if len(board) < 5 else 0.0)
+
+
+def _made(hole, board) -> float:
+    mine = sorted((RANKS.index(card[0]) for card in hole), reverse=True)
+    shared = sorted({RANKS.index(card[0]) for card in board}, reverse=True)
+    kind = eval7.handtype(eval7.evaluate([EVAL7[card] for card in hole + board]))
+    if len(board) == 5 and eval7.evaluate([EVAL7[card] for card in board]) == eval7.evaluate(
+            [EVAL7[card] for card in hole + board]):
+        return ON_THE_BOARD if kind not in ("High Card", "Pair", "Two Pair", "Trips") else NOTHING
+    if kind in ("Full House", "Quads", "Straight Flush"):
+        return FULL_HOUSE
+    if kind == "Flush":
+        return FLUSH
+    counts = [sum(card[0] == RANKS[rank] for card in board) for rank in mine]
+    if kind == "Straight":
+        value = STRAIGHT
+    elif kind == "Trips" and any(counts):
+        value = SET if mine[0] == mine[1] else TRIPS
+    elif mine[0] == mine[1]:
+        above = sum(rank > mine[0] for rank in shared)
+        value = (OVERPAIR + 0.005 * mine[0] if not above
+                 else MIDDLE_PAIR if above == 1 else LOW_PAIR)
+    elif all(counts):
+        value = TWO_PAIR
+    elif any(counts):
+        paired, kicker = (mine[0], mine[1]) if counts[0] else (mine[1], mine[0])
+        place = shared.index(paired)
+        value = (TOP_PAIR, MIDDLE_PAIR)[place] if place < 2 else LOW_PAIR
+        value += (0.1 if place == 0 else 0.04) * kicker / 12
+    elif mine[0] == 12:
+        return ACE_HIGH
+    elif mine[1] > shared[0]:
+        return HIGH_CARDS
+    else:
+        return NOTHING + 0.006 * mine[0]
+    suits = [card[1] for card in board]
+    ranks = {RANKS.index(card[0]) for card in board}
+    # Four cards to a flush or straight on the board frighten anyone who does not have it.
+    scary = max(map(suits.count, suits)) >= 4 or any(
+        _straight_ranks(ranks | {rank}) >= 0 for rank in range(13))
+    return value * 0.8 if scary and kind != "Straight" else value
+
+
+def _draw(hole, board) -> float:
+    cards = hole + board
+    if eval7.handtype(eval7.evaluate([EVAL7[card] for card in cards])) not in (
+            "High Card", "Pair", "Two Pair", "Trips"):
+        return 0.0
+    suits = [card[1] for card in cards]
+    flush = any(suits.count(card[1]) == 4 for card in hole)
+    ranks, shared = ({RANKS.index(card[0]) for card in some} for some in (cards, board))
+    outs = sum(_straight_ranks(ranks | {rank}) > _straight_ranks(shared | {rank})
+               for rank in range(13))
+    straight = 0.9 if outs >= 2 else 0.4 if outs else 0.0
+    return min(1.2, max(flush, straight) + 0.3 * min(flush, straight))
+
+
+@lru_cache(maxsize=1024)
+def favourites(likes_aces: float, likes_suited: float) -> dict[str, float]:
+    """The place of each starting hand in someone's taste, from 0 (the best) to 1."""
+    liked = {}
+    for a, high in enumerate(RANKS):
+        for b, low in enumerate(RANKS[:a + 1]):
+            if a == b:
+                liked[high + low] = 15 + 0.9 * a, HANDS_OF["pair"]
+                continue
+            close = {1: 1.5, 2: 0.8}.get(a - b, 0.0)
+            score = a + 0.7 * b + close + likes_aces * (high == "A")
+            liked[high + low + "s"] = score + likes_suited, HANDS_OF["s"]
+            liked[high + low + "o"] = score, HANDS_OF["o"]
+    places, before = {}, 0
+    for name, (_, ways) in sorted(liked.items(), key=lambda item: -item[1][0]):
+        places[name] = (before + ways / 2) / 1326
+        before += ways
+    return places
+
+
+def _likely(distance: float, blur: float) -> float:
+    """The chance of doing something that starts at a limit, this far past it."""
+    return 1 / (1 + math.exp(-max(-50.0, min(50.0, distance / blur))))
+
+
+class Person:
+    """Plays by `habits`. What it does depends only on what it can see, never on the past."""
+
+    def __init__(self, habits: Habits = Habits()):
+        self.habits = habits
+
+    def new_hand(self):
+        pass
+
+    def act(self, view: View, rng: Random):
+        return self.decide(view).pick(rng)
+
+    def decide(self, view: View) -> Decision:
+        """The exact chance of every action."""
+        if view.street == "preflop":
+            going_on, raising, sizes = self._before_flop(view)
+        else:
+            going_on, raising, sizes = self._after_flop(view)
+        if not view.can_raise:
+            going_on, raising, sizes = max(going_on, raising), 0.0, {}
+        if not view.to_call:
+            going_on = 1.0
+        going_on = max(going_on, raising)
+        chances = {FOLD: 1 - going_on} if view.to_call else {}
+        chances[view.passive] = going_on - raising
+        for amount, share in sizes.items():
+            action = self._raise(view, amount)
+            chances[action] = chances.get(action, 0.0) + raising * share
+        return Decision(tuple(chances), tuple(chances.values()), "habits")
+
+    @staticmethod
+    def _raise(view: View, amount: float):
+        """People bet round numbers, and put in the rest when most of it would be in already."""
+        action = view.raise_to(50 * round(amount / 50))
+        most = view.max_raise_to
+        return view.raise_to(most) if action.raise_to > 0.6 * most else action
+
+    def _before_flop(self, view):
+        h = self.habits
+        place = favourites(h.likes_aces, h.likes_suited)[preflop_class(view.hole)]
+        raises = _raises(view)
+
+        def with_share(share):
+            # What someone does rarely, they do with the same few hands nearly every time.
+            return _likely(share - place, h.unsteady * min(0.8, 4 * share)) if share > 0 else 0.0
+
+        highest = max(view.street_bets)
+        if not raises:
+            first = view.seat == view.button
+            raising = with_share(h.opens if first else h.raises_limps)
+            limping = with_share(h.opens + (1 - h.opens) * h.limps)
+            return limping, raising, {h.open_size * BIG_BLIND * (1 if first else 1.3): 1.0}
+        # The shares are for the usual sizes: 2.5, 8 and 22 big blinds. They shrink for more.
+        usual = (2.5, 8, 22)[min(raises, 3) - 1] * BIG_BLIND
+        smaller = min(1.3, (usual / highest) ** h.fears_raises)
+        calling = (h.defends, h.stands, 1.5 * h.all_in_with)[min(raises, 3) - 1]
+        raising = (h.reraises, h.all_in_with, h.all_in_with)[min(raises, 3) - 1]
+        return (with_share(min(0.97, calling * smaller)), with_share(raising * min(1, smaller)),
+                {highest * h.raise_times: 1.0})
+
+    def _after_flop(self, view):
+        h, hand = self.habits, feel(view.hole, view.board)
+        late = {"flop": 0, "turn": 1, "river": 2}[view.street]
+        need = h.calls_with + h.fears_later * late
+        great = 1 - h.traps * _likely(hand.made - 0.76, h.unsteady)
+        if not view.to_call:
+            value = _likely(hand.made - h.bets_with, h.unsteady)
+            weak = 1 - _likely(hand.made - need, h.unsteady)
+            led = _led_before(view)
+            bluff = h.stabs if not led else h.barrels if late else h.continues
+            if late == 2:
+                bluff *= h.river_bluffs
+            bluff = min(1.0, bluff * (1 + hand.draw)) * weak
+            return 1.0, value * great + (1 - value) * bluff, self._sizes(view, hand.made)
+        before = view.pot - view.to_call
+        size = max(-3.0, min(2.0, math.log2(view.to_call / before / 0.5)))
+        again = h.fears_reraise * (_raises(view) - 1)
+        need += h.fears_size * size + again
+        feels = max(hand.made, min(hand.made, 0.4) + h.chases * hand.draw)
+        going_on = _likely(feels - need, h.unsteady)
+        value = _likely(hand.made - h.raises_with - again / 2, h.unsteady) * great
+        bluff = min(1.0, h.bluff_raises * (1 + hand.draw)) * (1 - going_on)
+        # Calling chances leave out the raises, so that a bluff takes from hands that would fold.
+        raising = value * going_on + bluff
+        return going_on + bluff, raising, {max(view.street_bets) * h.raise_times: 1.0}
+
+    def _sizes(self, view, made):
+        """Three bets around the usual one. A tell moves the choice between them."""
+        h = self.habits
+        weights = [weight * math.exp(6 * h.tell * step * (made - 0.5))
+                   for step, weight in ((-1, 0.25), (0, 0.5), (1, 0.25))]
+        return {h.bet_size * times * view.pot: weight / sum(weights)
+                for times, weight in zip((0.6, 1.0, 1.6), weights)}
+
+
+def _raises(view: View) -> int:
+    """How often someone has bet or raised on this street."""
+    return sum(isinstance(event, PlayerActed) and event.street == view.street
+               and event.action.kind == "raise" for event in view.history)
+
+
+def _led_before(view: View) -> bool:
+    """Whether this player made the last bet or raise before this street."""
+    last = [event.seat for event in view.history if isinstance(event, PlayerActed)
+            and event.action.kind == "raise" and event.street != view.street]
+    return bool(last) and last[-1] == view.seat
+
+
+@dataclass(frozen=True, slots=True)
+class Kind:
+    """A kind of weak player. `meet` finds a new one, who differs a little from all others."""
+
+    habits: Habits
+    variation: float = 1.0
+    play: type = Person
+
+    def meet(self, name: str) -> Person:
+        """The same name always gives the same person."""
+        return self.play(self.habits.vary(Random(f"person-{name}"), self.variation))
+
+
+AVERAGE = Habits()
+PRACTICE = {
+    # Plays most hands, calls with any pair or ace, seldom raises.
+    "station": Kind(replace(AVERAGE, opens=0.15, limps=0.8, defends=0.8, reraises=0.03, stands=0.5,
+                            calls_with=0.18, raises_with=0.88, bets_with=0.62, fears_size=0.03,
+                            fears_later=0.02, continues=0.25, barrels=0.08, stabs=0.08)),
+    # Waits for good hands, and folds to any pressure without one.
+    "nit": Kind(replace(AVERAGE, opens=0.28, limps=0.15, defends=0.3, reraises=0.035, stands=0.12,
+                        all_in_with=0.02, calls_with=0.44, raises_with=0.9, bets_with=0.63,
+                        fears_later=0.05, fears_size=0.08, continues=0.45, barrels=0.08,
+                        stabs=0.05, bluff_raises=0.0, chases=0.25)),
+    # Raises and bets with almost anything, and does not slow down.
+    "maniac": Kind(replace(AVERAGE, opens=0.8, limps=0.3, raises_limps=0.6, defends=0.75,
+                           reraises=0.3, stands=0.5, all_in_with=0.15, calls_with=0.28,
+                           raises_with=0.68, bets_with=0.45, fears_raises=0.35, continues=0.85,
+                           barrels=0.65, stabs=0.5, bluff_raises=0.15, traps=0.05, bet_size=0.85)),
+    # Plays many hands, but gives up on the flop unless it helped.
+    "fit-or-fold": Kind(replace(AVERAGE, opens=0.45, limps=0.6, defends=0.7, calls_with=0.41,
+                                fears_later=0.0, continues=0.3, barrels=0.1, stabs=0.07,
+                                chases=0.35)),
+    # Raises before the flop and bets it every time, then stops without a real hand.
+    "one-shot": Kind(replace(AVERAGE, opens=0.65, limps=0.2, defends=0.6, reraises=0.12,
+                             continues=0.9, barrels=0.06, stabs=0.3, river_bluffs=0.5,
+                             calls_with=0.32, fears_later=0.07)),
+    # Cannot fold a draw at any price, or most hands before the flop that could make one.
+    "chaser": Kind(replace(AVERAGE, limps=0.7, defends=0.72, likes_suited=4.5, chases=0.75,
+                           fears_size=0.045, calls_with=0.34, continues=0.4)),
+    # Calls small bets with nearly anything and folds to big ones.
+    "cheapskate": Kind(replace(AVERAGE, opens=0.25, limps=0.7, fears_raises=0.9, open_size=2.2,
+                               calls_with=0.28, fears_size=0.14, bet_size=0.35, raise_times=2.2,
+                               bets_with=0.55)),
+    # Checks and calls with great hands, and bets the poor ones.
+    "slow-player": Kind(replace(AVERAGE, traps=0.75, stabs=0.35, continues=0.6, barrels=0.4,
+                                bets_with=0.6, calls_with=0.32, reraises=0.03)),
+}

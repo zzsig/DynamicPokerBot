@@ -49,6 +49,15 @@ class Sizes:
     all_in_until: float = math.inf
 
 
+@dataclass(frozen=True, slots=True)
+class BotSizes:
+    """Sizes for the player in one seat only. `next` holds those for the river during the turn."""
+
+    seat: int
+    sizes: Sizes
+    next: "BotSizes | None" = None
+
+
 @dataclass(eq=False, slots=True)
 class Node:
     """A betting situation. Seats are numbered as at the table."""
@@ -66,11 +75,11 @@ class Node:
 
 def build(level: int, first: int, sizes: Sizes, river: Sizes | None = None,
           extra: dict[tuple[int, ...], tuple[int, ...]] | None = None,
-          stack: int = STACK) -> Node:
+          stack: int = STACK, bot: BotSizes | None = None) -> Node:
     """The betting on a street that starts with `level` chips in from each player.
 
     `river` gives the sizes for the river if this is the turn. `extra` adds raises, by path.
-    `stack` is what both players started the hand with.
+    `stack` is what both players started the hand with. `bot` gives one player other sizes.
     """
     extra = extra or {}
 
@@ -80,14 +89,15 @@ def build(level: int, first: int, sizes: Sizes, river: Sizes | None = None,
         mine, theirs = bets[player], bets[1 - player]
         moves = [CALL_MOVE] if mine == theirs else [FOLD_MOVE, CALL_MOVE]
         limit = stack - level
+        choice = bot.sizes if bot and player == bot.seat else sizes
         if theirs < limit:
             lowest = min(limit, theirs + step)
             pot_after_call = 2 * (level + theirs)
-            amounts = {limit} if limit - theirs <= sizes.all_in_until * pot_after_call else set()
-            if raises < sizes.most_raises:
-                for share in sizes.raises if raises else sizes.bets:
+            amounts = {limit} if limit - theirs <= choice.all_in_until * pot_after_call else set()
+            if raises < choice.most_raises:
+                for share in choice.raises if raises else choice.bets:
                     amount = max(lowest, theirs + round(share * pot_after_call))
-                    close = amount - mine >= sizes.all_in_from * (limit - mine)
+                    close = amount - mine >= choice.all_in_from * (limit - mine)
                     amounts.add(limit if close else amount)
             amounts.update(extra.get(path, ()))
             moves += sorted(amounts)
@@ -102,7 +112,7 @@ def build(level: int, first: int, sizes: Sizes, river: Sizes | None = None,
                     child = add(after, bets, 1 - player, step, raises, True)
                 elif river is not None and matched[0] < stack:
                     child = Node(RIVER_COMES, -1, matched, after)
-                    child.river = build(matched[0], first, river, stack=stack)
+                    child.river = build(matched[0], first, river, stack=stack, bot=bot and bot.next)
                 else:
                     child = Node(SHOWDOWN, -1, matched, after)
             else:
