@@ -25,10 +25,10 @@ from pokerbot.baseline import file_sha256
 from pokerbot.cards import preflop_class
 from pokerbot.stacks import AnyStack, PushFoldSpot, Settings
 from pokerbot.strategy import Decision
-from pokerbot.table import BIG_BLIND, SMALL_BLIND, View
+from pokerbot.table import BIG_BLIND, View
 from pokerbot.trained import (
     GROUPS, RIVER_GROUPS, TREE, CardGroup, Node, TrainedSpot, TrainedStrategy, open_groups,
-    read_tree, situations, stack_in_play, street_starts)
+    read_tree, situations, stack_in_play, street_starts, trained_stack)
 
 PUSH_FOLD = 4 * BIG_BLIND  # the largest stack that only goes all in or folds before the flop
 SHARED = "groups"
@@ -117,10 +117,6 @@ def nearest_stack(stacks: tuple[int, ...], stack: int) -> int:
     return min(stacks, key=lambda trained: abs(math.log(trained / stack)))
 
 
-def trained_stack(root: Node) -> int:
-    return SMALL_BLIND * max(node.level for node in root.raises)
-
-
 def pack(training: Path, folder: Path) -> Path:
     """Add a training folder that `pokerbot.trained` has prepared, replacing the same size."""
     source = TrainedStrategy(training)
@@ -131,8 +127,7 @@ def pack(training: Path, folder: Path) -> Path:
             shutil.copyfile(training / name, shared / name)
         elif file_sha256(shared / name) != file_sha256(training / name):
             raise ValueError(f"{training / name} differs from the one the other sizes use")
-    stack = trained_stack(source.root)
-    target, partial = folder / f"{stack // BIG_BLIND}bb", folder / "partial"
+    target, partial = folder / f"{source.stack // BIG_BLIND}bb", folder / "partial"
     if partial.exists():
         shutil.rmtree(partial)
     partial.mkdir()

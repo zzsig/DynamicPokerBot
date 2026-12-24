@@ -7,6 +7,7 @@ checks or calls, and raises in each kind of situation. Run it again whenever the
 import argparse
 import hashlib
 import os
+import shlex
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -15,11 +16,13 @@ from random import Random
 import numpy as np
 
 from pokerbot import baseline
-from pokerbot.cli import add_strategy_options, make_strategy
+from pokerbot.cli import add_strategy_options, make_strategy, strategy_label
+from pokerbot.depths import DepthStrategy
 from pokerbot.match import run_parallel
 from pokerbot.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
 from pokerbot.public import KIND, HandRecord, walk
 from pokerbot.table import Hand, PlayerActed
+from pokerbot.trained import TrainedStrategy
 
 # How many showdowns of evidence the starting belief about card choice is worth.
 STYLE_SHOWDOWNS = 10
@@ -70,12 +73,16 @@ def measure_prior(strategy, hands: int, seed: int = 1, workers: int = 1) -> Prio
     return Prior(rates, style - style.max(), fingerprint(strategy))
 
 
-def prior_path(gaps: str = "nearest") -> Path:
-    return baseline.data_dir() / f"habits-{gaps}.json"
+def prior_path(name: str = "nearest") -> Path:
+    """Where the habits of a strategy are kept, by its `strategy_label`."""
+    return baseline.data_dir() / f"habits-{name}.json"
 
 
 def load_prior(strategy, path: Path) -> Prior:
-    command = f"python -m pokerbot.calibrate --gaps {strategy.gaps}"
+    played = getattr(strategy, "base", strategy)  # without the wrapper for short stacks
+    choice = (f"--trained {shlex.quote(str(played.folder))}"
+              if isinstance(played, (TrainedStrategy, DepthStrategy)) else f"--gaps {played.gaps}")
+    command = f"python -m pokerbot.calibrate {choice}"
     if sys.platform == "darwin":  # macOS does not reliably support the way workers are started
         command += " --workers 1"
     if not path.exists():
@@ -93,7 +100,7 @@ def main():
     add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     args = parser.parse_args()
-    path = prior_path(args.gaps)
+    path = prior_path(strategy_label(args))
     prior = measure_prior(make_strategy(args), args.hands, args.seed, args.workers)
     prior.save(path)
     print(f"Saved the habits of {len(prior.table)} kinds of situation in {path}")

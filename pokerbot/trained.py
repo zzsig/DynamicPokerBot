@@ -32,7 +32,7 @@ import eval7
 import numpy as np
 
 from pokerbot.baseline import file_sha256
-from pokerbot.cards import COMBOS, DECK, EVAL7
+from pokerbot.cards import DECK, EVAL7
 from pokerbot.opponents import strength
 from pokerbot.strategy import Decision, rule_action
 from pokerbot.table import (
@@ -228,6 +228,11 @@ def _distance(node: Node, level: int) -> float:
     return abs(math.log(node.level * SMALL_BLIND / level))
 
 
+def trained_stack(root: Node) -> int:
+    """The chips each player had in training."""
+    return SMALL_BLIND * max(node.level for node in root.raises)
+
+
 def read_raise(node: Node, level: int, raised_to: int,
                stack: int) -> list[tuple[Node, float, bool]]:
     """The trained raises that stand for a raise from `level` to `raised_to` chips.
@@ -302,6 +307,7 @@ class TrainedStrategy:
         if not (self.folder / RIVER_GROUPS).exists():
             raise FileNotFoundError(f"Run `python -m pokerbot.trained {folder}` first")
         self.root, self.widths = read_tree((self.folder / TREE).read_bytes())
+        self.stack = trained_stack(self.root)
         self._starts = street_starts(self.root)
         self._groups, self._river_groups, self._hands = open_groups(self.folder)
         self._files = [self.folder / name for name in (TREE, *GROUPS, RIVER_GROUPS)]
@@ -323,19 +329,6 @@ class TrainedStrategy:
     def decide(self, view: View) -> Decision:
         """The strategy's action probabilities for the player to act."""
         return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
-
-    def decide_all(self, view: View) -> tuple[tuple[Action, ...], np.ndarray]:
-        """The strategy for every hand the player to act could hold, ignoring `view.hole`.
-
-        Returns the actions and one row of probabilities per hand, in the order of
-        `pokerbot.cards.COMBOS`. Hands that use a board card get a row of zeros.
-        """
-        spot = self.spot(view)
-        table = np.zeros((len(COMBOS), len(spot.actions)))
-        for i, hole in enumerate(COMBOS):
-            if hole[0] not in view.board and hole[1] not in view.board:
-                table[i] = self.decide_for(spot, self.card_group(hole, view.board)).probabilities
-        return spot.actions, table
 
     def card_group(self, hole, board) -> CardGroup:
         """What the strategy knows about the cards."""

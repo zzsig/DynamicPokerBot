@@ -9,6 +9,7 @@ import argparse
 import json
 import math
 import os
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,8 @@ from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior, prior_path
 from pokerbot.cards import DECK
-from pokerbot.cli import add_strategy_options, check_file, commit, make_strategy
+from pokerbot.cli import (
+    add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
 from pokerbot.match import play_hand, run_parallel
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.sessions import record_hand
@@ -103,15 +105,15 @@ def main():
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
-    prior = load_prior(strategy, prior_path(args.gaps)) if args.adapt else None
+    prior = load_prior(strategy, prior_path(strategy_label(args))) if args.adapt else None
     if args.adapt:
         warm_up()
 
     def make_bot():
         return AdaptiveBot.fresh(strategy, prior) if args.adapt else GtoBot(strategy)
 
-    record = {"seed": args.seed, "stacks": args.stacks, "adapt": args.adapt, "commit": commit(),
-              "opponents": {}}
+    record = {"seed": args.seed, "stacks": args.stacks, **strategy_details(args),
+              "adapt": args.adapt, "commit": commit(), "opponents": {}}
     print(f"An equally good player would win {chips[0] / sum(chips):.0%} of the games.")
     for name in [*OPPONENTS, "itself"] if args.opponent == "all" else [args.opponent]:
         def make_opponent():
@@ -131,4 +133,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FileNotFoundError as error:  # it says what to run first
+        sys.exit(str(error))

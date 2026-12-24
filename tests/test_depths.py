@@ -1,5 +1,6 @@
 """Strategies for other stack sizes, on tiny made-up training folders."""
 
+import json
 from argparse import Namespace
 from dataclasses import replace
 from random import Random
@@ -7,9 +8,11 @@ from random import Random
 import numpy as np
 import pytest
 
-from pokerbot import cli, depths, pushfold, trained
+from pokerbot import calibrate, cli, depths, games, pushfold, trained
+from pokerbot.adaptive import AdaptiveBot
 from pokerbot.cards import COMBOS, DECK, preflop_class
 from pokerbot.depths import DepthStrategy, nearest_stack, pack
+from pokerbot.sessions import record_hand
 from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, FOLD, Action, Hand
 from pokerbot.trained import TrainedStrategy, read_raise, stack_in_play
@@ -229,7 +232,8 @@ def test_a_situation_trained_very_often_is_packed(trainings, tmp_path):
     (tmp_path / name).unlink()
     np.full_like(np.fromfile(trainings[10] / name, dtype="<i4"), 2_000_000_000).tofile(tmp_path / name)
     size = DepthStrategy(pack(tmp_path, tmp_path / "packed").parent).sizes[1_000]
-    assert len(set(size._row(size.root, 2))) == 1
+    even = round(255 / len(size.root.branches))
+    assert list(size._row(size.root, 2)) == [even] * len(size.root.branches)
     assert size._training(size.root) == 2_000_000_000 * 5 * len(size.root.branches)
 
 
@@ -238,6 +242,42 @@ def test_the_trained_option_takes_one_size_or_several(folder, trainings):
     assert isinstance(several, DepthStrategy)
     one = cli.make_strategy(Namespace(trained=trainings[100]))
     assert isinstance(one, AnyStack) and isinstance(one.base, TrainedStrategy)
+
+
+def test_one_size_that_is_not_100_blinds_must_be_packed(trainings):
+    """Alone, it would be played as if it had been made for 100 big blinds."""
+    with pytest.raises(SystemExit, match="trained for 20 big blinds each. Pack it"):
+        cli.make_strategy(Namespace(trained=trainings[20]))
+
+
+def test_whole_games_with_several_sizes(folder, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr("sys.argv", [
+        "games", "--trained", str(folder), "--opponent", "itself", "--sessions", "2",
+        "--stacks", "10", "30", "--workers", "1", "--save", str(tmp_path / "out")])
+    games.main()
+    assert "won" in capsys.readouterr().out
+    assert json.loads((tmp_path / "out").read_text())["trained"] == str(folder)
+
+
+def test_habits_are_kept_for_a_folder_with_several_sizes(folder, strategy, tmp_path):
+    path = tmp_path / "habits.json"
+    for played in (strategy, AnyStack(strategy.sizes[10_000])):
+        with pytest.raises(FileNotFoundError, match="calibrate --trained"):
+            calibrate.load_prior(played, path)
+    calibrate.measure_prior(strategy, 20).save(path)
+    assert calibrate.load_prior(strategy, path).table
+
+
+def test_the_adapting_bot_can_play_every_size(strategy):
+    prior, rng = calibrate.measure_prior(strategy, 20), Random(3)
+    bot = AdaptiveBot.fresh(strategy, prior)
+    for number, stack in enumerate((300, 1_000, 1_700, 5_000, 10_000) * 3):
+        bot.new_hand()
+        game = Hand(rng.sample(DECK, 9), number % 2, stack)
+        while not game.finished:
+            view = game.view()
+            game.act(bot.act(view, rng) if view.seat == 0 else strategy.decide(view).pick(rng))
+        bot.hand_over(record_hand(game, 0))
 
 
 def test_checksums_cover_every_file(strategy, folder):

@@ -97,6 +97,16 @@ python -m pokerbot.games                     # play whole games until one player
 python -m pytest                             # run the tests
 ```
 
+To use a strategy you trained yourself with
+[slumbot2019](https://github.com/ericgjackson/slumbot2019) instead of the published one, prepare its
+folder once and add `--trained` to any of these commands except `pytest`. `pokerbot/trained.py`
+says which files the folder needs. This project does not include such a strategy yet.
+
+```sh
+python -m pokerbot.trained FOLDER
+python -m pokerbot match --trained FOLDER
+```
+
 `--help` after any command lists its options. The same `--seed` always gives the same result.
 
 ## The game

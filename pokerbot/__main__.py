@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import sys
 from collections import Counter
 from pathlib import Path
 from random import Random
@@ -14,8 +15,8 @@ from pokerbot.attack import Attacker, measure
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior, prior_path
 from pokerbot.cli import (
-    add_strategy_options, add_trained_option, check_folder, check_strategy, commit, make_strategy,
-    strategy_details, strategy_label)
+    add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label,
+)
 from pokerbot.match import play_match, run_parallel
 from pokerbot.mislead import HABITS, Attack
 from pokerbot.opponents import OPPONENTS, GtoBot
@@ -25,7 +26,8 @@ from pokerbot.stacks import AnyStack
 from pokerbot.table import BIG_BLIND, STACK, STREETS, Hand, PlayerActed
 
 # "original" is the strategy exactly as published, with random play in its gaps.
-# "default-bot" is the bot with default options, to compare other strategies with.
+# "default-bot" is the bot with default options, to compare other options or a strategy we
+# trained ourselves with.
 OPPONENT_NAMES = [*OPPONENTS, "itself", "default-bot", "original"]
 
 
@@ -70,7 +72,7 @@ def make_opponent(name: str, strategy):
 
 
 def make_prior(args, strategy):
-    return load_prior(strategy, prior_path(args.gaps))
+    return load_prior(strategy, prior_path(strategy_label(args)))
 
 
 def session_count(args) -> int:
@@ -84,8 +86,9 @@ def match(args):
     prior = make_prior(args, strategy) if args.adapt else None
     if args.adapt:
         warm_up()
-    for name in names:
-        opponent = make_opponent(name, strategy)
+    # Made before playing, so that a missing strategy is noticed at once.
+    opponents = {name: make_opponent(name, strategy) for name in names}
+    for name, opponent in opponents.items():
         if args.adapt:
             result, sources, raw = adapting_match(args, strategy, prior, opponent)
         else:
@@ -128,7 +131,10 @@ def attack(args):
     result, samples = measure(attacker, args.hands, args.seed, args.workers,
                               args.stack * BIG_BLIND)
     save(args, strategy, name, **numbers(result), chips_per_hand_by_pair=samples)
-    print(f"The attacker wins {result}. The bot can lose at least about this much.")
+    if result.rate > 0:
+        print(f"The attacker wins {result}. The bot can lose at least about this much.")
+    else:
+        print(f"The attacker found no way to win: {result}. Another attack still might.")
 
 
 def attack_adapting(args, strategy, name):
@@ -184,7 +190,6 @@ def main():
         sub.add_argument("--hands", type=int, default=hands)
         sub.add_argument("--seed", type=int, default=1, help="the same seed repeats the result")
         add_strategy_options(sub)
-        add_trained_option(sub)
         sub.add_argument("--adapt", action="store_true",
                          help="use the bot that adapts to its opponent")
         return sub
@@ -215,7 +220,6 @@ def main():
                          help="also save the raw results as JSON")
 
     args = parser.parse_args()
-    check_strategy(parser, args)
     smallest = 1 if args.function is watch else 4
     if args.hands < smallest:
         parser.error(f"--hands must be at least {smallest}")
@@ -238,4 +242,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FileNotFoundError as error:  # it says what to run first
+        sys.exit(str(error))

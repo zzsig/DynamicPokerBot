@@ -1,6 +1,7 @@
 """What the command lines share: choosing the strategy and saving results."""
 
 import argparse
+import shlex
 import subprocess
 import tempfile
 from pathlib import Path
@@ -8,42 +9,40 @@ from pathlib import Path
 from pokerbot.depths import DepthStrategy, has_sizes
 from pokerbot.stacks import AnyStack
 from pokerbot.strategy import GAPS, GtoStrategy
+from pokerbot.table import BIG_BLIND, STACK
 from pokerbot.trained import TrainedStrategy
 
 
 def add_strategy_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--gaps", choices=GAPS, default="nearest",
-                        help="what to do in situations the published strategy does not cover")
-
-
-def add_trained_option(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--trained", type=Path, metavar="FOLDER",
-                        help="play a strategy we trained ourselves instead: one "
-                             "stack size (pokerbot/trained.py) or several (pokerbot/depths.py)")
-
-
-def check_strategy(parser: argparse.ArgumentParser, args) -> None:
-    if args.trained and args.gaps != "nearest":
-        parser.error("--gaps only works with the published strategy")
-    if args.trained and args.adapt:
-        parser.error("--adapt only works with the published strategy")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--gaps", choices=GAPS, default="nearest",
+                        help="what to do in situations the strategy does not cover")
+    choice.add_argument("--trained", type=Path, metavar="FOLDER",
+                        help="play a strategy we trained ourselves instead: one for 100 big "
+                             "blinds (pokerbot/trained.py) or several sizes (pokerbot/depths.py)")
 
 
 def make_strategy(args) -> AnyStack | DepthStrategy:
     """The chosen strategy, able to play any stack up to 100 big blinds."""
-    folder = getattr(args, "trained", None)  # some commands do not have this option
-    if folder and has_sizes(folder):
-        return DepthStrategy(folder)
-    return AnyStack(TrainedStrategy(folder) if folder else GtoStrategy(gaps=args.gaps))
+    if not args.trained:
+        return AnyStack(GtoStrategy(gaps=args.gaps))
+    if has_sizes(args.trained):
+        return DepthStrategy(args.trained)
+    strategy = TrainedStrategy(args.trained)
+    if strategy.stack != STACK:
+        raise SystemExit(f"{args.trained} was trained for {strategy.stack / BIG_BLIND:g} big blinds "
+                         "each. Pack it into a folder of sizes first: "
+                         f"python -m pokerbot.depths SIZES --add {shlex.quote(str(args.trained))}")
+    return AnyStack(strategy)
 
 
 def strategy_label(args) -> str:
-    """A name for the chosen strategy in file names."""
+    """Tells the strategies apart in the names of files."""
     return f"trained-{args.trained.resolve().name}" if args.trained else args.gaps
 
 
 def strategy_details(args) -> dict:
-    """The same choice, to be kept with a result."""
+    """What to keep with a result to know which strategy played."""
     return {"trained": str(args.trained)} if args.trained else {"gaps": args.gaps}
 
 

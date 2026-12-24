@@ -9,6 +9,7 @@ from pokerbot import __main__ as cli
 from pokerbot import baseline, calibrate
 from pokerbot import cli as shared
 from pokerbot.attack import Attacker, measure
+from pokerbot.match import Result
 from pokerbot.mislead import HABITS
 from pokerbot.stacks import AnyStack
 
@@ -104,11 +105,27 @@ def test_trained_option(run, monkeypatch, tmp_path, command):
         assert saved["trained"] == str(folder) and "gaps" not in saved
 
 
-@pytest.mark.parametrize("option", [("--gaps", "uniform"), ("--adapt",)])
-def test_trained_refuses_options_that_need_the_published_strategy(run, option, capsys):
+def test_trained_refuses_the_option_it_would_ignore(run, capsys):
     with pytest.raises(SystemExit):
-        run("watch", "--trained", "ours", *option)
-    assert "only works with the published strategy" in capsys.readouterr().err
+        run("watch", "--trained", "ours", "--gaps", "uniform")
+    assert "not allowed with" in capsys.readouterr().err
+
+
+def test_a_missing_opponent_strategy_is_noticed_before_playing(run, monkeypatch, capsys):
+    def missing(**_):
+        raise FileNotFoundError("get the strategy first")
+
+    monkeypatch.setattr(shared, "TrainedStrategy", lambda folder: StubStrategy())
+    monkeypatch.setattr(cli, "GtoStrategy", missing)
+    with pytest.raises(FileNotFoundError, match="get the strategy first"):
+        run("match", "--trained", "ours", "--hands", "4", "--workers", "1")
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rate, words", [(5.0, "can lose at least"), (-5.0, "found no way to win")])
+def test_attack_says_who_won(run, monkeypatch, rate, words):
+    monkeypatch.setattr(cli, "measure", lambda *_: (Result(rate, 1.0, 4), []))
+    assert words in run("attack", "--hands", "4")
 
 
 def test_attack(run):
