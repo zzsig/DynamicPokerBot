@@ -7,7 +7,7 @@ import pytest
 
 from conftest import StubStrategy
 from pokerbot import __main__ as cli
-from pokerbot import baseline, calibrate
+from pokerbot import baseline, calibrate, download
 from pokerbot import cli as shared
 from pokerbot.adaptive import AdaptSettings
 from pokerbot.attack import Attacker, measure
@@ -17,7 +17,9 @@ from pokerbot.search import SearchStrategy, Settings
 from pokerbot.stacks import AnyStack
 
 
-options = []
+# The published strategies that a test made, and the folders of our own.
+options, folders = [], []
+OURS = f"trained-{download.NAME}"  # what the default strategy is called in file names
 
 
 def make_stub(**chosen):
@@ -25,10 +27,19 @@ def make_stub(**chosen):
     return StubStrategy()
 
 
+def make_trained(folder):
+    folders.append(folder)
+    return StubStrategy()
+
+
 @pytest.fixture
 def run(monkeypatch, capsys):
     for module in (cli, shared):
         monkeypatch.setattr(module, "GtoStrategy", make_stub)
+    monkeypatch.setattr(shared, "TrainedStrategy", make_trained)
+    monkeypatch.setattr(download, "is_ready", lambda: True)
+    options.clear()
+    folders.clear()
 
     def run(*args):
         monkeypatch.setattr(sys, "argv", ["pokerbot", *args])
@@ -40,7 +51,15 @@ def run(monkeypatch, capsys):
 
 def test_match_against_everyone(run):
     output = run("match", "--hands", "8", "--workers", "1")
-    assert all(name in output for name in cli.OPPONENT_NAMES)
+    played = {line.split()[0] for line in output.splitlines() if "bb/100" in line}
+    # The two that need another download are only played when asked for.
+    assert played == set(cli.OPPONENT_NAMES) - {"published", "original"} and not options
+
+
+@pytest.mark.parametrize("name", ["published", "original"])
+def test_match_against_the_published_strategy(run, name):
+    assert name in run("match", "--hands", "4", "--opponent", name, "--workers", "1")
+    assert len(options) == 1
 
 
 def test_playing_itself_uses_the_same_strategy(monkeypatch):
@@ -54,7 +73,7 @@ def test_playing_itself_uses_the_same_strategy(monkeypatch):
     strategy = StubStrategy()
     assert cli.make_opponent("itself", strategy).strategy is strategy and not made
     assert isinstance(cli.make_opponent("original", strategy), cli.GtoBot)
-    assert isinstance(cli.make_opponent("default-bot", strategy), cli.GtoBot)
+    assert isinstance(cli.make_opponent("published", strategy), cli.GtoBot)
     assert made == [{"gaps": "uniform"}, {}]
     for name, kind in cli.OPPONENTS.items():
         assert type(cli.make_opponent(name, strategy)) is type(kind())
@@ -67,7 +86,7 @@ def test_saved_results_can_be_recomputed(run, tmp_path):
     run("match", "--opponent", "maniac", *common)
     run("attack", *common)
     for name in ("match-maniac", "attack-from-preflop"):
-        name += "-nearest-seed-5"
+        name += f"-{OURS}-seed-5"
         saved = json.loads((tmp_path / f"{name}.json").read_text())
         result = summarize(saved["chips_per_hand_by_pair"], 2)
         assert (saved["big_blinds_per_100"], saved["margin_95"]) == (result.rate, result.margin)
@@ -77,25 +96,32 @@ def test_saved_results_can_be_recomputed(run, tmp_path):
 
 @pytest.mark.parametrize("command", ["match", "attack", "watch"])
 def test_options_reach_the_strategy(run, tmp_path, command):
-    options.clear()
     extra = [] if command == "watch" else ["--save", str(tmp_path), "--workers", "1"]
     run(command, "--hands", "4", "--gaps", "uniform", *extra)
-    assert options[0] == {"gaps": "uniform"}
-    options.clear()
-    run(command, "--hands", "4")
-    assert options[0] == {"gaps": "nearest"}
+    run(command, "--hands", "4", "--published")
+    assert options == [{"gaps": "uniform"}, {"gaps": "nearest"}] and not folders
     for file in tmp_path.iterdir():
         assert json.loads(file.read_text())["gaps"] == "uniform"
 
 
 @pytest.mark.parametrize("command", ["match", "attack", "watch"])
-def test_trained_option(run, monkeypatch, tmp_path, command):
-    folders = []
-    monkeypatch.setattr(shared, "TrainedStrategy",
-                        lambda folder: folders.append(folder) or StubStrategy())
-    options.clear()
+def test_without_options_it_plays_the_strategy_that_we_trained(run, monkeypatch, tmp_path, command):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+    run(command, "--hands", "4")
+    assert folders == [tmp_path / download.NAME] and not options
+
+
+def test_without_the_download_it_says_what_to_run(run, monkeypatch):
+    monkeypatch.setattr(download, "is_ready", lambda: False)
+    with pytest.raises(FileNotFoundError, match="pokerbot.download"):
+        run("watch")
+    run("watch", "--trained", "ours", "--hands", "1")  # this needs no download
+
+
+@pytest.mark.parametrize("command", ["match", "attack", "watch"])
+def test_trained_option(run, tmp_path, command):
     folder, results = tmp_path / "ours", tmp_path / "results"
-    extra = ["--opponent", "default-bot"] if command != "attack" else []
+    extra = ["--opponent", "published"] if command != "attack" else []
     extra += ["--save", str(results), "--workers", "1"] if command != "watch" else []
     run(command, "--hands", "4", "--trained", str(folder), *extra)
     assert folders == [folder]
@@ -108,9 +134,10 @@ def test_trained_option(run, monkeypatch, tmp_path, command):
         assert saved["trained"] == str(folder) and "gaps" not in saved
 
 
-def test_trained_refuses_the_option_it_would_ignore(run, capsys):
+@pytest.mark.parametrize("published", [["--gaps", "uniform"], ["--published"]])
+def test_trained_refuses_the_option_it_would_ignore(run, capsys, published):
     with pytest.raises(SystemExit):
-        run("watch", "--trained", "ours", "--gaps", "uniform")
+        run("watch", "--trained", "ours", *published)
     assert "not allowed with" in capsys.readouterr().err
 
 
@@ -118,10 +145,9 @@ def test_a_missing_opponent_strategy_is_noticed_before_playing(run, monkeypatch,
     def missing(**_):
         raise FileNotFoundError("get the strategy first")
 
-    monkeypatch.setattr(shared, "TrainedStrategy", lambda folder: StubStrategy())
     monkeypatch.setattr(cli, "GtoStrategy", missing)
     with pytest.raises(FileNotFoundError, match="get the strategy first"):
-        run("match", "--trained", "ours", "--hands", "4", "--workers", "1")
+        run("match", "--opponent", "published", "--hands", "4", "--workers", "1")
     assert not capsys.readouterr().out
 
 
@@ -139,8 +165,8 @@ def test_solve_option(run, tmp_path, monkeypatch):
     assert "solved" not in run(*common)
     assert "river: solved 100.0%" in run(*common, "--solve")
     names = {file.stem: json.loads(file.read_text())["solve"] for file in tmp_path.iterdir()}
-    assert names == {"match-always-calls-nearest-seed-1": False,
-                     "match-always-calls-nearest-solve-seed-1": True}
+    assert names == {f"match-always-calls-{OURS}-seed-1": False,
+                     f"match-always-calls-{OURS}-solve-seed-1": True}
 
 
 def test_attack(run):
@@ -167,7 +193,7 @@ def test_describe_sources():
 def habits(monkeypatch, tmp_path):
     monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
     prior = calibrate.measure_prior(StubStrategy(), 40)
-    prior.save(calibrate.prior_path())
+    prior.save(calibrate.prior_path(OURS))
 
 
 @pytest.mark.parametrize("command", ["match", "attack", "watch"])
@@ -182,7 +208,7 @@ def test_match_with_the_adapting_bot(run, habits, tmp_path):
     output = run(*options, "--hands", "130", "--workers", "1", "--save", str(tmp_path / "new"))
     assert "over 120 hands" in output  # whole sessions only
     assert run(*options, "--hands", "130", "--workers", "2") == output
-    saved = json.loads((tmp_path / "new" / "match-maniac-nearest-adapt-seed-5.json").read_text())
+    saved = json.loads((tmp_path / "new" / f"match-maniac-{OURS}-adapt-seed-5.json").read_text())
     rows = saved["chips_per_hand_by_session"]
     assert len(rows) == 3 and sum(rows) / 3 == pytest.approx(saved["big_blinds_per_100"])
     assert saved["adapt_settings"]["cap"] == AdaptSettings().cap
@@ -195,7 +221,7 @@ def test_adapting_on_solving_uses_the_stored_habits(run, habits, monkeypatch, tm
     output = run("match", "--adapt", "--solve", "--opponent", "always-calls", "--session", "4",
                  "--hands", "16", "--workers", "1", "--save", str(tmp_path / "new"))
     assert "river: solved 100.0%" in output
-    assert (tmp_path / "new" / "match-always-calls-nearest-solve-adapt-seed-1.json").exists()
+    assert (tmp_path / "new" / f"match-always-calls-{OURS}-solve-adapt-seed-1.json").exists()
 
 
 def test_the_adapting_match_learns_and_starts_fresh_in_each_session(run, habits, monkeypatch):
@@ -221,7 +247,7 @@ def test_attacking_the_adapting_bot(run, habits, tmp_path):
     output = run(*options, "--mislead", "folds", "--save", str(tmp_path / "new"))
     assert "false habit: folds" in output and "false habit: none" not in output
     (file,) = (tmp_path / "new").iterdir()
-    assert file.name == "attack-from-preflop-misled-folds-nearest-adapt-seed-1.json"
+    assert file.name == f"attack-from-preflop-misled-folds-{OURS}-adapt-seed-1.json"
     saved = json.loads(file.read_text())
     chips = saved["attacker_chips_by_session_and_deal"]
     assert saved["misleading_deals"] == 2
@@ -244,10 +270,9 @@ def test_wrong_combinations_are_refused(run, wrong):
 @pytest.mark.parametrize("command", ["match", "attack"])
 def test_a_bad_save_folder_is_noticed_before_playing(run, tmp_path, command):
     (tmp_path / "file").write_text("in the way")
-    options.clear()
     with pytest.raises(SystemExit, match="Cannot save"):
         run(command, "--save", str(tmp_path / "file" / "results"))
-    assert not options
+    assert not folders
 
 
 def test_checking_a_place_to_save(tmp_path):
@@ -297,7 +322,7 @@ def test_shorter_stacks(run, tmp_path):
     run("match", "--opponent", "always-all-in", *common)
     run("attack", *common)
     for name in ("match-always-all-in", "attack-from-preflop"):
-        saved = json.loads((tmp_path / f"{name}-7-blinds-nearest-seed-1.json").read_text())
+        saved = json.loads((tmp_path / f"{name}-7-blinds-{OURS}-seed-1.json").read_text())
         assert saved["stack"] == 7
         assert max(map(abs, saved["chips_per_hand_by_pair"])) <= 700
     strategy = AnyStack(StubStrategy())
@@ -305,9 +330,16 @@ def test_shorter_stacks(run, tmp_path):
     assert saved["chips_per_hand_by_pair"] != measure(Attacker(strategy), 8)[1]
 
 
+def test_solving_with_shorter_stacks(run, monkeypatch):
+    quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
+    monkeypatch.setattr(shared, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+    output = run("match", "--opponent", "always-calls", "--hands", "8", "--workers", "1",
+                 "--stack", "30", "--solve")
+    assert "river: solved 100.0%" in output
+
+
 @pytest.mark.parametrize("options", [["--stack", "0"], ["--stack", "101"],
-                                     ["--stack", "50", "--adapt"],
-                                     ["--stack", "50", "--solve"]])
+                                     ["--stack", "50", "--adapt"]])
 def test_stacks_that_cannot_be_measured_are_refused(run, options):
     for command in ("match", "attack"):
         with pytest.raises(SystemExit):

@@ -16,7 +16,7 @@ from pokerbot.opponents import GtoBot
 from pokerbot.practice import SOLVED, LeakyBot, PickyLeakyBot
 from pokerbot.search import Settings
 from pokerbot.solver import Sizes
-from pokerbot.table import CALL, CHECK, FOLD, Action, Hand
+from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
                  river=Sizes((1.0,), (), 1), turn_rounds=8, turn_cards=12, river_rounds=20)
@@ -28,8 +28,8 @@ def prior():
     return Prior({"turn bet large": (0.4, 0.4, 0.2)}, np.zeros((len(LOOSENESS),) * 2))
 
 
-def play(*actions, button=0):
-    hand = Hand(CARDS, button)
+def play(*actions, button=0, stack=STACK):
+    hand = Hand(CARDS, button, stack)
     for action in actions:
         hand.act(action)
     return hand
@@ -76,20 +76,25 @@ def test_the_opponents_are_known_exactly(name):
 
 # Playing on.
 
-def test_the_opponent_gets_cards_that_fit_their_betting():
+@pytest.mark.parametrize("stack", [STACK, 3000])
+def test_the_opponent_gets_cards_that_fit_their_betting(stack):
     # This opponent raises with strong hands only.
     bot = GtoBot(StubStrategy(strong=(0, 0, 1), weak=(0.5, 0.5, 0)))
     observer = late.Observer(late.KnownStrategy(bot))
-    hand = play(Action("raise", 300), CALL, CHECK, button=1)  # seat 1 raises
+    hand = play(Action("raise", 300), CALL, CHECK, button=1, stack=stack)  # seat 1 raises
     hand.act(Action("raise", 600))  # seat 1 bets the flop
     hand.act(CALL)
+    asked, spot = set(), bot.strategy.spot
+    bot.strategy.spot = lambda view: asked.add(view.stack) or spot(view)
     observer.watch(hand)
+    assert asked == {stack}
     rng = Random(1)
     rivers = set()
     for _ in range(50):
         deal = observer.another_deal(hand, rng)
         assert deal.holes[0] == hand.holes[0] and deal.board == hand.board
         assert deal.history == hand.history and deal.actor == hand.actor
+        assert deal.view().stack == stack
         assert StubStrategy().card_group(deal.holes[1], ())
         rivers.add(deal.runout[4])
         assert len({*deal.holes[0], *deal.holes[1], *deal.runout}) == 9

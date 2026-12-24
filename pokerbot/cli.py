@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from pokerbot import download
 from pokerbot.search import SearchStrategy
 from pokerbot.stacks import AnyStack
 from pokerbot.strategy import GAPS, GtoStrategy
@@ -13,33 +14,45 @@ from pokerbot.trained import TrainedStrategy
 
 def add_strategy_options(parser: argparse.ArgumentParser, solve: bool = True) -> None:
     choice = parser.add_mutually_exclusive_group()
-    choice.add_argument("--gaps", choices=GAPS, default="nearest",
-                        help="what to do in situations the published strategy does not cover")
     choice.add_argument("--trained", type=Path, metavar="FOLDER",
-                        help="play a strategy we trained ourselves instead of the published one")
+                        help="play another strategy we trained ourselves, not the one that "
+                             "`python -m pokerbot.download` fetches")
+    choice.add_argument("--published", dest="gaps", action="store_const", const="nearest",
+                        help="play the published strategy that `python -m pokerbot.baseline` "
+                             "fetches")
+    choice.add_argument("--gaps", choices=GAPS,
+                        help="the same, and what to do in situations it does not cover")
     if solve:
         parser.add_argument("--solve", action="store_true",
                             help="work out the turn and river while playing (seconds per hand)")
 
 
-def make_strategy(args) -> AnyStack:
-    """The chosen strategy, able to play any stack up to 100 big blinds.
+def trained_folder(args) -> Path | None:
+    """Where the chosen strategy is if we trained it ourselves, and None for the published one."""
+    return None if args.gaps else args.trained or download.folder()
 
-    Solving takes both players to have 100 big blinds, so commands must not combine it with less.
-    """
-    strategy = TrainedStrategy(args.trained) if args.trained else GtoStrategy(gaps=args.gaps)
-    return AnyStack(SearchStrategy(strategy) if getattr(args, "solve", False) else strategy)
+
+def make_strategy(args) -> AnyStack | SearchStrategy:
+    """The chosen strategy, able to play any stack up to 100 big blinds."""
+    if args.gaps:
+        stored = GtoStrategy(gaps=args.gaps)
+    else:
+        if not args.trained:
+            download.check()
+        stored = TrainedStrategy(trained_folder(args))
+    strategy = AnyStack(stored)
+    return SearchStrategy(strategy) if getattr(args, "solve", False) else strategy
 
 
 def strategy_label(args, solve: bool = True) -> str:
     """A name for the chosen strategy in file names, with or without the solving on top."""
-    label = f"trained-{args.trained.resolve().name}" if args.trained else args.gaps
+    label = args.gaps or f"trained-{trained_folder(args).resolve().name}"
     return f"{label}-solve" if solve and getattr(args, "solve", False) else label
 
 
 def strategy_details(args) -> dict:
     """The same choice, to be kept with a result."""
-    chosen = {"trained": str(args.trained)} if args.trained else {"gaps": args.gaps}
+    chosen = {"gaps": args.gaps} if args.gaps else {"trained": str(trained_folder(args))}
     return {**chosen, "solve": getattr(args, "solve", False)}
 
 

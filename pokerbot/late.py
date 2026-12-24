@@ -83,7 +83,7 @@ class Observer(Attacker):
         theirs = COMBOS[rng.choices(range(len(COMBOS)), self.weights)[0]]
         known = (*hand.holes[0], *theirs, *hand.board)
         rest = rng.sample([card for card in DECK if card not in known], 5 - len(hand.board))
-        new = Hand([*known, *rest], hand.button)
+        new = Hand([*known, *rest], hand.button, hand.stack)
         for event in hand.history:
             if hasattr(event, "action"):
                 new.act(event.action)

@@ -25,6 +25,8 @@ from pokerbot.stacks import AnyStack
 from pokerbot.table import Hand, PlayerActed
 from pokerbot.trained import TrainedStrategy
 
+# In the folder of a strategy that comes with its habits already measured.
+SHIPPED_HABITS = "habits.json"
 # How many showdowns of evidence the starting belief about card choice is worth.
 STYLE_SHOWDOWNS = 10
 
@@ -93,6 +95,9 @@ def prior_path(label: str = "nearest") -> Path:
 def load_prior(strategy, label: str = "nearest") -> Prior:
     """The habits of `strategy`, or of the stored one below it if it solves while playing."""
     strategy, path = stored(strategy), prior_path(label)
+    if isinstance(strategy, TrainedStrategy) and not path.exists():
+        shipped = strategy.folder / SHIPPED_HABITS
+        path = shipped if shipped.exists() else path
     chosen = (f"--trained {shlex.quote(str(strategy.folder))}"
               if isinstance(strategy, TrainedStrategy) else f"--gaps {strategy.gaps}")
     command = f"python -m pokerbot.calibrate {chosen}"

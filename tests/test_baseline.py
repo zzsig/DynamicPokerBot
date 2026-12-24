@@ -188,13 +188,14 @@ def test_progress_is_printed_at_every_step(capsys):
     assert capsys.readouterr().out == "  0.5 GB downloaded\n  1.0 GB downloaded\n"
 
 
-def run_module(name, *python_options, **environment):
+def run_module(name, *python_options, arguments=(), **environment):
     folder = Path(__file__).resolve().parent.parent
-    return subprocess.run([sys.executable, *python_options, "-m", name], cwd=folder, text=True,
+    return subprocess.run([sys.executable, *python_options, "-m", name, *arguments], cwd=folder, text=True,
                           capture_output=True, env={**os.environ, **environment})
 
 
-@pytest.mark.parametrize("name", ["pokerbot.baseline", "pokerbot.calibrate", "pokerbot.play"])
+@pytest.mark.parametrize("name", ["pokerbot.baseline", "pokerbot.calibrate", "pokerbot.download",
+                                  "pokerbot.play"])
 def test_missing_libraries_are_explained(name):
     done = run_module(name, "-S")  # without installed libraries, as outside the environment
     assert done.returncode == 1
@@ -212,6 +213,10 @@ def test_one_missing_library_is_enough_to_stop(monkeypatch, missing):
 
 def test_calibrating_before_the_download_is_explained(tmp_path):
     done = run_module("pokerbot.calibrate", POKERBOT_DATA=str(tmp_path))
+    assert done.returncode == 1
+    assert "python -m pokerbot.download" in done.stderr and "Traceback" not in done.stderr
+    done = run_module("pokerbot.calibrate", arguments=["--published"],
+                      POKERBOT_DATA=str(tmp_path))
     assert done.returncode == 1
     assert "python -m pokerbot.baseline" in done.stderr and "Traceback" not in done.stderr
 
