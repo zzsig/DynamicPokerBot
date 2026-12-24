@@ -137,8 +137,14 @@ What the attacker wins, in big blinds per 100 hands (lower is better for the bot
 With the solver's sizes, the attacker from the turn wins +45.7 ± 36.0 without solving, so its own sizes
 are the stronger attack.
 
-Head to head, over 20,000 hands each, solving gains +7.6 ± 7.2 against the same strategy without it, and
-+6.9 ± 10.6 against the published strategy, which is too close to zero to tell.
+The two rows from before the flop should not be compared with each other: the 4,000 hands with shared
+sizes were lucky deals for the attacker. On those same hands its own sizes win +50.1 ± 33.0 without
+solving. With solving, the attacker with shared sizes may still win there.
 
-By the rule of the plan, solving is an improvement here too. The attackers are not perfect, so these
-numbers are lower bounds on what the bot can lose. The most room left is before the turn.
+Head to head, over 20,000 hands each, solving gains +7.6 ± 7.2 against the same strategy without it, and
++6.9 ± 10.6 against the published strategy, which is too close to zero to tell. The
+first only just clears zero, and its opponent plays exactly as the solver assumes, which flatters solving
+a little.
+
+By the rule of the plan, solving is an improvement here too. From the turn on, these attackers found no
+way to win against solving, but a better one still might. The most room left is before the turn.
