@@ -20,6 +20,7 @@ from pokerbot.search import Settings as SearchSettings
 from pokerbot.sessions import (
     Setup, average_gain, by_progress, changed_settings, compare, opponent_groups, play_session, report, summary,
     t_quantile)
+from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
 from test_opponent_model import make_prior
 
@@ -357,6 +358,8 @@ def test_a_solving_bot_starts_from_the_habits_of_its_stored_strategy(
     prior.save(calibrate.prior_path())
     solving = SearchStrategy(stub_strategy)
     monkeypatch.setattr(solving, "decide", None)  # nothing may be solved just to load them
+    assert isinstance(calibrate.load_prior(AnyStack(solving)), Prior)
+    assert calibrate.stored(AnyStack(solving)) is calibrate.stored(solving) is solving.base
     assert isinstance(calibrate.load_prior(solving), Prior)
     assert calibrate.stored(solving) is calibrate.stored(stub_strategy) is stub_strategy
 

@@ -79,7 +79,7 @@ class Observer(Attacker):
 
     def watch(self, hand: Hand) -> None:
         self.new_hand()
-        self._update(0, hand.button, hand.holes[0], tuple(hand.history))
+        self._update(0, hand.button, hand.holes[0], tuple(hand.history), hand.stack)
 
     def another_deal(self, hand: Hand, rng: Random) -> Hand:
         """The same hand so far, with new cards for the opponent and a new river."""

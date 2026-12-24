@@ -63,7 +63,8 @@ ON_REQUEST = ("candidate", "exploiting")  # not played unless asked for
 def record_hand(hand: Hand, seat: int) -> HandRecord:
     """What `seat` may remember of a finished hand. Folded cards stay hidden."""
     shown = hand.holes[1 - seat] if hand.folded is None else None
-    return HandRecord(seat, hand.button, hand.holes[seat], tuple(hand.history), shown)
+    return HandRecord(seat, hand.button, hand.holes[seat], tuple(hand.history), shown,
+                      hand.stack)
 
 
 def play_session(make_bot, make_opponent, hands: int, seed: int, index: int) -> np.ndarray:
