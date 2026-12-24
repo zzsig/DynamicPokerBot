@@ -646,3 +646,8 @@ strategy that is tested, so they are new, but the four simple ones are not.
 - The new settings suit a strategy if the average gain over the old ones, over all ten, is above zero
   with the whole 95% range. If it is below zero with the whole range, that strategy needs the old ones.
 - Otherwise the result is "not settled", and the new settings stay.
+
+The stack-size strategies then also meet the eight practice players of `pokerbot.weak` (commit 05a10f9),
+who make human mistakes, with the old and the new settings: `python -m pokerbot.score --sessions 40
+--seed 4101`. Written before that run. The result is the gain in the first 50, 100 and 300 hands, over all
+eight. The new settings are worse here if a whole range is below zero. The final set stays unplayed.
