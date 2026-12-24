@@ -5,12 +5,13 @@ import json
 import os
 import sys
 from collections import Counter
+from dataclasses import asdict
 from pathlib import Path
 from random import Random
 
 import numpy as np
 
-from pokerbot.adaptive import AdaptiveBot
+from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.attack import Attacker, measure
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
@@ -49,6 +50,8 @@ def save(args, strategy, name: str, **details) -> None:
     record = {"name": name, "seed": args.seed, **strategy_details(args), "adapt": args.adapt,
               "stack": args.stack, "commit": commit(), "strategy_sha256": strategy.checksums(),
               **details}
+    if args.adapt:
+        record["adapt_settings"] = asdict(AdaptSettings())
     adapt = "-adapt" if args.adapt else ""
     if args.stack * BIG_BLIND != STACK:
         name += f"-{args.stack}-blinds"

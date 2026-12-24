@@ -1,7 +1,7 @@
 import json
 import sys
 from collections import Counter
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
@@ -9,6 +9,7 @@ from conftest import StubStrategy
 from pokerbot import __main__ as cli
 from pokerbot import baseline, calibrate, download
 from pokerbot import cli as shared
+from pokerbot.adaptive import AdaptSettings
 from pokerbot.attack import Attacker, measure
 from pokerbot.match import Result
 from pokerbot.mislead import HABITS
@@ -227,6 +228,7 @@ def test_match_with_the_adapting_bot(run, habits, tmp_path):
     saved = json.loads((tmp_path / "new" / f"match-maniac-{OURS}-adapt-seed-5.json").read_text())
     rows = saved["chips_per_hand_by_session"]
     assert len(rows) == 3 and sum(rows) / 3 == pytest.approx(saved["big_blinds_per_100"])
+    assert saved["adapt_settings"]["cap"] == AdaptSettings().cap
     assert saved["adapt"] and saved["session"] == 20 and saved["sources"]["preflop exact"] > 60
 
 
@@ -306,6 +308,30 @@ def test_download_command(monkeypatch, tmp_path):
         monkeypatch.setattr(sys, "argv", ["baseline", *extra])
         baseline.main()
     assert calls == [("code", tmp_path / "chosen"), ("all", tmp_path / "chosen")]
+
+
+@pytest.mark.parametrize("trained", [True, False])
+@pytest.mark.parametrize("command", ["match", "attack", "watch"])
+def test_the_adapting_bot_uses_the_settings_of_its_strategy(
+        run, habits, monkeypatch, tmp_path, command, trained):
+    if trained:  # the stub then counts as a strategy we trained ourselves
+        monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
+        monkeypatch.setattr(StubStrategy, "folder", "ours", raising=False)
+    used = []
+    fresh = cli.AdaptiveBot.fresh
+    monkeypatch.setattr(cli.AdaptiveBot, "fresh",
+                        lambda *args: used.append(fresh(*args)) or used[-1])
+    extra = {"match": ["--session", "2", "--hands", "8", "--opponent", "maniac"],
+             "attack": ["--session", "2", "--hands", "8", "--mislead-hands", "1",
+                        "--mislead", "folds"], "watch": ["--hands", "1"]}[command]
+    if command != "watch":
+        extra += ["--workers", "1", "--save", str(tmp_path / "new")]
+    run(command, "--adapt", *extra)
+    expected = AdaptSettings()
+    assert {bot.settings for bot in used} == {expected}
+    if command != "watch":
+        file, = (tmp_path / "new").iterdir()
+        assert json.loads(file.read_text())["adapt_settings"] == asdict(expected)
 
 
 def test_shorter_stacks(run, tmp_path):

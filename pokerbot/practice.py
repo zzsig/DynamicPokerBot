@@ -116,7 +116,22 @@ OPENINGS = {
     "reraiser": lambda s, n: StyleBot(call_above=0.45, raise_above=0.65, bluff=0.2, size=0.9),
     "half-bluffer": lambda s, n: BettingBot(bet=0.5, size=1.0, continue_above=0.7),
 }
-PRACTICE = TUNING | HELD_OUT | CONFIRM | OPENINGS
+# Kept unplayed until the settings have been tuned on the strongest strategy (run F in ADAPTIVE.md).
+RETUNED = {
+    "leaky-calls-flop": lambda s, n: LeakyBot(s, "fold", "passive", 0.45, ("flop",)),
+    "leaky-folds-river": lambda s, n: LeakyBot(s, "passive", "fold", 0.6, ("river",)),
+    "leaky-raises-river": lambda s, n: LeakyBot(s, "passive", "raise", 0.35, ("river",)),
+    "leaky-passive-late": lambda s, n: LeakyBot(s, "raise", "passive", 0.7, ("turn", "river")),
+    "leaky-bluffs-early": lambda s, n: LeakyBot(s, "fold", "raise", 0.2, ("preflop", "flop")),
+    "leaky-tightens-up": lambda s, n: SwitchingBot(
+        LeakyBot(s, "fold", "passive", 0.4), LeakyBot(s, "passive", "fold", 0.4), n // 2),
+    "loose-passive": lambda s, n: StyleBot(call_above=0.25, raise_above=0.97, bluff=0, size=0.5),
+    "loose-aggressive": lambda s, n: StyleBot(call_above=0.4, raise_above=0.7, bluff=0.25,
+                                              size=0.75),
+    "overbettor": lambda s, n: StyleBot(call_above=0.5, raise_above=0.88, bluff=0.08, size=2.0),
+    "steady-bettor": lambda s, n: BettingBot(bet=0.35, size=0.6, continue_above=0.55),
+}
+PRACTICE = TUNING | HELD_OUT | CONFIRM | OPENINGS | RETUNED
 # The fairest test: these play the baseline itself with one fault.
 NEAR_BASELINE = [name for name in PRACTICE if name.startswith("leaky-")]
 # Beating these says little, because almost any change to the baseline wins more from them.
