@@ -948,10 +948,11 @@ Raw results: `type-measurements/run-h` in the project's files. Code 66c1aee, in 
 | final-15 | +156.4 | +163.1 | +40.0 ± 29.2 | +21.5 ± 21.3 | +6.6 ± 11.3 |
 | final-16 | +77.7 | +70.2 | +0.9 ± 17.8 | -4.9 ± 12.0 | -7.6 ± 8.7 |
 | **average** | **+70.8 ± 6.4** | **+87.8 ± 5.8** | **+23.7 ± 8.5** | **+19.5 ± 6.6** | **+17.1 ± 3.7** |
-| without final-10 | | | +20.9 ± 8.4 | +15.0 ± 6.9 | +10.3 ± 4.0 |
+| without the player it gains most from | | | +16.2 ± 8.6 | +15.0 ± 6.9 | +10.3 ± 4.0 |
 | usual casual player (seed 52) | +44.6 | +61.8 | +11.5 ± 17.0 | +15.3 ± 13.0 | +17.2 ± 9.2 |
 
 - In the first 50 hands the bot now wins +81.7 ± 14.6 on average, where it won +58.0 ± 14.9.
+- The player it gains most from is final-12 in the first 50 hands, and final-10 in the first 100 and in all 300.
 - The gain is uneven. Over 300 hands the new bot clearly wins more from four of the eight players and
   clearly less from none. The other four show no clear difference.
 
