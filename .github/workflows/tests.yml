@@ -8,7 +8,7 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       matrix:
         python: ["3.11", "3.13"]
@@ -19,21 +19,21 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[test]"
       # Users can do without the C parts, but then their tests would be skipped.
-      - run: python -c "from pokerbot import exact, solver, train; assert exact._library and solver._library and train._library"
+      - run: python -c "from pokerbot import all_hands, exact, solver, train; assert all_hands._library and exact._library and solver._library and train._library"
       # The tests need the original project's code, but not its 4.6 GB strategy.
       - run: python -m pokerbot.baseline --code-only
       - run: python -m pytest -rs
   mac:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -e ".[test]"
-      - run: python -c "from pokerbot import exact, solver, train; assert exact._library and solver._library and train._library"
-      - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py tests/test_exact.py tests/test_train.py tests/test_solver.py tests/test_search.py tests/test_download.py
+      - run: python -c "from pokerbot import all_hands, exact, solver, train; assert all_hands._library and exact._library and solver._library and train._library"
+      - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py tests/test_exact.py tests/test_train.py tests/test_all_hands.py tests/test_solver.py tests/test_search.py tests/test_download.py
       # How long the bot thinks on an Apple processor.
       - run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu

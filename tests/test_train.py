@@ -121,6 +121,17 @@ def test_deals_are_fair():
     assert (deals_of(6, 100) != cards[:100]).any()
 
 
+def test_trees_with_too_many_actions_are_refused():
+    """Fold, call and up to six raises are fine, for both ways of training."""
+    def nodes_with(raises):
+        trainer = Trainer(1, lambda level: set(range(4, 4 + raises)) if level == 2 else {200})
+        return train.nodes_of(exact.Tree(trained.read_tree(b"".join(trainer.records))[0]))
+
+    assert nodes_with(6)["count"].max() == train.MOST_ACTIONS
+    with pytest.raises(ValueError, match="9 actions"):
+        nodes_with(7)
+
+
 # Regrets.
 
 def test_regrets_are_stored_like_the_trainer_does(tmp_path):
