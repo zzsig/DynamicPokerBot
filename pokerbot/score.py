@@ -7,8 +7,11 @@ same person with the same cards for both, so their difference is what adapting w
 To compare two versions of the bot, save each with `--save`, using the same seed, and then run
 `python -m pokerbot.score --report NEW.json --over OLD.json`.
 
+`--set casual` plays the usual casual player, who makes no mistake much more than others do. Few people
+are like the practice kinds, so this says more about whom the bot will mostly meet.
+
 `--set final` plays the kinds in `weak_final` instead. They are for one last test of a finished
-change: the bot must never be tuned on them, so they are only called final-1, final-2 and so on.
+change: the bot must never be tuned on them, so they are only called final-9, final-10 and so on.
 
 `--reachable HANDS` shows how much there is to win: what someone wins who knows every person's exact
 habits from the first hand (see `attack`). That is not perfect play, so even more may be possible.
@@ -42,7 +45,8 @@ from pokerbot.opponents import GtoBot
 from pokerbot.sessions import play_session, summary
 from pokerbot.weak import KnownPerson
 
-SETS = {"practice": weak.PRACTICE, "final": weak_final.FINAL}
+SETS = {"practice": weak.PRACTICE, "casual": {"casual": weak.Kind(weak.AVERAGE)},
+        "final": weak_final.FINAL}
 BOTS = ("baseline", "adapting")
 WINDOWS = (50, 100, 300)  # the score covers the hands from the first up to each of these
 BLOCK = 50  # results are kept as an average for every so many deals

@@ -190,7 +190,7 @@ def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_p
 
 
 @pytest.mark.parametrize("args", [
-    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-1"), ("--deals", 75),
+    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-9"), ("--deals", 75),
     ("--set", "final", "--player", "nit"), ("--reachable", 2)])
 def test_bad_options(run, args):
     with pytest.raises(SystemExit):
@@ -203,6 +203,11 @@ def test_reachable_needs_no_strategy(run, monkeypatch):
     assert output.startswith("nit") and "over 4 hands" in output
 
 
+def test_the_casual_player_has_no_mistake_of_its_own(run):
+    assert score.SETS["casual"]["casual"].habits == weak.AVERAGE
+    assert "casual" in run("--set", "casual", *SMALL[4:])
+
+
 def test_one_bot_and_the_final_set(run):
-    output = run("--set", "final", "--player", "final-1", *SMALL[4:], "--bots", "baseline")
-    assert "final-1" in output and "adapting" not in output
+    output = run("--set", "final", "--player", "final-9", *SMALL[4:], "--bots", "baseline")
+    assert "final-9" in output and "adapting" not in output
