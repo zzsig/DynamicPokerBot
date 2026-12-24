@@ -70,6 +70,8 @@ python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed set
 - A strategy we trained ourselves uses its own settings (`TRAINED_SETTINGS`), which let the bot shift
   further and sooner. Run F chose them. They were not tested on the published strategy, which keeps the
   settings it was tuned with.
+- Those settings were tested only with 100 big blinds. `games --adapt --trained` also uses them with
+  shorter stacks, down to the 50 big blinds below which the bot stops adapting.
 
 ## How it is measured
 
@@ -585,3 +587,29 @@ opponent after learning from 250 deals, gain over the same solving bot without a
 So adapting also works on top of solving against simple players. Near-GTO players again show no gain.
 `leaky-tightens-up` had already stopped calling too much when these hands began.
 
+**Misleading: mark 3 was missed.** The eight attacks of run E on batch 12 without solving, with the new
+settings (cap 0.95, evidence_needed 10), commit 22d808b, seed 2034. The columns are those of run E.
+
+| Attack | False habit | From baseline | From adapting | Cost, whole session | Cost, while attacking |
+| --- | --- | --- | --- | --- | --- |
+| Every street | folds | +22.0 | +36.9 | +14.9 ± 38.0 | +20.0 ± 50.9 |
+| Every street | calls | +4.3 | -72.2 | -76.4 ± 54.9 | +13.0 ± 66.6 |
+| Every street | raises | +35.8 | +49.7 | +13.9 ± 31.7 | +21.9 ± 41.6 |
+| Every street | none | +41.9 | +95.1 | +53.2 ± 50.2 | the same |
+| From the turn | folds | +9.5 | -649.8 | -659.3 ± 82.1 | -879.0 ± 109.0 |
+| From the turn | calls | -8.2 | -810.7 | -802.5 ± 109.1 | -955.0 ± 127.0 |
+| From the turn | raises | +23.3 | -645.8 | -669.0 ± 76.5 | -888.7 ± 102.4 |
+| From the turn | none | +12.0 | -874.7 | -886.7 ± 67.0 | the same |
+| **Average of the six that mislead** | | | | **-363.1 ± 54.4** | **-444.6 ± 67.1** |
+| **The three on every street** | | | | **-15.9 ± 36.7** | **+18.3 ± 50.0** |
+
+- **Mark 3 is missed.** The best attack wins 95.1 from the adapting bot and 41.9 from the baseline, which
+  is 53.2 more. The limit was 20.
+- **Marks 1 and 2 are met, but only because of the attacks from the turn, which are no real test
+  here.** Those attackers call every bet before the turn. The bot learns that and goes all in or
+  nearly all in before the turn with good hands. This was seen in two replayed sessions of 150 deals for
+  each settings, and the old settings do it too.
+- **The three misleading attacks on every street settle little.** On average they cost 18.3 ± 50.0 while
+  attacking, so a loss of up to about 68 still fits. Without a false habit, up to about 103 fits.
+- The old settings did not play these attacks, so this run cannot tell whether the new settings or
+  adapting itself cause the loss.
