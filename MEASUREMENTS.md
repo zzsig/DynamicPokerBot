@@ -220,4 +220,19 @@ difference on the same flops is 109.1 ± 21.4.
   flops only.
 - **The first boards:** without that start, 25,000 boards give 174.8 ± 43.0 and 100,000 give 108.3 ± 20.0.
   With 5,000 instead of 10,000 first boards, 25,000 boards give 109.8 ± 12.0.
-- **Not tested:** other stack sizes, other betting trees, and other card groups on the flop.
+- **Not tested:** other stack sizes, fewer card groups on the flop, and live solving with the result.
+
+### With a larger betting tree
+
+The reviewer of this change trained on the tree and card groups of the strategy that took 7.5 hours (11.7
+billion deals, with bets of 0.33, 0.75 and 1.5 pots after the flop). These runs are from commit b709045 with training seed
+77. The perfect opponent is measured on 12 other flops (seed 31), and nobody solves during play.
+
+| Training | A perfect opponent wins | From the flop on | Match against the 7.5 hours |
+| --- | --- | --- | --- |
+| 11.7 billion deals, 7.5 hours | 236.1 ± 37.9 | 53.4 ± 7.0 | |
+| `pokerbot.all_hands`, 25,000 boards, 96 s | 115.7 ± 24.0 | 79.4 ± 10.2 | -0.2 ± 0.3 |
+| `pokerbot.all_hands`, 100,000 boards | 126.8 ± 28.8 | 86.7 ± 11.6 | +8.9 ± 0.3 |
+
+On the same flops, a perfect opponent wins 120.4 ± 17.8 less from the strategy of 96 seconds than from
+the one of 7.5 hours. From the flop on, it wins 26.0 ± 4.6 more. The files are in `fast-training/reviewer`.
