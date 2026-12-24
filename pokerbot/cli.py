@@ -6,15 +6,29 @@ import tempfile
 from pathlib import Path
 
 from pokerbot.strategy import GAPS, GtoStrategy
+from pokerbot.trained import TrainedStrategy
 
 
 def add_strategy_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--gaps", choices=GAPS, default="nearest",
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--gaps", choices=GAPS, default="nearest",
                         help="what to do in situations the strategy does not cover")
+    choice.add_argument("--trained", type=Path, metavar="FOLDER",
+                        help="play a strategy we trained ourselves instead of the published one")
 
 
-def make_strategy(args) -> GtoStrategy:
-    return GtoStrategy(gaps=args.gaps)
+def make_strategy(args) -> GtoStrategy | TrainedStrategy:
+    return TrainedStrategy(args.trained) if args.trained else GtoStrategy(gaps=args.gaps)
+
+
+def strategy_label(args) -> str:
+    """Tells the strategies apart in the names of files."""
+    return f"trained-{args.trained.resolve().name}" if args.trained else args.gaps
+
+
+def strategy_details(args) -> dict:
+    """What to keep with a result to know which strategy played."""
+    return {"trained": str(args.trained)} if args.trained else {"gaps": args.gaps}
 
 
 def check_folder(folder: Path) -> None:

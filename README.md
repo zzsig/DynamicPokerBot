@@ -95,6 +95,16 @@ python -m pokerbot attack --adapt            # try to mislead the adapting bot, 
 python -m pytest                             # run the tests
 ```
 
+To use a strategy you trained yourself with
+[slumbot2019](https://github.com/ericgjackson/slumbot2019) instead of the published one, prepare its
+folder once and add `--trained` to any of these commands except `pytest`. `pokerbot/trained.py`
+says which files the folder needs. This project does not include such a strategy yet.
+
+```sh
+python -m pokerbot.trained FOLDER
+python -m pokerbot match --trained FOLDER
+```
+
 `--help` after any command lists its options. The same `--seed` always gives the same result.
 
 ## The game
@@ -109,6 +119,7 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | `pokerbot/table.py` | Runs a hand and enforces the rules. Bots only see a `View` of it. |
 | `pokerbot/strategy.py` | Turns a `View` into a probability for each action. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
+| `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
