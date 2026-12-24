@@ -263,6 +263,25 @@ EXPORT void train_river_margins(uint16_t *table) {
     }
 }
 
+/* Number the river groups that these boards add, in the order in which their hands come up.
+   `groups` has a place for each margin, -1 so far. Returns how many have a number by now. */
+EXPORT int64_t train_number_rivers(const uint16_t *table, const uint8_t *boards, int64_t count,
+                                   int64_t known, int32_t *groups) {
+    for (const uint8_t *board = boards; board < boards + 5 * count; board += 5) {
+        int flush;
+        const uint16_t *row = table + river_board(board, &flush);
+        uint64_t used = 0;
+        for (int i = 0; i < 5; i++) used |= (uint64_t)1 << board[i];
+        for (int a = 1; a < 52; a++)
+            for (int b = 0; b < a && !(used >> a & 1); b++) {
+                if (used >> b & 1) continue;
+                int32_t *group = &groups[row[river_hand(a, b, flush)]];
+                if (*group < 0) *group = known++;
+            }
+    }
+    return known;
+}
+
 /* Work out where the groups of both hands are, and ask for that memory. The first four cards are
    the hands, player 0's first, and then comes the board. */
 static void look_up(const Job *job, const uint8_t *cards, Deal *deal) {

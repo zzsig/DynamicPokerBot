@@ -1,9 +1,11 @@
 """The training loop, checked against a slow version that follows the same rules."""
 
 import ctypes
+import hashlib
 import signal
 import subprocess
 import sys
+from itertools import islice
 from random import Random
 
 import eval7
@@ -86,11 +88,29 @@ def test_hands_get_the_groups_that_the_bot_uses(tmp_path):
         assert winner == (first > second) - (first < second)
 
 
-def test_the_table_of_river_hands_covers_every_strength():
-    """slumbot2019 also finds 1,950 different strengths among all river hands."""
+def test_river_groups_have_the_numbers_that_slumbot2019_gives_them(tmp_path):
+    """Otherwise a folder from `run_tcfr` would go on with regrets of the wrong hands."""
     table = np.full(train._library.train_river_size(), 1981, dtype=np.uint16)
     train._library.train_river_margins(table)
     assert len(np.unique(table)) == 1950 + 1  # with the mark for places that no hand has
+    groups = train.number_rivers(table)
+    # The list that `pokerbot.trained` made from slumbot2019's own file of 5.5 GB.
+    assert hashlib.sha256(groups.astype("<i4").tobytes()).hexdigest() == (
+        "f3a166e1dbb43eec2ed8699fbb597bde404f73452a1a3c6feeffb79a4c8e46a5")
+
+    # The same by hand for the first few boards.
+    first = {}
+    for board in islice(trained.different_boards("river"), 20):
+        found = trained.margins(tuple(sorted(DECK[card] for card in board)))
+        for hand in sorted(found, key=lambda hand: trained.hand_number(hand, board)):
+            first.setdefault(found[hand], len(first))
+    assert len(first) > 30
+    assert {margin: groups[margin + 990] for margin in first} == first
+
+    # Training writes this list into a folder without one.
+    folder = write_folder(tmp_path / "game", Trainer(1), river=0)
+    Training(folder)
+    assert (np.load(folder / trained.RIVER_GROUPS) == groups).all()
 
 
 def test_deals_are_fair():
@@ -124,6 +144,27 @@ def test_regrets_are_stored_like_the_trainer_does(tmp_path):
             low, high = min(found), max(found)
             assert low <= amount <= high and len(set(found)) <= 2
             assert np.mean(found) == pytest.approx(amount, abs=0.1 * (high - low) + 1e-9)
+
+
+def test_large_numbers_stay_below_the_limit(tmp_path):
+    """Regrets before the flop and the averages have four bytes, which a long run could fill."""
+    limit = 2_000_000_000
+    training = Training(write_folder(tmp_path, Trainer(1)))
+    for player in range(2):
+        training.regrets[0, player][:] = limit
+        for street in range(4):
+            training.played[street, player][:] = limit
+    for node in training._arrays["nodes"]:
+        if node["kind"] == exact.ACTS and node["street"] == 0:  # the first action is the best
+            rows = training.regrets[0, int(node["player"])][node["first"]:]
+            rows[:GROUPS * node["count"]:node["count"]] = 0
+    train._library.train_run(ctypes.byref(training.job), 1, 3200)
+    for player in range(2):
+        regrets = training.regrets[0, player]
+        assert regrets.max() == limit and regrets.min() == 0
+        for street in range(4):
+            played = training.played[street, player]
+            assert played.min() == limit // 2 and played.max() <= limit  # halved when full
 
 
 class SlowTraining:
@@ -237,6 +278,51 @@ def folder(tmp_path_factory):
     return folder
 
 
+def test_each_piece_is_trained_once_with_new_cards(folder, monkeypatch):
+    calls = []
+
+    class Library:
+        @staticmethod
+        def train_run(job, seed, count):
+            calls.append((seed, count))
+            return count
+
+    training = Training(folder)
+    monkeypatch.setattr(train, "_library", Library)
+    assert training.run(4 * train.PIECE + 1, workers=2) == 5 * train.PIECE
+    assert training.run(2 * train.PIECE, workers=3) == 2 * train.PIECE
+    monkeypatch.undo()
+    assert [count for _, count in calls] == [train.PIECE] * 7
+    assert len({deals_of(seed, 5).tobytes() for seed, _ in calls}) == 7
+
+
+def test_threads_share_the_deals(folder):
+    """One deal in 40 counts once in the first situation, whoever learns."""
+    training = Training(folder)
+    root = training._arrays["nodes"][0]
+    first = training.played[0, int(root["player"])][:GROUPS * int(root["count"])]
+    assert 0.99 * 16_000 < first.sum() <= 16_000  # threads lose a few
+
+
+def test_a_failed_save_leaves_no_half_stage(folder, tmp_path):
+    training = Training(write_folder(tmp_path / "game", Trainer(1), river=0))
+    training.save_as(0)
+    before = {path.name for path in training.folder.iterdir()}
+    last = list(training.played)[-1]
+
+    class Full:
+        def tofile(self, path):
+            path.write_bytes(b"half")
+            raise OSError("No space left on device")
+
+    training.played[last] = Full()
+    with pytest.raises(OSError, match="No space"):
+        training.save_as(1)
+    new = {path.name for path in training.folder.iterdir()} - before
+    assert new and all(name.endswith(".part") for name in new)
+    assert trained.latest_stage(training.folder) == 0
+
+
 def test_training_goes_on_from_the_last_stage(folder, tmp_path):
     first, second = Training(folder), Training(folder)
     assert first.stage == 0 and any(table.any() for table in first.regrets.values())
@@ -288,7 +374,9 @@ def test_the_command_trains_and_saves(tmp_path):
 def test_ctrl_c_stops_at_once_and_saves_nothing(tmp_path):
     folder = write_folder(tmp_path / "game", Trainer(1), river=0)
     process = subprocess.Popen(command(folder, "--deals", 1e6, "--workers", 2),
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               # A shell's background jobs ignore Ctrl-C, and pass that on.
+                               preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     assert "GB of memory" in process.stdout.readline()
     process.send_signal(signal.SIGINT)
     _, message = process.communicate(timeout=20)

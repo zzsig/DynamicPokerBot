@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -34,7 +35,7 @@ from pokerbot.exact import ACTS, Tree, find_part, open_library
 from pokerbot.table import STREETS
 from pokerbot.trained import (
     GROUPS, MAX_MARGIN, RIVER_GROUPS, SUIT_ORDERS, SUMS, TREE, _board_numbers, _flops, _rename,
-    latest_stage, read_tree,
+    different_boards, latest_stage, read_tree,
 )
 
 REGRETS = "regrets.x.0.0.{street}.{stage}.p{player}.{kind}"
@@ -69,6 +70,10 @@ def load_library(path: str | None) -> ctypes.CDLL | None:
     library.train_river_size.restype = _whole
     library.train_river_margins.argtypes = [np.ctypeslib.ndpointer(np.uint16)]
     library.train_river_margins.restype = None
+    library.train_number_rivers.argtypes = [
+        np.ctypeslib.ndpointer(np.uint16), np.ctypeslib.ndpointer(np.uint8), _whole, _whole,
+        np.ctypeslib.ndpointer(np.int32)]
+    library.train_number_rivers.restype = _whole
     library.train_run.argtypes = [job, seed, _whole]
     library.train_run.restype = _whole
     library.train_cards.argtypes = [seed, _whole, np.ctypeslib.ndpointer(np.uint8)]
@@ -137,19 +142,30 @@ def turn_table() -> np.ndarray:
     return table
 
 
+def number_rivers(table: np.ndarray) -> np.ndarray:
+    """slumbot2019's number for each river group. It numbers them as they first come up when it goes
+    through every board and hand in order."""
+    groups = np.full(2 * MAX_MARGIN + 1, -1, dtype=np.int32)
+    wanted = len(np.unique(table)) - 1  # without the mark for unused places
+    boards, known = different_boards("river"), 0
+    while known < wanted:
+        some = np.array(list(islice(boards, 20_000)), dtype=np.uint8)
+        known = _library.train_number_rivers(table, some, len(some), known, groups)
+    return groups
+
+
 def river_table(folder: Path) -> np.ndarray:
     """The river group for each kind of board and hand, in the order of _train.c.
 
     A group is a number of hands beaten minus hands lost to. The folder gets a list of the
-    groups if it has none.
+    groups if it has none, the same one that `pokerbot.trained` makes from slumbot2019's file.
     """
     table = np.full(_library.train_river_size(), 2 * MAX_MARGIN + 1, dtype=np.uint16)
     _library.train_river_margins(table)
     if (folder / RIVER_GROUPS).exists():
         groups = np.load(folder / RIVER_GROUPS)
     else:
-        found = np.bincount(table, minlength=2 * MAX_MARGIN + 2)[:-1] > 0
-        groups = np.where(found, np.cumsum(found) - 1, -1).astype(np.int32)
+        groups = number_rivers(table)
         np.save(folder / RIVER_GROUPS, groups)
     if (groups[table[table <= 2 * MAX_MARGIN]] < 0).any():
         raise ValueError(f"{RIVER_GROUPS} has no group for some hands")
