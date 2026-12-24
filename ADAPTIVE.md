@@ -730,6 +730,18 @@ seed 4101. The numbers are averages over all eight.
 - Over 300 hands the new settings win more on average from each of the eight, clearly so from five. The
   most comes from `station` (+65.9 ± 23.6), `chaser` (+31.8 ± 13.7) and `maniac` (+23.4 ± 10.9).
 - `nit`, `one-shot` and `slow-player` show no clear difference.
+- The gain does not depend on `station` alone: the other seven give +11.9 ± 3.8 over 300 hands.
+- Pull request 22 has since replaced these players. Their habits now come from counts of real people's
+  hands, who make smaller mistakes, so expect less from real people than this table shows.
+
+**The published strategy: the new settings suit it too.** Commit 61da1c3, seed 2038, as above.
+
+| Average over | Old settings over baseline | New settings over baseline | New over old |
+| --- | --- | --- | --- |
+| 6 leaky | +0.7 ± 2.5 | +4.0 ± 3.1 | +3.2 ± 2.5 |
+| 4 with rules of their own | +51.9 ± 4.3 | +64.3 ± 5.1 | +12.4 ± 2.6 |
+| **all 10** | +21.2 ± 2.2 | +28.1 ± 2.7 | +6.9 ± 1.6 |
+| `itself` | -1.1 ± 2.6 | -1.8 ± 3.2 | -0.7 ± 2.2 |
 
 ## Recognizing types of player: practice
 

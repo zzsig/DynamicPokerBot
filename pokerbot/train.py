@@ -40,6 +40,7 @@ from pokerbot.trained import (
 
 REGRETS = "regrets.x.0.0.{street}.{stage}.p{player}.{kind}"
 KINDS = (("i", "<u4"), ("c", "<u1"), ("s", "<u2"), ("s", "<u2"))  # by street
+MOST_ACTIONS = 8  # must match _train.c and _all_hands.c
 SIDE_BY_SIDE = 32
 PIECE = 320_000  # deals between checks for Ctrl-C: whole cycles of the kinds of deal in _train.c
 
@@ -101,6 +102,9 @@ def nodes_of(tree: Tree) -> np.ndarray:
     for i in reversed(range(len(nodes))):  # children come after their parents
         if nodes[i]["kind"] == ACTS and nodes[i]["count"] == 1:
             nodes[i] = nodes[nodes[i]["child"]]
+    if nodes["count"].max() > MOST_ACTIONS:
+        raise ValueError(f"The betting tree has a situation with {nodes['count'].max()} actions. "
+                         f"Training can only handle {MOST_ACTIONS}")
     return nodes
 
 
