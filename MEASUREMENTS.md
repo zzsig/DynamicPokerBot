@@ -7,18 +7,45 @@ removed, so repeating their runs needs commit 52d04b4. And all-ins with one or t
 now averaged over every possible board instead of 500 random ones, which moves results for the same
 seed by a little, but not on average.
 
-## Our own strategy, the default since 24 December 2026
+## The default since 24 December 2026
 
-The bot now plays a strategy that we trained ourselves (11.7 billion deals) and works out the turn and
-river while playing. The parts of this file below are about the published strategy, which was the default
-before and which `--published` still plays.
+The bot now plays strategies that we trained ourselves, one for each of eleven stack sizes from 3 to 100 big
+blinds, and works out the turn and river while playing. On the page for playing, chips carry over, so hands
+are played for any stack. Each hand uses the nearest size.
 
-**The change is mostly about safety.** Looked up without solving, ours is about as good as the published
-one head to head, and much harder to attack from the turn on. With solving, that attacker found no way to
-win at 20, 50, 75 or 100 big blinds ([SOLVING.md](SOLVING.md)). The attacker who starts before the flop
-with shared sizes wins a lot from both, and no difference shows.
+They were chosen over two others that were trained for 100 big blinds only and fitted to smaller stacks: the
+long-trained strategy of the next section, and one with 30 groups of hands on every flop. Head to head,
+with solving for both, the stack sizes win this much in bb/100:
 
-| Measured without solving, bb/100 | Ours | Published |
+| Stack | Against the long-trained strategy | Against the 30 groups |
+| --- | --- | --- |
+| 20 bb | +17.0 ± 6.0 | +9.4 ± 6.2 |
+| 50 bb | +25.6 ± 10.7 | -0.8 ± 12.7 |
+| 75 bb | +9.1 ± 14.2 | +10.2 ± 15.7 |
+| 100 bb | +18.7 ± 16.5 | +8.3 ± 18.9 |
+
+With solving, an attacker from before the flop who knows the bot's play did not win against them at any of
+these stacks. It won against both others at 20 big blinds, and against the long-trained one at 50 as well. All
+results of the stack sizes, also against the published strategy that was the default before, are in
+"Strategies trained for each stack size" below. The comparison with the 30 groups is kept with the project's
+files, in `better-start-research/solving-test`.
+
+**Weak spots stay.** Looked up without solving, the attacker from the turn wins 83 ± 46 from them at 100 big
+blinds, and an opponent who is perfect from the flop on wins 106. Solving is there to stop this on the turn
+and river. On the flop it stays.
+
+## Our long-trained strategy for 100 big blinds
+
+This one is not the default, but later results are compared with it. It was trained for 100 big blinds only,
+on 11.7 billion deals. "Published" is the strategy that others published, which was the default before and
+which `--published` still plays.
+
+**Its gain over the published one is mostly safety.** Looked up without solving, it is about as good head to
+head, and much harder to attack from the turn on. With solving, that attacker found no way to win at 20, 50,
+75 or 100 big blinds ([SOLVING.md](SOLVING.md)). The attacker who starts before the flop with shared sizes
+wins a lot from both, and no difference shows.
+
+| Measured without solving, bb/100 | Long-trained | Published |
 | --- | --- | --- |
 | Head to head, 100 bb each, two runs | +4.2 ± 3.8 and +3.2 ± 2.7 | |
 | Head to head, 75 bb each | -2.0 ± 7.9 | |
@@ -29,7 +56,7 @@ with shared sizes wins a lot from both, and no difference shows.
 | Attacker from before the flop wins | 12.1 ± 15.7 | 49.5 ± 20.0 |
 | Attacker from before the flop wins, shared sizes | 86.0 ± 28.9 | 102.8, on fewer hands (change on the same deals +0.7 ± 53.7) |
 
-Ours beat all 12 scripted opponents, where the published one lost to three. It won 95 more from
+It beat all 12 scripted opponents, where the published one lost to three. It won 95 more from
 `calls-too-much` but 153 less from `random` and 109 less from `maniac`, and on average no more than the
 published one (-1.1 ± 3.4). Winning more from weak players is the job of the adapting part.
 
@@ -285,11 +312,10 @@ rule (0.9% at 5 big blinds, at most 0.3% elsewhere).
 
 ### Against our long-trained strategy
 
-PR 20 proposes a different default: our own strategy for 100 big blinds, trained on 11.7 billion deals,
-fitted to shorter stacks and with the turn and river solved during play. These tests play the trained sizes
-against that strategy, over 60,000 hands without solving. The next column is what solving for both adds, over
-2,500 deals played in both positions, and the last is the sum. Seeds are 4500 to 4503, and the code is PR 20's
-(1029814) with `depths.py`, `trained.py` and `stacks.py` from here.
+These tests play the trained sizes against "Our long-trained strategy for 100 big blinds" above, fitted to
+shorter stacks, over 60,000 hands without solving. The next column is what solving for both adds, over 2,500
+deals played in both positions, and the last is the sum. Seeds are 4500 to 4503, and the code is 1029814 with
+`depths.py`, `trained.py` and `stacks.py` from here.
 
 | Stack | Trained sizes win, no solving | Change from solving | With solving |
 | --- | --- | --- | --- |
