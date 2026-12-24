@@ -179,6 +179,7 @@ th:first-child, td:first-child { text-align: left; padding-left: 0; }
 const $ = id => document.getElementById(id);
 const SUITS = {c: "\u2663\uFE0E", d: "\u2666\uFE0E", h: "\u2665\uFE0E", s: "\u2660\uFE0E"};
 const STEP_MS = 650;
+const THINKING_MS = 500;  // a wait longer than this gets a word of explanation
 const chips = n => n.toLocaleString("en-US");
 const signed = n => (n > 0 ? "+" : n < 0 ? "\u2212" : "") + chips(Math.abs(n));
 const percent = x => Math.round(100 * x) + "%";
@@ -445,17 +446,23 @@ async function send(path, body) {
   busy = true;
   $("error").textContent = "";
   if (state) drawControls();
+  const thinking = setTimeout(() => {
+    if (path === "/api/act" || path === "/api/next") $("result").textContent = "The bot is thinking\u2026";
+  }, THINKING_MS);
   try {
     const answer = await fetch(path, body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     const next = await answer.json();
+    clearTimeout(thinking);
     if (next.error) $("error").textContent = next.error + ".";
     if (next.frames) await show(next, answer.ok && Boolean(body));
     else if (!next.error) $("error").textContent = "Something went wrong.";
   } catch {
     $("error").textContent = "No answer from the bot. Check that it is still running, then reload this page.";
   }
+  clearTimeout(thinking);
   busy = false;
   if (state) {
+    drawTable();
     drawControls();
     drawPanels();
   }

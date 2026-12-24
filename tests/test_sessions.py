@@ -22,6 +22,7 @@ from pokerbot.sessions import (
     t_quantile)
 from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
+from pokerbot.trained import TrainedStrategy
 from test_opponent_model import make_prior
 
 
@@ -347,6 +348,32 @@ def test_each_strategy_has_its_own_habits(tmp_path, stub_strategy, monkeypatch):
     assert isinstance(calibrate.load_prior(stub_strategy, "trained-ours"), Prior)
     with pytest.raises(FileNotFoundError):
         calibrate.load_prior(stub_strategy)
+
+
+def test_habits_can_come_with_a_strategy(tmp_path, stub_strategy, monkeypatch):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path / "data"))
+    (tmp_path / "data").mkdir()
+
+    class Ours(TrainedStrategy):
+        def __init__(self):
+            self.folder = tmp_path
+        decide = stub_strategy.decide
+
+    with pytest.raises(FileNotFoundError, match="--trained"):
+        calibrate.load_prior(Ours(), "trained-ours")
+    shipped = make_prior()
+    shipped.fingerprint = "of an earlier version"
+    shipped.save(tmp_path / calibrate.SHIPPED_HABITS)
+    with pytest.raises(ValueError, match="changed"):  # they are checked like any others
+        calibrate.load_prior(AnyStack(Ours()), "trained-ours")
+    shipped.fingerprint = calibrate.fingerprint(stub_strategy)
+    shipped.save(tmp_path / calibrate.SHIPPED_HABITS)
+    assert calibrate.load_prior(Ours(), "trained-ours").rates("flop free") is not None
+    # Habits measured on this computer go first.
+    shipped.fingerprint = "of an earlier version"
+    shipped.save(calibrate.prior_path("trained-ours"))
+    with pytest.raises(ValueError, match="changed"):
+        calibrate.load_prior(Ours(), "trained-ours")
 
 
 def test_a_solving_bot_starts_from_the_habits_of_its_stored_strategy(

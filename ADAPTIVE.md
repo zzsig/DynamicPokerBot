@@ -5,13 +5,17 @@ plays, and shifts its betting only as far as the evidence supports. With nothing
 the baseline exactly.
 
 ```sh
-python -m pokerbot.calibrate                 # once, and again whenever the baseline changes
 python -m pokerbot.sessions --set tuning     # compare it with the baseline over whole sessions
 python -m pokerbot.sessions --opponent maniac --sessions 8 --hands 300   # a quick look
 python -m pokerbot match --adapt             # play the scripted opponents
 python -m pokerbot watch --adapt --hands 20 --opponent maniac   # see what it does
 python -m pokerbot attack --adapt            # try to mislead it, then attack it
 ```
+
+The bot's own strategy comes with its habits already measured. For any other, such as `--published`,
+and whenever the code that plays the strategy changes, run `python -m pokerbot.calibrate` first with
+the same option. The published strategy was the bot's default until 24 December 2026, and the results
+below are for that one unless they say otherwise. Add `--published` to repeat them.
 
 ## How it works
 
@@ -668,6 +672,54 @@ strategy that is tested, so they are new, but the four simple ones are not.
 - The new settings suit a strategy if the average gain over the old ones, over all ten, is above zero
   with the whole 95% range. If it is below zero with the whole range, that strategy needs the old ones.
 - Otherwise the result is "not settled", and the new settings stay.
+
+The stack-size strategies then also meet the eight practice players of `pokerbot.weak` (commit 05a10f9),
+who make human mistakes, with the old and the new settings: `python -m pokerbot.score --sessions 40
+--seed 4101`. Written before that run. The result is the gain in the first 50, 100 and 300 hands, over all
+eight. The new settings are worse here if a whole range is below zero. The final set stays unplayed.
+
+**The stack-size strategies: the new settings suit them.** Commit 61da1c3 joined with fb7be0c, without
+solving, in bb/100. Each opponent played 40,000 hands against each bot.
+
+| Opponent | Baseline | New settings | Old settings over baseline | New settings over baseline | New over old |
+| --- | --- | --- | --- | --- | --- |
+| leaky-calls-flop | +21.0 | +28.4 | +5.4 ± 4.4 | +7.4 ± 4.6 | +2.0 ± 2.8 |
+| leaky-folds-river | +8.6 | +6.9 | -0.5 ± 1.6 | -1.7 ± 2.6 | -1.2 ± 2.1 |
+| leaky-raises-river | +1.7 | -1.2 | -1.1 ± 2.4 | -2.9 ± 3.1 | -1.8 ± 2.4 |
+| leaky-passive-late | +11.7 | +9.1 | -0.9 ± 3.6 | -2.6 ± 4.7 | -1.7 ± 3.2 |
+| leaky-bluffs-early | +11.8 | +8.7 | -4.2 ± 3.3 | -3.1 ± 3.9 | +1.1 ± 3.3 |
+| leaky-tightens-up | +51.9 | +118.1 | +47.2 ± 10.3 | +66.2 ± 12.2 | +19.0 ± 10.0 |
+| loose-passive | +27.4 | +556.2 | +463.2 ± 25.0 | +528.9 ± 27.3 | +65.7 ± 13.4 |
+| loose-aggressive | +42.5 | +128.5 | +69.8 ± 13.6 | +85.9 ± 14.9 | +16.2 ± 7.8 |
+| overbettor | +25.8 | +66.8 | +30.1 ± 8.0 | +41.0 ± 9.1 | +10.9 ± 5.5 |
+| steady-bettor | +41.2 | +179.4 | +104.7 ± 13.3 | +138.2 ± 14.8 | +33.5 ± 10.4 |
+| itself | +2.1 | -0.5 | -1.3 ± 1.8 | -2.6 ± 3.0 | -1.4 ± 2.0 |
+| **6 leaky** | | | +7.7 ± 2.4 | +10.6 ± 3.1 | +2.9 ± 2.1 |
+| **4 with rules of their own** | | | +166.9 ± 9.8 | +198.5 ± 10.8 | +31.6 ± 5.2 |
+| **all 10** | | | +71.4 ± 4.1 | +85.7 ± 4.9 | +14.4 ± 2.6 |
+
+- As on batch 12, the gain comes from the simple players and from `leaky-tightens-up`, which calls too much
+  in the first half. The other five leaky ones show no clear difference between the settings. Nearly
+  half of the average over all ten comes from `loose-passive` alone.
+- The four leaky opponents who don't call too much, grouped after seeing the results, lose the bot a
+  little: -2.6 ± 2.4 against not adapting with the new settings, and -1.7 ± 1.6 with the old ones.
+- This was played without solving, but the play page solves. On these strategies the new settings are
+  untested with solving. On batch 12 they showed no sign of a large loss with it.
+
+**The weak practice players: the new settings win more in every part.** The players of commit 05a10f9, whose
+habits may still change, against the stack-size strategies without solving. 40 sessions of 300 deals each,
+seed 4101. The numbers are averages over all eight.
+
+| | First 50 hands | First 100 hands | First 300 hands |
+| --- | --- | --- | --- |
+| Baseline | +13.5 ± 20.9 | +13.6 ± 13.1 | +18.3 ± 7.0 |
+| Old settings | +58.8 ± 22.0 | +71.6 ± 15.1 | +99.6 ± 9.4 |
+| New settings | +71.9 ± 24.6 | +86.4 ± 15.2 | +118.3 ± 10.2 |
+| **New over old** | **+13.1 ± 10.0** | **+14.8 ± 8.1** | **+18.7 ± 4.5** |
+
+- Over 300 hands the new settings win more on average from each of the eight, clearly so from five. The
+  most comes from `station` (+65.9 ± 23.6), `chaser` (+31.8 ± 13.7) and `maniac` (+23.4 ± 10.9).
+- `nit`, `one-shot` and `slow-player` show no clear difference.
 
 ## Recognizing types of player: practice
 

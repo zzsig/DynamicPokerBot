@@ -25,9 +25,10 @@ from pokerbot.strategy import GtoStrategy
 from pokerbot.stacks import AnyStack
 from pokerbot.table import BIG_BLIND, STACK, STREETS, Hand, PlayerActed
 
-# "original" is the strategy exactly as published, with random play in its gaps.
-# "default-bot" is the bot with default options, to compare other strategies with.
-OPPONENT_NAMES = [*OPPONENTS, "itself", "default-bot", "original"]
+# "published" is the strategy that the bot played before ours, and "original" is the same without
+# the bot's rules for its gaps, where it then plays at random. Both need their own download, so they
+# are only played when asked for by name.
+OPPONENT_NAMES = [*OPPONENTS, "itself", "published", "original"]
 
 
 def describe_sources(sources: Counter) -> str:
@@ -65,7 +66,7 @@ def numbers(result) -> dict:
 def make_opponent(name: str, strategy):
     if name == "itself":
         return GtoBot(strategy)
-    if name == "default-bot":
+    if name == "published":
         return GtoBot(AnyStack(GtoStrategy()))
     if name == "original":
         return GtoBot(AnyStack(GtoStrategy(gaps="uniform")))
@@ -82,7 +83,7 @@ def session_count(args) -> int:
 
 
 def match(args):
-    names = OPPONENT_NAMES if args.opponent == "all" else [args.opponent]
+    names = [*OPPONENTS, "itself"] if args.opponent == "all" else [args.opponent]
     strategy = make_strategy(args)
     prior = make_prior(args, strategy) if args.adapt else None
     if args.adapt:
@@ -229,8 +230,8 @@ def main():
     if args.function is not watch:
         if not 1 <= args.stack <= STACK // BIG_BLIND:
             parser.error(f"--stack must be from 1 to {STACK // BIG_BLIND}")
-        if (args.adapt or args.solve) and args.stack * BIG_BLIND != STACK:
-            parser.error("--stack cannot be combined with --adapt or --solve")
+        if args.adapt and args.stack * BIG_BLIND != STACK:
+            parser.error("--stack cannot be combined with --adapt")
     if args.function is attack and args.mislead and not args.adapt:
         parser.error("--mislead needs --adapt")
     if args.function is attack and args.adapt and not 0 < args.mislead_hands < args.session:
