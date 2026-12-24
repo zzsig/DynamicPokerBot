@@ -17,12 +17,13 @@ import numpy as np
 
 from pokerbot import baseline
 from pokerbot.cli import add_strategy_options, make_strategy, strategy_label
+from pokerbot.depths import DepthStrategy
 from pokerbot.match import run_parallel
 from pokerbot.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
 from pokerbot.public import KIND, HandRecord, walk
 from pokerbot.search import SearchStrategy
 from pokerbot.stacks import AnyStack
-from pokerbot.table import Hand, PlayerActed
+from pokerbot.table import BIG_BLIND, STACK, Hand, PlayerActed
 from pokerbot.trained import TrainedStrategy
 
 # In the folder of a strategy that comes with its habits already measured.
@@ -44,6 +45,13 @@ def fingerprint(strategy) -> str:
     return digest.hexdigest()[:16]
 
 
+def check_sizes(strategy) -> None:
+    """Habits are measured with 100 big blinds each, so that size must be there."""
+    if isinstance(strategy, DepthStrategy) and STACK not in strategy.sizes:
+        raise SystemExit(f"{strategy.folder} has no size for {STACK // BIG_BLIND} big blinds, "
+                         "which adapting needs")
+
+
 def self_play(strategy, seed: int, index: int) -> list[HandRecord]:
     """One hand of the baseline against itself, as seen from each seat."""
     rng = Random(f"calibrate-{seed}-{index}")
@@ -56,6 +64,7 @@ def self_play(strategy, seed: int, index: int) -> list[HandRecord]:
 
 
 def measure_prior(strategy, hands: int, seed: int = 1, workers: int = 1) -> Prior:
+    check_sizes(strategy)
     records = [record for pair in run_parallel(lambda i: self_play(strategy, seed, i), hands,
                                                workers) for record in pair]
     counts = defaultdict(lambda: np.zeros(3))
@@ -95,11 +104,13 @@ def prior_path(label: str = "nearest") -> Path:
 def load_prior(strategy, label: str = "nearest") -> Prior:
     """The habits of `strategy`, or of the stored one below it if it solves while playing."""
     strategy, path = stored(strategy), prior_path(label)
-    if isinstance(strategy, TrainedStrategy) and not path.exists():
+    check_sizes(strategy)
+    ours = isinstance(strategy, (TrainedStrategy, DepthStrategy))
+    if ours and not path.exists():
         shipped = strategy.folder / SHIPPED_HABITS
         path = shipped if shipped.exists() else path
-    chosen = (f"--trained {shlex.quote(str(strategy.folder))}"
-              if isinstance(strategy, TrainedStrategy) else f"--gaps {strategy.gaps}")
+    chosen = (f"--trained {shlex.quote(str(strategy.folder))}" if ours
+              else f"--gaps {strategy.gaps}")
     command = f"python -m pokerbot.calibrate {chosen}"
     if sys.platform == "darwin":  # macOS does not reliably support the way workers are started
         command += " --workers 1"

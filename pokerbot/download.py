@@ -1,8 +1,8 @@
 """Fetch the strategy that the bot plays: `python -m pokerbot.download`.
 
-We trained it ourselves for 100 big blinds each (11.7 billion deals, see MEASUREMENTS.md). It is one
-packed file in this project's releases on GitHub, with everything that `pokerbot.trained` needs and
-the habits that `pokerbot.calibrate` measured. Unpacked it takes 3.7 GB.
+We trained it ourselves, once for each of eleven stack sizes from 3 to 100 big blinds (see
+MEASUREMENTS.md). It is one packed file in this project's releases on GitHub, with everything that
+`pokerbot.depths` needs and the habits that `pokerbot.calibrate` measured. Unpacked it takes 1 GB.
 
 To play another strategy by default, pack its folder the same way, put it in a new release, and
 change `NAME`, `BYTES` and `SHA256`. The old folder stays in the data folder until you delete it.
@@ -16,10 +16,10 @@ from pathlib import Path
 
 from pokerbot.baseline import data_dir, describe_error, fetch
 
-NAME = "100bb-v1"  # of the folder, and what the release is called after `strategy-`
-BYTES = 207_044_584
-SHA256 = "fa971d52a10b11b4339de50d359f37850d933466da11ea9f27b73a036ef686ed"
-UNPACKED_GB = 3.7
+NAME = "stack-sizes-v1"  # of the folder, and what the release is called after `strategy-`
+BYTES = 252_216_160
+SHA256 = "ec1412f8f338f923bb369a03c33150d1991379dfa98612ac02cc90a68c658da5"
+UNPACKED_GB = 0.99
 
 
 def folder() -> Path:

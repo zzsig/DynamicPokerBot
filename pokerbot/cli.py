@@ -1,14 +1,17 @@
 """What the command lines share: choosing the strategy and saving results."""
 
 import argparse
+import shlex
 import subprocess
 import tempfile
 from pathlib import Path
 
 from pokerbot import download
+from pokerbot.depths import DepthStrategy, has_sizes
 from pokerbot.search import SearchStrategy
 from pokerbot.stacks import AnyStack
 from pokerbot.strategy import GAPS, GtoStrategy
+from pokerbot.table import BIG_BLIND, STACK
 from pokerbot.trained import TrainedStrategy
 
 
@@ -16,7 +19,8 @@ def add_strategy_options(parser: argparse.ArgumentParser, solve: bool = True) ->
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--trained", type=Path, metavar="FOLDER",
                         help="play another strategy we trained ourselves, not the one that "
-                             "`python -m pokerbot.download` fetches")
+                             "`python -m pokerbot.download` fetches: one for 100 big blinds "
+                             "(pokerbot/trained.py) or several sizes (pokerbot/depths.py)")
     choice.add_argument("--published", dest="gaps", action="store_const", const="nearest",
                         help="play the published strategy that `python -m pokerbot.baseline` "
                              "fetches")
@@ -32,15 +36,22 @@ def trained_folder(args) -> Path | None:
     return None if args.gaps else args.trained or download.folder()
 
 
-def make_strategy(args) -> AnyStack | SearchStrategy:
+def make_strategy(args) -> AnyStack | DepthStrategy | SearchStrategy:
     """The chosen strategy, able to play any stack up to 100 big blinds."""
+    folder = trained_folder(args)
+    if not args.gaps and not args.trained:
+        download.check()
     if args.gaps:
-        stored = GtoStrategy(gaps=args.gaps)
+        strategy = AnyStack(GtoStrategy(gaps=args.gaps))
+    elif has_sizes(folder):
+        strategy = DepthStrategy(folder)
     else:
-        if not args.trained:
-            download.check()
-        stored = TrainedStrategy(trained_folder(args))
-    strategy = AnyStack(stored)
+        trained = TrainedStrategy(folder)
+        if trained.stack != STACK:
+            raise SystemExit(f"{folder} was trained for {trained.stack / BIG_BLIND:g} big blinds "
+                             "each. Pack it into a folder of sizes first: "
+                             f"python -m pokerbot.depths SIZES --add {shlex.quote(str(folder))}")
+        strategy = AnyStack(trained)
     return SearchStrategy(strategy) if getattr(args, "solve", False) else strategy
 
 

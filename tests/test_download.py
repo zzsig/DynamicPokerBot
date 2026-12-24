@@ -78,8 +78,8 @@ def test_stopping_halfway_leaves_nothing_that_looks_ready(site, monkeypatch):
 
 def test_a_full_disk_is_noticed_before_the_download(site, monkeypatch):
     monkeypatch.setattr(download.shutil, "disk_usage",
-                        lambda path: type("Usage", (), {"free": 2_000_000_000}))
-    with pytest.raises(OSError, match="needs 3.9 GB of free disk space"):
+                        lambda path: type("Usage", (), {"free": 1_000_000_000}))
+    with pytest.raises(OSError, match="needs 1.2 GB of free disk space"):
         download.get()
     assert not site.asked
 

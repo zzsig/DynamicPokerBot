@@ -8,7 +8,7 @@ you add `--solve` and `--adapt`.
 
 ## Set up
 
-You need Python 3.11.4 or newer, about 4 GB of free disk space, 1 GB of free memory and a C compiler.
+You need Python 3.11.4 or newer, about 2 GB of free disk space, 1 GB of free memory and a C compiler.
 Without a compiler you can still play with `--no-solve`, but exact scoring and training do not work.
 
 ```sh
@@ -18,9 +18,9 @@ pip install -e ".[test]"
 python -m pokerbot.download
 ```
 
-The `download` command fetches the strategy (207 MB), checks it and unpacks it to 3.7 GB. Files go in
+The `download` command fetches the strategy (252 MB), checks it and unpacks it to 1 GB. Files go in
 `data/`; set `POKERBOT_DATA` to another folder, for every command, to keep them somewhere else. If you
-already have the file `100bb-v1.tar.xz`, put it in `data/` first, and it is not downloaded again.
+already have the file `stack-sizes-v1.tar.xz`, put it in `data/` first, and it is not downloaded again.
 
 The bot used to play a strategy that others published. You only need that one to compare with it, or
 for `--published`: `python -m pokerbot.baseline` downloads 4.6 GB, checks it and converts it, which
@@ -123,6 +123,9 @@ python -m pokerbot match --trained FOLDER
 The adapting bot can run on any strategy. Add `--trained FOLDER` to `calibrate` once, and then to the
 other commands. `--solve` needs no `calibrate` of its own. ADAPTIVE.md has the details.
 
+That strategy is for 100 big blinds, and the bot fits it to smaller stacks. Strategies trained for several
+stack sizes do better: `pokerbot/depths.py` says how to put them in one folder.
+
 A trained strategy can also be scored without playing hands, which is far quicker and leaves out the
 luck of the cards. The first line below gives what it wins against another one with the same bet
 sizes, the second what a perfect opponent wins from the turn on:
@@ -157,11 +160,10 @@ has them all. You choose what each player starts with, up to 200 big blinds toge
 hand at 100 big blinds or less, because only as many chips as the shorter stack can be lost in a hand,
 and the bot has no strategy for more than 100.
 
-The stored strategy was made for exactly 100 big blinds each. With less at stake the bot goes all in or
-folds before the flop when stacks are very short, and otherwise fits its stored play to the smaller
-stack. That is a stopgap: `MEASUREMENTS.md` says how good it is. Solving on the turn and river uses the
-real stack. The commands for measuring the bot start every hand with 100 big
-blinds unless you add `--stack`.
+The bot has a strategy for each of eleven stack sizes from 3 to 100 big blinds, and plays every hand with
+the one that fits its stack best. With 4 big blinds or less it goes all in or folds before the flop.
+Solving on the turn and river uses the real stack. The commands for measuring the bot start every hand
+with 100 big blinds unless you add `--stack`.
 
 ## How it works
 
@@ -177,6 +179,7 @@ blinds unless you add `--stack`.
 | `pokerbot/download.py` | Downloads the strategy that the bot plays by default. |
 | `pokerbot/trained.py` | Plays a strategy we trained ourselves, such as that one. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy, for `--published`. |
+| `pokerbot/depths.py` | Plays strategies trained for several stack sizes, each hand with the nearest size. |
 | `pokerbot/exact.py`, `_exact.c` | Scores a trained strategy over all starting hands at once, without playing. |
 | `pokerbot/train.py`, `_train.c` | Trains such a strategy, with slumbot2019's rules and files. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
