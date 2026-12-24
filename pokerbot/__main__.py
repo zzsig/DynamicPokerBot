@@ -13,7 +13,7 @@ import numpy as np
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.attack import Attacker, measure
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior
+from pokerbot.calibrate import adapt_settings, load_prior
 from pokerbot.cli import (
     add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label)
 from pokerbot.match import play_match, run_parallel
@@ -101,7 +101,7 @@ def adapting_match(args, strategy, prior, opponent):
         bots = []
 
         def make_bot():
-            bots.append(AdaptiveBot.fresh(strategy, prior))
+            bots.append(AdaptiveBot.fresh(strategy, prior, adapt_settings(strategy)))
             return bots[-1]
 
         # The scripted opponents remember nothing, so one can play every session.
@@ -149,7 +149,8 @@ def attack_adapting(args, strategy, name):
 
 def watch(args):
     strategy = make_strategy(args)
-    bot = (AdaptiveBot.fresh(strategy, make_prior(args, strategy)) if args.adapt
+    bot = (AdaptiveBot.fresh(strategy, make_prior(args, strategy), adapt_settings(strategy))
+           if args.adapt
            else GtoBot(strategy))
     opponent = make_opponent(args.opponent, strategy)
     rng = Random(args.seed)

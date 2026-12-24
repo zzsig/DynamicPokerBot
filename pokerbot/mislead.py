@@ -12,7 +12,7 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.attack import Attacker
-from pokerbot.calibrate import stored
+from pokerbot.calibrate import adapt_settings, stored
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import LeakyBot, SwitchingBot
 from pokerbot.sessions import play_session, summary
@@ -79,7 +79,8 @@ class Attack:
         bots = []
 
         def make_bot():
-            bots.append(AdaptiveBot.fresh(self.strategy, self.prior) if adapting
+            bots.append(AdaptiveBot.fresh(self.strategy, self.prior, adapt_settings(self.strategy))
+                        if adapting
                         else GtoBot(self.strategy))
             return bots[-1]
 

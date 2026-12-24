@@ -10,7 +10,7 @@ import pytest
 
 from conftest import StubStrategy
 from pokerbot import calibrate, cli, sessions
-from pokerbot.adaptive import AdaptiveBot, AdaptSettings
+from pokerbot.adaptive import TRAINED_SETTINGS, AdaptiveBot, AdaptSettings
 from pokerbot.opponent_model import LearningSettings, OpponentModel, Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.practice import (
@@ -396,6 +396,19 @@ def test_bad_candidate_settings(change, message):
         changed_settings([change])
 
 
+def test_changes_start_from_the_settings_given():
+    adapt, _ = changed_settings(["worthwhile=100"], TRAINED_SETTINGS)
+    assert adapt == replace(TRAINED_SETTINGS, worthwhile=100)
+
+
+def test_each_kind_of_strategy_has_its_settings(stub_strategy, monkeypatch):
+    assert calibrate.adapt_settings(stub_strategy) == AdaptSettings()
+    monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
+    monkeypatch.setattr(StubStrategy, "folder", "ours", raising=False)
+    for strategy in (stub_strategy, SearchStrategy(stub_strategy)):
+        assert calibrate.adapt_settings(strategy) == TRAINED_SETTINGS
+
+
 def test_the_candidate_differs_only_in_its_settings(setup):
     setup = replace(setup, candidate=changed_settings(["cap=0.5", "trust_needed=6"]))
     candidate = sessions.PLAYERS["candidate"](setup)
@@ -653,3 +666,21 @@ def test_the_current_folder_has_a_name_too(tmp_path, monkeypatch):
     args = Namespace(trained=Path("."), gaps="nearest", solve=True)
     assert cli.strategy_label(args) == "trained-ours-solve"
     assert cli.strategy_label(args, solve=False) == "trained-ours"
+
+
+def test_sessions_use_and_save_the_settings_of_the_strategy(command, tmp_path, monkeypatch):
+    monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
+    monkeypatch.setattr(StubStrategy, "folder", "ours", raising=False)
+    command(calibrate, "--hands", "40", "--workers", "1")
+    saved = tmp_path / "result.json"
+    setups = []
+    real = sessions.compare
+    monkeypatch.setattr(sessions, "compare",
+                        lambda setup, *args: setups.append(setup) or real(setup, *args))
+    command(sessions, *SHORT, "--players", "adapting", "--try", "worthwhile=100",
+            "--save", str(saved))
+    assert setups[0].adapt == TRAINED_SETTINGS
+    kept = json.loads(saved.read_text())
+    assert (kept["adapt"]["cap"], kept["adapt"]["evidence_needed"]) == (0.95, 10)
+    changed = kept["candidate"][0]
+    assert changed == kept["adapt"] | {"worthwhile": 100}

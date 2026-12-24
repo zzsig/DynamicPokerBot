@@ -29,7 +29,7 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, stored
+from pokerbot.calibrate import adapt_settings, load_prior, stored
 from pokerbot.cards import DECK
 from pokerbot.cli import (
     add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
@@ -247,7 +247,8 @@ def save(path: Path, setup: Setup, results: dict, **details) -> None:
     path.write_text(json.dumps({
         "commit": commit(), "strategy_sha256": setup.strategy.checksums(),
         "baseline_fingerprint": setup.prior.fingerprint, "seed": setup.seed,
-        "hands": setup.hands, "learn_first": setup.learn_first, **details,
+        "hands": setup.hands, "learn_first": setup.learn_first,
+        "adapt": asdict(setup.adapt), **details,
         "chips_per_hand_by_session_and_quarter": {
             opponent: {player: [[float(part.mean()) for part in np.array_split(row, 4)]
                                 for row in winnings] for player, winnings in played.items()}
@@ -290,11 +291,11 @@ def load_together(paths) -> dict:
     return results
 
 
-def changed_settings(changes) -> tuple[AdaptSettings, LearningSettings]:
-    """The normal settings with changes such as "cap=0.6", for the candidate."""
+def changed_settings(changes, adapt: AdaptSettings = AdaptSettings()) -> tuple[AdaptSettings, LearningSettings]:
+    """The normal settings, which are `adapt`, with changes such as "cap=0.6", for the candidate."""
     result = []
     changes = dict(change.partition("=")[::2] for change in changes)
-    for normal in (AdaptSettings(), LearningSettings()):
+    for normal in (adapt, LearningSettings()):
         mine = {}
         for field in fields(normal):
             if field.name in changes:
@@ -348,10 +349,9 @@ def main():
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
     players = args.players or [name for name in PLAYERS if name != "candidate"]
-    candidate = None
     if args.changes:
         try:
-            candidate = changed_settings(args.changes)
+            changed_settings(args.changes)  # a mistake is noticed before loading anything
         except ValueError as error:
             parser.error(f"--try: {error}")
         players = [*dict.fromkeys([*players, "candidate"])]
@@ -361,8 +361,10 @@ def main():
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
+    adapt = adapt_settings(strategy)
+    candidate = changed_settings(args.changes, adapt) if args.changes else None
     setup = Setup(strategy, load_prior(strategy, strategy_label(args, solve=False)),
-                  hands=args.hands, seed=args.seed, candidate=candidate,
+                  hands=args.hands, seed=args.seed, adapt=adapt, candidate=candidate,
                   opponent_strategy=GtoStrategy() if args.opponents_from == "published" else None,
                   learn_first=args.learn_first)
     if "average-model" in players:

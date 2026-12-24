@@ -31,6 +31,11 @@ class AdaptSettings:
     behind_costs: float = 1.5
 
 
+# Chosen for the strategy we trained ourselves (run F in ADAPTIVE.md). They have not been tested on
+# the published one, which keeps the settings above.
+TRAINED_SETTINGS = AdaptSettings(cap=0.95, evidence_needed=10.0)
+
+
 @dataclass(frozen=True, slots=True)
 class Values:
     chips: np.ndarray  # expected winnings of each action, for the whole hand
