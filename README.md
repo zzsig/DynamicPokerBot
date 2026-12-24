@@ -120,9 +120,6 @@ python -m pokerbot.trained FOLDER
 python -m pokerbot match --trained FOLDER
 ```
 
-The adapting bot can run on any strategy. Add `--trained FOLDER` to `calibrate` once, and then to the
-other commands. `--solve` needs no `calibrate` of its own. ADAPTIVE.md has the details.
-
 That strategy is for 100 big blinds, and the bot fits it to smaller stacks. Strategies trained for several
 stack sizes do better: `pokerbot/depths.py` says how to put them in one folder.
 
