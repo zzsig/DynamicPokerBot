@@ -217,3 +217,20 @@ the long-trained strategy, and "turn" and "flop" say from which street the hand 
 
 Solving the flop counts as an improvement if the loss in 1 is clearly smaller than the stored strategy's on
 both, and neither 2 nor 3 is worse with its whole range. Every result is reported, clear or not.
+
+## Results
+
+**1. Random flops.** What the bot's flop play loses to an opponent who knows it, in big blinds per 100 hands:
+
+| Strategy | Opponent's bet sizes | Stored flop play | Solved flop play |
+| --- | --- | --- | --- |
+| Trained | its own | 8.3 ± 3.4 | **0.2 ± 0.1** |
+| Trained | new to all | 9.6 ± 3.6 | **0.3 ± 0.2** |
+| Published | trained's | 48.4 ± 28.3 | **0.4 ± 0.2** |
+| Published | new to all | 47.3 ± 27.3 | **0.6 ± 0.4** |
+
+On average, the stored flop play loses 13 to 25% of the pot and the solved play 0.2 to 0.3%. The published
+strategy loses more per 100 hands, also because it sees a flop with chips left in 35% of its hands, and
+trained in 13%. The solver is the judge here, so its own simplifications don't show in these numbers.
+
+Measurements 2 to 4 are still running.
