@@ -129,6 +129,16 @@ the turn, which slumbot2019 prepares. Each run goes on from the last stage in th
 python -m pokerbot.train FOLDER --deals 500 --stages 3   # millions of deals in each stage
 ```
 
+`pokerbot.all_hands` trains the same kind of strategy in another way, which gets strong much sooner. It
+draws one board at a time and lets every hand learn on it, in every betting situation:
+
+```sh
+python -m pokerbot.all_hands FOLDER --boards 25 --stages 2   # thousands of boards in each stage
+```
+
+It needs card groups that keep the flops apart, and a folder of its own, because the two ways of
+training cannot go on from each other's work. `MEASUREMENTS.md` compares them.
+
 Scoring and training have C parts, built by `pip install`. If there was no compiler then, install one
 (on a Mac, `xcode-select --install`) and run `pip install -e .` again.
 
@@ -163,6 +173,7 @@ blinds unless you add `--stack`.
 | `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
 | `pokerbot/exact.py`, `_exact.c` | Scores a trained strategy over all starting hands at once, without playing. |
 | `pokerbot/train.py`, `_train.c` | Trains such a strategy, with slumbot2019's rules and files. |
+| `pokerbot/all_hands.py`, `_all_hands.c` | Trains one much faster, with all hands at once on each board. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
