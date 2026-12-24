@@ -51,8 +51,9 @@ All runs use the new seed 2034, and the same deals with and without solving. Num
 2. Gain head to head: the solving bot against the same strategy without solving. 20,000 hands on
    trained and 10,000 on published. A hand that ends before the turn counts as zero, because both
    play alike until then. Any other hand counts as its result minus the average of 30 ways in which
-   the plain strategy plays the same cards on against itself, which is zero on average. This flatters
-   solving a little, because the opponent is the very player that the solver assumes.
+   the plain strategy plays the same cards on from the same turn. So it is how much more the solving
+   bot wins than the plain one would. This flatters solving a little, because the opponent is the
+   very player that the solver assumes.
 3. The 12 scripted opponents, 1,000 hands each, on trained. The average change over all of them is
    the measure; one opponent alone has too few hands.
 4. Attacker from before the flop on: 2,000 hands each.
@@ -80,12 +81,13 @@ attacker would lose. The attacker's winnings are a lower bound on what the bot c
 
 **Head to head against the same strategy without solving** (higher is better): +24.8 ± 16.6 on
 published over 10,000 hands, and +3.9 ± 5.0 on trained over 20,000 hands, which is too close to zero
-to tell.
+to tell. The opponent here is the very player that the solver assumes, which flatters solving a little.
 
 So by the rule above, solving is an improvement for both strategies.
 
-**Scripted opponents**, on trained, 1,000 hands each, change in the bot's winnings: +20.0 ± 14.8 on
-average over all 12. Single opponents are too uncertain to judge: they range from -21.7 ± 84.6
+**Scripted opponents**, on trained, 1,000 hands each, change in the bot's winnings: +20.0 ± 16.2 on
+average over all 12, which are played on the same cards. Single opponents are too uncertain to
+judge: they range from -21.7 ± 84.6
 (always-calls) to +58.9 ± 62.9 (calls-too-much).
 
 **Attacker from before the flop on**, 2,000 hands:
@@ -98,10 +100,19 @@ average over all 12. Single opponents are too uncertain to judge: they range fro
 No clear change. This attacker does much of its betting before the turn, where solving does not help.
 That is the next thing to improve.
 
-**Attacker from the turn with shared sizes**, 800 hands: still running.
+**Attacker from the turn with shared sizes**, 800 hands:
+
+| Strategy | Without solving | With solving | Change |
+| --- | --- | --- | --- |
+| Published | +436.5 ± 138.9 | -15.1 ± 102.9 | -451.6 ± 148.3 |
+| Trained | -126.3 ± 132.0 | -239.1 ± 128.6 | -112.9 ± 121.7 |
+
+Solving also helps published against bet sizes that it had not considered. The change on trained points
+the same way, but it is not clear with this few hands.
 
 **Time and memory**, on one core of a 2.1 GHz cloud server, over 100 hands that the bot played
-against itself (15 turn and 9 river decisions): a turn decision that needs solving took about 2.7 seconds in the middle case and 4.3
+against itself (15 turn and 9 river decisions): a turn decision
+that needs solving took about 2.7 seconds in the middle case and 4.3
 at most, and a river decision under 0.1 seconds. An unknown bet on the turn needs a second solution,
 so it takes about twice as long. The process used about 60 to 90 MB of its own memory, plus the
 stored strategy, which the system can drop from memory when it needs space. Not yet timed on a Mac.
