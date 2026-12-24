@@ -172,19 +172,25 @@ the flop's solution when the turn comes. `pokerbot/flop.py` describes the method
 
 ## How good its flop play is
 
-These checks were made while choosing the settings, on flops that I picked myself.
+These checks were made while choosing the settings, on flops that I picked myself. The first one was
+repeated afterwards with the solver as it is now.
 
-- **Against an exact solution.** On J♣ T♥ 8♥ after a raise and a call, with one bet size, a slow program
-  solved the whole game with every river hand kept apart (6,000 rounds, 3.5 minutes on four cores).
-  Then one player's flop play was fixed to that of this solver and the other player adapted to it.
-  Fixing it cost 0.17% of the pot for one player and 0.16% for the other, compared with fixing the
-  slow program's own flop play. These compare the middles of ranges that are 2.0 to 3.1% of the pot wide,
-  because the slow solution was not finished either. So a small loss is likely, but not proven.
+- **Against an exact solution.** On two flops with one bet size, a slow program solved the whole game with
+  every river hand kept apart (20,000 rounds, about 12 minutes on four cores). Then one player's flop play
+  was fixed to that of this solver, as used in the bot, and the slow program worked out the rest again. This
+  sees every mistake that comes from the solver's simplifications. The slow solutions are not finished
+  either, so each loss has an estimate and a limit that it can't pass:
+
+  | Flop | Loss, first player | Loss, second player |
+  | --- | --- | --- |
+  | J♣ T♥ 8♥ after a raise and a call | 0.4% of the pot, at most 0.8% | 0.4%, at most 0.9% |
+  | 7♣ 7♦ 2♥ after a reraise and a call | 0.5% of the pot, at most 0.9% | 0.2%, at most 0.7% |
+
 - **Against a plain version of the method.** The tests hold a second version in plain Python. After three
   rounds it gives the same strategy and values as the C part. This shows that the C part does what
   this page says, and not how good the method is.
 - **Rounds.** With 500 rounds, the setting used in play, the cost against a much longer solution was
-  0.32% and 0.18% of the pot on that flop. With 1,000 rounds it was under 0.1%.
+  0.32% and 0.18% of the pot on J♣ T♥ 8♥. With 1,000 rounds it was under 0.1%.
 - **Simpler later streets.** Leaving out raises on the turn cost at most 0.1% of the pot on two flops.
   Leaving out river bets cost up to 1.5%, so one river bet stays.
 - **Against the stored strategies.** On eight chosen situations, the flop play of our long-trained
@@ -232,6 +238,8 @@ both, and neither 2 nor 3 is worse with its whole range. Every result is reporte
 On average, the stored flop play loses 13 to 25% of the pot and the solved play 0.2 to 0.3%. The published
 strategy loses more per 100 hands, also because it sees a flop with chips left in 35% of its hands, and
 trained in 13%. The solver is the judge here, so its own simplifications don't show in these numbers.
+The check against exact solutions found losses of 0.2 to 0.5% of the pot, so the true losses of the solved
+play may be about twice as large. That changes little next to the stored play.
 
 **2 to 4. In real play**, in big blinds per 100 hands. All solving is on trained. In the first two rows a
 lower number is better for the bot, and in the last row a higher one is:
@@ -251,8 +259,10 @@ shown, because measurement 1 is about a perfect one, and the solver itself is th
 **A perfect opponent before the flop.** The bot takes the other player to choose hands like the stored
 strategy, so hands that it does not expect were an open risk. A separate calculation, made for the study of better play
 before the flop, lets the opponent choose its hands perfectly too. On 12 flops it wins 40 ± 8 from trained when
-the turn is solved, and 9 ± 8 when the flop is solved. These numbers are a little low on average. The same
-calculation with the opponent fitted to these 12 flops is too high, and gives 54 and 28. The solver is the judge here as well.
+the turn is solved, and 9 ± 8 when the flop is solved. These numbers are a little low on average, and the first
+one a little lower still, because there the bot knows how the opponent plays the flop. Two versions
+are too high: with the opponent fitted to these 12 flops it wins 54 and 28, and with the best reply to the
+solver's rough plan for the turn and river 57 ± 9 and 27 ± 9. The solver is the judge here as well.
 
 The scripts and raw results are with the project's files, in `flop-solving`, and those of the last
 calculation in `better-start-research/solving-test`.
