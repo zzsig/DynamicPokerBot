@@ -113,7 +113,7 @@ def test_types_react_to_sizes_as_real_people_do(situation, counted):
     share = np.array(list(TYPES.values())) / sum(TYPES.values())
     for size, (folds, raises) in counted.items():
         ours = [100 * share @ list(rates.values()) for rates in average(situation, size)]
-        assert ours == pytest.approx([folds, raises], abs=11), size
+        assert ours[0] == pytest.approx(folds, abs=11) and ours[1] == pytest.approx(raises, abs=5), size
 
 
 def test_the_names_fit_how_the_types_play():
@@ -126,6 +126,30 @@ def test_the_names_fit_how_the_types_play():
     assert raises["checks and calls, but rarely raises"] < np.mean(list(raises.values()))
     assert opens["calls nearly everything before the flop"] == min(opens.values())
     assert leads["only calls at first, then bets"] == max(leads.values())
+
+
+@pytest.mark.parametrize("situation, action, table", [
+    ("flop bet medium", FOLD_, FOLDS), ("turn bet medium", FOLD_, FOLDS),
+    ("flop free after calling", RAISE_, RAISES), ("preflop bet medium", RAISE_, RAISES)])
+def test_people_of_a_type_differ_as_much_as_counted(situation, action, table):
+    spot, street = spot_of(situation), situation.split()[0]
+    size = 2 ** SIZES[spot][0] if spot in SIZES else 0
+    held = np.diff(np.linspace(0, 1, STEPS + 1) ** HELD[spot])
+    rates = PlayerTypes(make_prior()).rules(situation, size / (1 + 2 * size))[action] @ held
+    odds = np.sort(np.log(rates / (1 - rates)), axis=1)
+    spread = table[spot, street][0]
+    # The middle two thirds lie within one standard deviation, and a few lie far outside.
+    middle = (odds[:, SAMPLES * 5 // 6] - odds[:, SAMPLES // 6]) / 2
+    assert middle == pytest.approx(np.full(len(TYPES), spread), rel=0.5)
+    assert ((odds[:, -1] - odds[:, 0]) / 2 > 2.7 * spread).mean() > 0.5
+
+
+def test_people_do_not_keep_to_a_sharp_limit():
+    """They sometimes only call with a great hand, and near a limit they go either way."""
+    folds, _, raises = PlayerTypes(make_prior()).rules("turn bet medium", 0.27)
+    assert 0.6 < raises[:, :, -1].mean() < 0.9
+    steps = np.abs(np.diff(folds, axis=2)).max(axis=2)
+    assert steps.max() < 0.5
 
 
 def test_a_higher_price_never_makes_a_type_fold_less():

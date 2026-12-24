@@ -24,7 +24,7 @@ below are for that one unless they say otherwise. Add `--published` to repeat th
 | `pokerbot/public.py` | Follows the public betting and names the kind of decision a player faces. |
 | `pokerbot/boards.py` | Strengths and showdown results for every possible hand on a board. |
 | `pokerbot/calibrate.py` | Measures the baseline's own habits, where every opponent model starts. |
-| `pokerbot/player_types.py` | Describes common types of weak player. |
+| `pokerbot/player_types.py` | Describes the common types of real player. |
 | `pokerbot/opponent_model.py` | Learns how one opponent plays, and which type they are. |
 | `pokerbot/adaptive.py` | Turns the model into a shift away from the baseline. |
 | `pokerbot/practice.py` | Opponents with a planted leak, and ones that change style. |
@@ -34,8 +34,8 @@ below are for that one unless they say otherwise. Add `--published` to repeat th
 **Learning.** After each hand the bot learns from the public betting, its own cards, and cards shown
 at a showdown. It never sees folded cards. Three models learn side by side:
 
-- **Types** compares the opponent with seven common types of player, such as "calls too much" or "bets
-  once, then gives up", and with a player close to the baseline. The next section explains it.
+- **Types** compares the opponent with eight types that are common among real people, such as "calls too
+  much" or "folds too much", and with a player close to the baseline. See "Recognizing types" below.
 - **Habits** starts from the baseline's habits and corrects how often the opponent folds, calls and raises.
 - **Strength** looks for the hand strengths at which the opponent folds and raises.
 
@@ -45,19 +45,26 @@ They count only while they predict better than the baseline's own habits do. Old
 of bad predictions wipes most of it.
 
 **Recognizing types.** Before the first hand the bot takes the opponent to be close to the baseline with a
-chance of 50%, and each of the seven types with about 7%. After every hand each type's chance grows or
-shrinks by how well the type explains everything the opponent did in it, and the cards if they were
-shown. No single hand decides much, but a few usually do. Two things follow:
+chance of 50%, and otherwise of each of the eight types as often as real people are. After every hand each
+type's chance grows or shrinks by how well the type explains everything the opponent did in it, and the
+cards if they were shown. Three things follow:
 
-- **A type speaks for spots not seen yet.** Someone who folds too much before the flop probably folds too
-  much on the river. So the bot can use its read in every spot from the first hands on.
+- **An unknown weak player is expected to play as people usually do,** and not as the baseline does. That is
+  worth the most in the first hands. For example, people raise a bet far less often than the baseline.
+- **A type speaks for spots not seen yet.** Someone who limps every hand rarely raises later on either. So
+  the bot can use its read in every spot from the first hands on.
 - **The type is only the start.** Each type stands for 120 different sets of habits in each of nine kinds
   of spot, from the first action before the flop to a raise on the river. What the opponent does in a spot
   shifts the weight between those, so the read becomes that of this one player.
 
+The types and how often people of each type fold and raise are in `player_types.py`. They come from
+counts of 3,228 real people, who played 706,051 two-player hands for small money in 2009, in Juho Kim's
+[Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.24632964) (CC BY 4.0). They are the eight
+groups that explain those counts best. How people react to the size of a bet comes from 1,064,120 hands
+in the same data. The groups overlap, so after 25 hands the right type often has a chance of only 30% to 50%.
+
 The bot trusts this read as far as it doubts that the opponent is close to the baseline.
-`pokerbot watch --adapt` and the page for playing the bot name the likeliest type. The types come from
-what is generally known about weak players, in `TYPES` in `player_types.py`.
+`pokerbot watch --adapt` and the page for playing the bot name the likeliest type.
 
 **Deciding.** For each action the bot estimates the winnings against the opponent as learned, and
 against a player with the baseline's habits. It moves toward the action that gains most from
