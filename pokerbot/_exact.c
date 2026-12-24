@@ -23,6 +23,7 @@
 
 enum { ACTS, FOLDED, SHOWDOWN };
 enum { FLOP = 1, TURN, RIVER };
+enum { TOO_SMALL = -1, NO_GROUP, DONE }; /* how the work can end */
 
 /* One betting situation. It must match `ROW` in exact.py. */
 typedef struct {
@@ -91,11 +92,16 @@ typedef struct {
     const Job *job;
     Spot *spots;
     float *numbers;
-    int64_t used; /* how many of the `numbers` are taken */
+    int64_t used, room; /* how many of the `numbers` are taken, and how many there are */
     Cards every, flop, turn, rivers[48];
 } Work;
 
 static inline int hand_number(int high, int low) { return high * (high - 1) / 2 + low; }
+
+/* Whether there is room for this many more spots after the first `end`, with both their rows. */
+static int fits(const Work *w, int64_t end, int64_t more) {
+    return end + more <= w->room / (2 * STRIDE) && w->used + more * 2 * STRIDE <= w->room;
+}
 
 static float *take(Work *w) {
     w->used += STRIDE;
@@ -193,7 +199,7 @@ static void every_hand(Cards *c) {
 }
 
 /* Fill in `c` for a board. `groups` is looked up by hand number, or on the river by margin.
-   Returns 0 if a river margin has no group. */
+   Returns NO_GROUP if a river margin has none. */
 static int set_cards(Cards *c, const Cards *before, const int64_t *board, int board_count,
                      const int64_t *groups) {
     int64_t cards[7], order[HANDS];
@@ -223,9 +229,9 @@ static int set_cards(Cards *c, const Cards *before, const int64_t *board, int bo
         c->strength[i] = ((double)margin[i][0] / (left * (left - 1) / 2) + 1) / 2;
         const int number = hand_number(c->high[i], c->low[i]);
         c->group[i] = groups[board_count == 5 ? (int)margin[i][0] + MAX_MARGIN : number];
-        if (c->group[i] < 0) return 0;
+        if (c->group[i] < 0) return NO_GROUP;
     }
-    return 1;
+    return DONE;
 }
 
 /* Make `values` the average over suit changes that leave the board as it is. */
@@ -279,14 +285,14 @@ static int nobody(const float *reach, int count) {
 static int set_turn(Work *w, int64_t t) {
     const Job *job = w->job;
     int64_t board[5] = {job->flop[0], job->flop[1], job->flop[2], job->turns[t]};
-    if (!set_cards(&w->turn, &w->flop, board, 4, job->turn_groups + t * HANDS)) return 0;
+    set_cards(&w->turn, &w->flop, board, 4, job->turn_groups + t * HANDS);
     for (int64_t r = job->river_starts[t]; r < job->river_starts[t + 1]; r++) {
         board[4] = job->rivers[r];
-        if (!set_cards(&w->rivers[r - job->river_starts[t]], &w->turn, board, 5,
-                       job->river_groups))
-            return 0;
+        if (set_cards(&w->rivers[r - job->river_starts[t]], &w->turn, board, 5,
+                      job->river_groups) != DONE)
+            return NO_GROUP;
     }
-    return 1;
+    return DONE;
 }
 
 /* Value the spots that begin the turn, or the river after turn card `t`, over all cards that can
@@ -308,17 +314,19 @@ static int deal(Work *w, const Cards *before, int64_t street, int64_t t, int64_t
             if (row->kind != ACTS || row->street != street) continue;
             memset(spot->values, 0, before->count * sizeof(float));
             if (nobody(spot->reach, before->count)) continue;
+            if (!fits(w, end + count, 1)) return TOO_SMALL;
             next[count++] =
                 (Spot){.row = spot->row, .from = i, .reach = take(w), .values = take(w)};
         }
         for (int64_t k = first; count && k < last; k++) {
-            if (turn && !set_turn(w, k)) return 0;
+            if (turn && set_turn(w, k) != DONE) return NO_GROUP;
             const Cards *c = turn ? &w->turn : &w->rivers[k - first];
             const float weight = turn ? job->turn_weights[k] : job->river_weights[k];
             for (int64_t j = 0; j < count; j++)
                 for (int h = 0; h < c->count; h++)
                     next[j].reach[h] = w->spots[next[j].from].reach[c->before[h]];
-            if (!walk(w, c, street, turn ? k : t, end, count)) return 0;
+            const int result = walk(w, c, street, turn ? k : t, end, count);
+            if (result != DONE) return result;
             for (int64_t j = 0; j < count; j++)
                 for (int h = 0; h < c->count; h++)
                     w->spots[next[j].from].values[c->before[h]] += weight * next[j].values[h];
@@ -335,7 +343,7 @@ static int deal(Work *w, const Cards *before, int64_t street, int64_t t, int64_t
         }
         w->used = used;
     }
-    return 1;
+    return DONE;
 }
 
 /* Value `count` spots that begin a street on one board, together: first down the betting to work
@@ -348,6 +356,7 @@ static int walk(Work *w, const Cards *c, int64_t street, int64_t t, int64_t star
         Spot *spot = &w->spots[i];
         const Row *row = &job->rows[spot->row];
         if (row->kind != ACTS || row->street != street) continue;
+        if (!fits(w, end, row->count)) return TOO_SMALL;
         spot->child = end;
         for (int64_t a = 0; a < row->count; a++) {
             float *reach = spot->reach;
@@ -375,7 +384,10 @@ static int walk(Work *w, const Cards *c, int64_t street, int64_t t, int64_t star
             }
         }
     }
-    if (street < RIVER && !deal(w, c, street + 1, t, start, end)) return 0;
+    if (street < RIVER) {
+        const int result = deal(w, c, street + 1, t, start, end);
+        if (result != DONE) return result;
+    }
     for (int64_t i = end; i-- > start;) {
         const Spot *spot = &w->spots[i];
         const Row *row = &job->rows[spot->row];
@@ -400,7 +412,7 @@ static int walk(Work *w, const Cards *c, int64_t street, int64_t t, int64_t star
         }
     }
     w->used = used;
-    return 1;
+    return DONE;
 }
 
 /* The most spots that can be in use at once. `sizes` is working space, one for each row. */
@@ -430,29 +442,32 @@ EXPORT int64_t exact_space(int64_t spots) {
 
 /* Both `reach` and `values` have a row for each of the `starts`, with every hand by number.
    `spots` comes from `exact_spots` and `space` has the size from `exact_space`.
-   Returns 0 if a hand has no group. */
+   Returns DONE, NO_GROUP if a hand has none, or TOO_SMALL if there is no room for all spots. */
 EXPORT int exact_flop(const Job *job, const float *reach, float *values, int64_t spots,
                       void *space) {
     Work *w = space;
     w->job = job;
     w->used = 0;
+    w->room = spots * 2 * STRIDE;
     w->spots = (Spot *)(w + 1);
     w->numbers = (float *)(w->spots + spots);
     int64_t same[HANDS];
     for (int h = 0; h < HANDS; h++) same[h] = h;
     every_hand(&w->every);
-    if (!set_cards(&w->flop, &w->every, job->flop, 3, same)) return 0;
+    set_cards(&w->flop, &w->every, job->flop, 3, same);
+    if (!fits(w, 0, job->start_count)) return TOO_SMALL;
     for (int64_t i = 0; i < job->start_count; i++) {
         w->spots[i] = (Spot){.row = job->starts[i], .reach = take(w), .values = take(w)};
         for (int h = 0; h < w->flop.count; h++)
             w->spots[i].reach[h] = reach[i * HANDS + w->flop.before[h]];
     }
-    if (!walk(w, &w->flop, FLOP, 0, 0, job->start_count)) return 0;
+    const int result = walk(w, &w->flop, FLOP, 0, 0, job->start_count);
+    if (result != DONE) return result;
     memset(values, 0, job->start_count * HANDS * sizeof *values);
     for (int64_t i = 0; i < job->start_count; i++)
         for (int h = 0; h < w->flop.count; h++)
             values[i * HANDS + w->flop.before[h]] = w->spots[i].values[h];
-    return 1;
+    return DONE;
 }
 
 /* The chance of each action, from how often training chose it. `sums` has a block for each

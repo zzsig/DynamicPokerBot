@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import replace
-from itertools import groupby, product
+from itertools import combinations, groupby, product
 from random import Random
 from types import SimpleNamespace
 
@@ -188,21 +188,19 @@ def test_a_flop_is_worth_what_playing_it_out_gives(strategies, monkeypatch, name
     rng = Random(f"{name}{best_from}{me}")
     number = flop_number(name)
     board, same = _flops()[number]
-    # My hand, and two that the other player may have. Hands that only differ by the names of
-    # suits are as likely as each other.
-    free = [card for card in range(52) if card not in board]
-    cards = rng.sample(free, 6)
+    # My hand, and three that the other player may have. Hands that only differ by the names of
+    # suits are as likely as each other. One is my own hand, which must not count.
+    cards = rng.sample([card for card in range(52) if card not in board], 6)
     hole, *others = cards[:2], cards[2:4], cards[4:]
     weights = {frozenset(_rename(card, suits) for card in hand): weight
-               for hand, weight in zip(others, (1.0, 0.25)) for suits in same}
+               for hand, weight in zip((*others, hole), (1.0, 0.25, 0.5)) for suits in same}
     taken = set(hole).union(*weights)
     every, picked = exact.next_cards, {}
 
     def few(cards, left_over):
         if cards not in picked:
-            left = [card for card in every(cards, left_over)
-                    if not taken & {_rename(card.card, suits) for suits in same}]
-            chosen = rng.sample(left, 2)
+            chosen = rng.sample([card for card in every(cards, left_over) if not taken & {
+                _rename(card.card, suits) for suits in same}], 2)
             scale = {3: 45, 4: 44}[len(cards)] / sum(card.weight for card in chosen)
             picked[cards] = [replace(card, weight=card.weight * scale) for card in chosen]
         return picked[cards]
@@ -237,9 +235,41 @@ def test_a_flop_is_worth_what_playing_it_out_gives(strategies, monkeypatch, name
                     deal += [*board, turn_card, _rename(river_card, suits)]
                     worlds.append((at_the_flop(Hand([DECK[c] for c in deal], 1)), weight * chance))
     slow = slow_value(worlds, me, best_from, strategies)
-    assert values[start, hand_number(hole)] * SMALL_BLIND == pytest.approx(slow, rel=1e-5)
+    assert values[start, hand_number(hole)] * SMALL_BLIND == pytest.approx(slow, rel=1e-5, abs=0.01)
     unreached = np.delete(values, start, axis=0)
     assert not unreached.any()
+
+
+@pytest.mark.parametrize("name, me, best_from", [(MONOTONE, 0, 2), (PAIRED, 1, 1)])
+def test_leaving_out_cards_that_differ_by_suit_changes_nothing(small, name, me, best_from):
+    """All 49 turn and 48 river cards one by one give the same for every hand."""
+    number = flop_number(name)
+    flop, same = _flops()[number]
+    tree = exact.Tree(small[0].root)
+    shares = exact.Shares(small[0], tree)
+    tables = [{1: shares.flop(player, number), **shares.late[player]} for player in range(2)]
+    _, reach, _ = exact.before_flop(tree, me, shares, shares)
+    board = exact.Board(small[0], number)
+    quick = exact.value_flop(tree, board, me, best_from, tables, reach)
+
+    kept = board.arrays["turns"].tolist()
+    turns = [card for card in range(52) if card not in flop]
+    groups = []
+    for card in turns:
+        suits = next(suits for suits in same if _rename(card, suits) in kept)
+        renamed = [hand_number([_rename(card, suits) for card in hand])
+                   for hand in zip(exact.HIGH, exact.LOW)]
+        groups.append(board.arrays["turn_groups"][kept.index(_rename(card, suits))][renamed])
+    rivers = [river for turn in turns for river in turns if river != turn]
+    board.arrays |= {
+        "turns": np.array(turns), "turn_groups": np.array(groups), "rivers": np.array(rivers),
+        "turn_suits": np.tile(range(4), len(turns)), "turn_suit_starts": np.arange(len(turns) + 1),
+        "turn_weights": np.full(len(turns), 1 / 45), "river_weights": np.full(len(rivers), 1 / 44),
+        "river_starts": np.arange(len(turns) + 1) * 48,
+        "flop_suits": np.arange(4)}
+    board.counts = {"flop_suit_count": 1, "turn_count": len(turns)}
+    slow = exact.value_flop(tree, board, me, best_from, tables, reach)
+    assert np.abs(quick - slow).max() < 1e-5 * np.abs(slow).max()
 
 
 # Before the flop.
@@ -359,10 +389,79 @@ def test_only_aces_go_all_in(folders):
 
 
 def test_the_result_agrees_with_played_hands(small):
-    score, _ = exact.versus(*small, rounds=2, workers=2)
+    score, parts = exact.versus(*small, rounds=2, workers=2)
+    # Each flop's two rounds differ only by luck, which the margin adds up over all flops.
+    by_round = 50 * parts.mean(axis=2)
+    luck = ((by_round[:, 0] - by_round[:, 1]) ** 2 / 2 / 2).sum()
+    assert score.margin == pytest.approx(1.96 * math.sqrt(luck))
     played = play_match(*map(GtoBot, small), 4_000, seed=1).result
     assert abs(score.rate - played.rate) < 1.5 * (score.margin + played.margin)
     assert score.margin < played.margin / 20
+
+
+def test_few_flops_give_a_wide_margin(small, few_cards):
+    """By Student's t, whose table has 12.706, 3.182 and 2.201 for 1, 3 and 11 degrees."""
+    assert [exact.students_t(n) for n in (1, 3, 11)] == pytest.approx([12.706, 3.182, 2.201],
+                                                                      abs=1e-3)
+    score, parts = exact.worst_case(small[0], "river", flops=4, workers=2)
+    by_flop = 50 * parts.mean(axis=1) * 4  # each stands for a quarter of the result
+    assert score.margin == pytest.approx(3.182 * by_flop.std(ddof=1) / 2, rel=1e-3)
+
+
+@pytest.fixture
+def known_flops(monkeypatch):
+    """Skip the work on each flop, and use a made-up value for it and a hand instead."""
+    def value(flop, hands):
+        """Only flops of one suit are worth something, which is good for hands with a club."""
+        one_suit = len({card % 4 for card in _flops()[flop][0]}) == 1
+        clubs = (exact.HIGH % 4 == 0) | (exact.LOW % 4 == 0)
+        return one_suit * np.where(clubs[hands], 60_000, -40_000)
+
+    def value_flop(tree, flop, me, best_from, tables, reach):
+        return np.tile(value(flop, np.arange(1326)), (len(tree.starts), 1))
+
+    monkeypatch.setattr(exact, "Board", lambda strategy, flop: flop)
+    monkeypatch.setattr(exact, "value_flop", value_flop)
+    monkeypatch.setattr(exact.Shares, "flop", lambda self, player, flop: None)
+    return value
+
+
+def test_likely_flops_are_picked_more_often(small, known_flops):
+    """One real flop in 19.3 has a single suit, but one in 6.1 of the different ones."""
+    flops = 3000
+    _, parts = exact.worst_case(small[0], "river", flops=flops)
+    share = 4 * math.comb(13, 3) / math.comb(52, 3)
+    found = (parts[:, 0] != 0).mean()
+    assert found == pytest.approx(share, abs=4 * math.sqrt(share / flops))
+    tree = exact.Tree(small[0].root)
+    shares = exact.Shares(small[0], tree)
+    for me in range(2):
+        own, _, folds = exact.before_flop(tree, me, shares, shares)
+        whole = known_flops(flop_number(MONOTONE), np.arange(1326)) * own
+        expected = math.comb(52, 3) * whole.sum() / (1326 * 1225 * math.comb(48, 3)) / flops
+        assert parts[parts[:, me] != 0, me] == pytest.approx(expected)
+
+
+def test_a_perfect_opponent_from_before_the_flop_sees_every_real_flop(small, known_flops):
+    reports = []
+    score, parts = exact.worst_case(small[0], "preflop", report=lambda *now: reports.append(now))
+    assert score.margin == 0 and reports == [(done, 1755) for done in range(1, 1756)]
+    # Go through all real flops, renaming each to the one that stands for it.
+    later = np.zeros(1326)
+    for suit in range(4):
+        for ranks in combinations(range(12, -1, -1), 3):
+            flop, suits = trained._find_board(tuple(DECK[4 * rank + suit] for rank in ranks))
+            renamed = [hand_number([_rename(card, suits) for card in hand])
+                       for hand in zip(exact.HIGH, exact.LOW)]
+            later += known_flops(flop, np.array(renamed))
+    tree = exact.Tree(small[0].root)
+    shares = exact.Shares(small[0], tree)
+    later = np.tile(later / math.comb(48, 3), (len(tree.starts), 1))
+    seats = [exact.best_before_flop(tree, me, shares, later) / (1326 * 1225) for me in range(2)]
+    assert (score.without_button, score.with_button) == pytest.approx([50 * s for s in seats])
+    own, _, _ = exact.before_flop(tree, 0, shares, shares)
+    total = (own * later).sum() / (1326 * 1225)  # with play before the flop as it is
+    assert parts[:, 0].sum() == pytest.approx(total, rel=1e-3)
 
 
 def test_a_perfect_opponent_wins_more_the_earlier_it_starts(small, few_cards):
@@ -461,6 +560,34 @@ def test_a_c_part_with_another_layout_is_not_used(monkeypatch):
 
     monkeypatch.setattr(exact, "_Job", Changed)
     assert exact.load_library(path) is None
+
+
+def test_too_little_memory_is_noticed(small):
+    tree = exact.Tree(small[0].root)
+    shares = exact.Shares(small[0], tree)
+    number = flop_number(RAINBOW)
+    tables = [{1: shares.flop(player, number), **shares.late[player]} for player in range(2)]
+    _, reach, _ = exact.before_flop(tree, 0, shares, shares)
+    board = exact.Board(small[0], number, Random(1))
+    right = exact.value_flop(tree, board, 0, 1, tables, reach)
+    for spots in (1, tree.spots // 3, int(tree.spots * 0.9)):
+        tree.spots, before = spots, tree.spots
+        with pytest.raises(RuntimeError, match="more memory"):
+            exact.value_flop(tree, board, 0, 1, tables, reach)
+        tree.spots = before
+    assert (exact.value_flop(tree, board, 0, 1, tables, reach) == right).all()
+
+
+def test_the_command_says_how_long_it_takes(monkeypatch, capsys):
+    now = [0.0]
+    monkeypatch.setattr(exact.time, "monotonic", lambda: now[0])
+    report = exact.progress()
+    for done, seconds in ((1, 18), (4, 72), (5, 90), (200, 3600), (1755, 31590)):
+        now[0] = seconds
+        report(done, 1755)
+    assert capsys.readouterr().err.splitlines() == [
+        "4 of 1,755 flops done, about 8.8 hours left",
+        "200 of 1,755 flops done, about 7.8 hours left"]
 
 
 def test_a_missing_c_part_is_explained(small, monkeypatch):

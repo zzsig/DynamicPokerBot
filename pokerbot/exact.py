@@ -12,7 +12,7 @@ others (2011, https://www.ijcai.org/Proceedings/11/Papers/054.pdf).
 The first two give what the strategy wins. Each round goes through all 1,755 different flops with
 one random turn and river card each. The third gives what a perfect opponent wins. That opponent
 plays the strategy itself until the given street and then the best answer to it, on random flops
-with all turn and river cards.
+with all turn and river cards. From before the flop it needs all flops, which can take hours.
 
 There are two limits. Bets can only have the sizes that were trained, so both strategies need the
 same betting tree, and a perfect opponent could win more with other sizes. And it only works for
@@ -27,6 +27,7 @@ import math
 import os
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
@@ -57,6 +58,7 @@ FLOPS_LEFT, TURNS_LEFT, RIVERS_LEFT = math.comb(48, 3), 45, 44
 # The numeric part is in C.
 
 ACTS, FOLDED, SHOWDOWN = range(3)
+TOO_SMALL, NO_GROUP = -1, 0  # how `exact_flop` can end without a result
 # Must match `Row` in _exact.c.
 ROW = np.dtype([(name, "<i8") for name in (
     "kind", "street", "player", "child", "count", "slot", "amount", "raise")]
@@ -79,16 +81,27 @@ class _Job(ctypes.Structure):
     ]
 
 
-def load_library(path: str | None) -> ctypes.CDLL | None:
-    """The compiled C part, or None if it is missing or its memory layout is not `_Job`'s."""
+def open_library(path: str | None, size: str, job) -> ctypes.CDLL | None:
+    """A compiled C part, or None if it is missing or its function `size` tells that it was built
+    for another layout of `job`."""
     if path is None:
         return None
     library = ctypes.CDLL(path)
-    size = getattr(library, "exact_job_size", None)
-    if size is None:
+    function = getattr(library, size, None)
+    if function is None:
         return None
-    size.restype = _whole
-    if size() != ctypes.sizeof(_Job):
+    function.restype = _whole
+    return library if function() == ctypes.sizeof(job) else None
+
+
+def find_part(name: str) -> str | None:
+    found = importlib.util.find_spec(name)
+    return found.origin if found else None
+
+
+def load_library(path: str | None) -> ctypes.CDLL | None:
+    library = open_library(path, "exact_job_size", _Job)
+    if library is None:
         return None
     table = np.ctypeslib.ndpointer(np.float32, ndim=2, flags="C_CONTIGUOUS")
     numbers = np.ctypeslib.ndpointer(np.int64, flags="C_CONTIGUOUS")
@@ -103,8 +116,7 @@ def load_library(path: str | None) -> ctypes.CDLL | None:
     return library
 
 
-_found = importlib.util.find_spec("pokerbot._exact")
-_library = load_library(_found.origin if _found else None)
+_library = load_library(find_part("pokerbot._exact"))
 _kept = threading.local()
 
 
@@ -161,7 +173,6 @@ class Tree:
             raise RuntimeError("The C part of pokerbot is missing. Install a C compiler, then run "
                                "`pip install -e .` again")
         nodes, put_in, folder = [root], [(BIG_BLIND // SMALL_BLIND, 1)], [None]
-        opened = [(0, 0)]  # what each player had put in when the street began
         rows = []
         for i, node in enumerate(nodes):  # `nodes` grows on the way
             street = STREETS.index(node.street)
@@ -171,7 +182,7 @@ class Tree:
                 rows.append((kind, street, folder[i] or 0, 0, 0, 0, lost, -1, 0.0))
                 continue
             rows.append((ACTS, street, node.player, len(nodes), len(node.branches), node.start, 0,
-                         *self._rule(node, put_in[i], opened[i])))
+                         *self._rule(node, put_in[i])))
             for number, branch in enumerate(node.branches):
                 folds = node.is_fold and number == node.is_call
                 paid = list(put_in[i])
@@ -180,7 +191,6 @@ class Tree:
                 nodes.append(branch)
                 put_in.append(tuple(paid))
                 folder.append(node.player if folds else None)
-                opened.append(opened[i] if branch.street == node.street else tuple(paid))
         self.nodes = nodes
         self.rows = np.array(rows, dtype=ROW)
         before = self.rows[(self.rows["kind"] == ACTS) & (self.rows["street"] == 0)]
@@ -198,16 +208,15 @@ class Tree:
                                           np.empty(len(self.rows), dtype=np.int64))
 
     @staticmethod
-    def _rule(node, put_in, opened) -> tuple[int, float]:
+    def _rule(node, put_in) -> tuple[int, float]:
         """`rule_action` for this situation: which raise strong hands make, or -1, and how strong
         the others must be to call. The trainer's counting in small blinds makes no difference."""
         pot, level = sum(put_in), max(put_in)
         to_call = level - put_in[node.player]
         best = -1
         if node.raises:
-            target = level - opened[node.player] + pot + to_call
-            sizes = [branch.level - opened[node.player] for branch in node.raises]
-            best = min(range(len(sizes)), key=lambda i: abs(sizes[i] - target))
+            sizes = [branch.level for branch in node.raises]
+            best = min(range(len(sizes)), key=lambda i: abs(sizes[i] - (level + pot + to_call)))
             best += node.is_call + node.is_fold
         return best, CALL_MARGIN * (to_call / (pot + to_call)) if to_call else -math.inf
 
@@ -317,8 +326,11 @@ def value_flop(tree: Tree, board: Board, me: int, best_from: int, tables, reach)
             job.shares[player][street] = table.ctypes.data
             job.groups[street] = table.shape[1]
     values = np.empty((len(tree.starts), HANDS), dtype=np.float32)
-    if not _library.exact_flop(ctypes.byref(job), reach, values, tree.spots,
-                               _working_space(_library.exact_space(tree.spots))):
+    result = _library.exact_flop(ctypes.byref(job), reach, values, tree.spots,
+                                 _working_space(_library.exact_space(tree.spots)))
+    if result == TOO_SMALL:
+        raise RuntimeError("The betting tree needs more memory than was worked out for it")
+    if result == NO_GROUP:
         raise ValueError(f"{RIVER_GROUPS} has no group for a hand on {board.arrays['flop']}")
     return values
 
@@ -430,6 +442,14 @@ def _score(seats, margin: float) -> Score:
     return Score((with_button + without_button) / 2, margin * scale, with_button, without_button)
 
 
+def students_t(freedom: int) -> float:
+    """How many standard errors a 95% range reaches when the spread itself is an estimate from
+    few numbers. With x = sqrt(freedom) * tan(angle), its density is a power of the cosine."""
+    angles = np.linspace(0, math.pi / 2, 200_001)
+    area = np.cumsum(np.cos(angles) ** (freedom - 1))
+    return math.sqrt(freedom) * math.tan(np.interp(0.95 * area[-1], area, angles))
+
+
 PAIRS = HANDS * OTHER_HANDS
 DEALS = PAIRS * FLOPS_LEFT
 
@@ -472,12 +492,12 @@ def versus(strategy: TrainedStrategy, other: TrainedStrategy | str, rounds: int 
 
 
 def worst_case(strategy: TrainedStrategy, street: str, flops: int = 12, seed: int = 1,
-               workers: int = 1) -> tuple[Score, np.ndarray]:
+               workers: int = 1, report=lambda done, total: None) -> tuple[Score, np.ndarray]:
     """What an opponent wins who plays the strategy itself until `street` and perfectly after.
 
     Before the flop, a perfect opponent would fit its play to the flops in the sample. So from
     there this always takes all of them, and `flops` and `seed` do not matter. Also returns what
-    each flop adds in each seat, in small blinds a hand.
+    each flop adds in each seat, in small blinds a hand. `report` is called after each flop.
     """
     tree = Tree(strategy.root)
     shares = Shares(strategy, tree)
@@ -505,11 +525,12 @@ def worst_case(strategy: TrainedStrategy, street: str, flops: int = 12, seed: in
                           for (own, _, _), values in zip(before, both)])
             if not best_from:
                 later += average_all_suits(np.array(both))
+            report(len(parts), len(picked))
     parts = np.array(parts)
     if best_from:
         seats = [folds / PAIRS + part for (_, _, folds), part in zip(before, parts.sum(axis=0))]
         spread = parts.mean(axis=1).var(ddof=1) * flops
-        return _score(seats, 1.96 * math.sqrt(spread)), parts
+        return _score(seats, students_t(flops - 1) * math.sqrt(spread)), parts
     later /= FLOPS_LEFT
     return _score([best_before_flop(tree, me, shares, later[me]) / PAIRS for me in range(2)],
                   0.0), parts
@@ -522,6 +543,22 @@ def check_same_game(strategy: TrainedStrategy, other: TrainedStrategy) -> None:
     ours, others = ([*one._groups, one._river_groups] for one in (strategy, other))
     if not all(map(np.array_equal, ours, others)):
         raise ValueError("The two strategies have different card groups")
+
+
+def progress():
+    """A `report` that says about once a minute how long the rest will take."""
+    begin = shown = time.monotonic()
+
+    def report(done: int, total: int) -> None:
+        nonlocal shown
+        now = time.monotonic()
+        if done < total and now - shown >= 60:
+            shown = now
+            minutes = (now - begin) / done * (total - done) / 60
+            left = f"{minutes / 60:.1f} hours" if minutes > 90 else f"{minutes:.0f} minutes"
+            print(f"{done:,} of {total:,} flops done, about {left} left", file=sys.stderr)
+
+    return report
 
 
 def main():
@@ -551,7 +588,10 @@ def main():
     name = args.folder.resolve().name
     record = {"strategy": name, "seed": args.seed, "commit": commit()}
     if args.worst_case:
-        score, parts = worst_case(strategy, args.worst_case, args.flops, args.seed, args.workers)
+        if args.worst_case == STREETS[0]:
+            print("This goes through all 1,755 flops and can take hours.", file=sys.stderr)
+        score, parts = worst_case(strategy, args.worst_case, args.flops, args.seed, args.workers,
+                                  progress())
         label = f"worst-case-{args.worst_case}-{name}"
         print(f"An opponent who plays perfectly from the {args.worst_case} on wins {score}.")
     else:
