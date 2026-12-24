@@ -34,8 +34,8 @@ results of the stack sizes, also against the published strategy that was the def
 files, in `better-start-research/solving-test`.
 
 **Weak spots stay.** Looked up without solving, the attacker from the turn wins 83 ± 46 from them at 100 big
-blinds, and an opponent who is perfect from the flop on wins 106. Solving is there to stop this on the turn
-and river. On the flop it stays.
+blinds, and an opponent who is perfect from the flop on wins 106. With solving, the attacker from the turn did
+not win at 20, 50, 75 or 100 big blinds ([SOLVING.md](SOLVING.md)). Mistakes on the flop stay.
 
 ## Our long-trained strategy for 100 big blinds
 
