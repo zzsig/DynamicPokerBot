@@ -6,6 +6,9 @@
 - solving: `SearchStrategy`, which solves the hand without regard to the opponent.
 - both: `ExploitStrategy`, which solves the hand against the opponent's habits.
 
+These use the normal settings, also on a trained strategy. There, "adapting" is therefore not the bot
+that `match --adapt --trained` plays, which uses settings tuned for such strategies.
+
 Solving takes seconds, so this measures as much as possible per hand solved. In each session the
 adapting bot first learns about the opponent. It then plays on, and each time a hand reaches the
 turn with chips left to bet, every player finishes that same hand several times, with what has

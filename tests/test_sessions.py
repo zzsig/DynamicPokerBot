@@ -1,7 +1,7 @@
 import json
 import sys
 from argparse import Namespace
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from random import Random
 
@@ -713,3 +713,15 @@ def test_sessions_use_and_save_the_settings_of_the_strategy(command, tmp_path, m
     assert (kept["adapt"]["cap"], kept["adapt"]["evidence_needed"]) == (0.95, 10)
     changed = kept["candidate"][0]
     assert changed == kept["adapt"] | {"worthwhile": 100}
+    assert "exploiting" not in kept
+
+
+def test_the_settings_of_solving_against_habits_are_saved(command, tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "adapt_settings", lambda strategy: TRAINED_SETTINGS)
+    monkeypatch.setitem(sessions.PLAYERS, "exploiting", sessions.PLAYERS["adapting"])  # quicker
+    saved = tmp_path / "result.json"
+    command(calibrate, "--hands", "40", "--workers", "1")
+    command(sessions, *SHORT, "--players", "adapting", "exploiting", "--save", str(saved))
+    kept = json.loads(saved.read_text())
+    assert kept["adapt"] == asdict(TRAINED_SETTINGS)
+    assert kept["exploiting"] == asdict(AdaptSettings())
