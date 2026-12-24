@@ -15,6 +15,10 @@ LAUNCHER = Path(__file__).parents[1] / "Play Poker.command"
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs a Mac or Linux")
 
 
+# What the stand-in for Python does when the launcher asks whether the solver is there.
+SOLVER_READY = '[ "$1" = -c ] && exit 0'
+
+
 def write_command(file: Path, script: str) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(f"#!/bin/sh\n{script}\n")
@@ -28,7 +32,8 @@ def project(tmp_path):
     (folder / "pokerbot").mkdir(parents=True)
     (folder / "pokerbot" / "play.py").touch()
     shutil.copy(LAUNCHER, folder)
-    write_command(folder / ".venv/bin/python", 'echo "$@" > started; pwd -P >> started')
+    write_command(folder / ".venv/bin/python", f'''{SOLVER_READY}
+echo "$@" > started; pwd -P >> started''')
     write_command(tmp_path / "bin/curl", "exit 7")  # nothing answers
     write_command(tmp_path / "bin/open", f'echo "$@" >> "{tmp_path}/opened"')
     return folder
@@ -94,14 +99,51 @@ def test_a_copy_in_another_folder_says_to_move_it_back(project):
 
 
 def test_when_the_bot_fails_its_message_stays_on_screen(project):
-    write_command(project / ".venv/bin/python", "echo Run the setup first; exit 1")
+    write_command(project / ".venv/bin/python", f"{SOLVER_READY}\necho Run the setup first; exit 1")
     result = double_click(project)
     assert result.returncode == 1
     assert result.stdout.index("Run the setup first") < result.stdout.index("The lines above")
 
 
+def test_a_missing_solver_is_built_before_the_start(project):
+    write_command(project / ".venv/bin/python", """
+echo "$@" >> asked
+[ "$1" = -c ] && { [ -e built ]; exit; }
+[ "$2" = pip ] && touch built
+exit 0""")
+    result = double_click(project)
+    asked = (project / "asked").read_text().splitlines()
+    assert result.returncode == 0 and "Finishing an update" in result.stdout
+    assert [line.split()[:2] for line in asked] == [
+        ["-c", "from"], ["-m", "pip"], ["-c", "from"], ["-m", "pokerbot.play"]]
+    assert asked[1].endswith("-e .")
+
+
+def test_without_a_compiler_it_says_how_to_get_one(project):
+    write_command(project / ".venv/bin/python", 'echo "$@" >> asked; [ "$1" != -c ]')
+    result = double_click(project)
+    assert result.returncode == 1 and "xcode-select --install" in result.stdout
+    assert "pokerbot.play" not in (project / "asked").read_text()
+
+
+def test_an_update_that_fails_stops_with_its_message(project):
+    write_command(project / ".venv/bin/python", "echo no internet; exit 1")
+    result = double_click(project)
+    assert result.returncode == 1 and "The update did not finish" in result.stdout
+    assert result.stdout.index("no internet") < result.stdout.index("The update did not finish")
+
+
+def test_the_real_check_for_the_solver(monkeypatch):
+    (check,) = {line.split('"')[1] for line in LAUNCHER.read_text().splitlines()
+                if '-c "' in line}
+    exec(check)
+    monkeypatch.setattr("pokerbot.solver._library", None)
+    with pytest.raises(RuntimeError):
+        exec(check)
+
+
 def test_the_window_waits_until_return_is_pressed(project):
-    write_command(project / ".venv/bin/python", "exit 1")
+    write_command(project / ".venv/bin/python", f"{SOLVER_READY}\nexit 1")
     process = start(project)
     while "Press Return" not in process.stdout.readline():
         assert process.poll() is None

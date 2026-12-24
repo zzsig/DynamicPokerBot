@@ -7,7 +7,35 @@ removed, so repeating their runs needs commit 52d04b4. And all-ins with one or t
 now averaged over every possible board instead of 500 random ones, which moves results for the same
 seed by a little, but not on average.
 
-## Verdict
+## Our own strategy, the default since 24 December 2026
+
+The bot now plays a strategy that we trained ourselves (11.7 billion deals) and works out the turn and
+river while playing. The parts of this file below are about the published strategy, which was the default
+before and which `--published` still plays.
+
+**The change is mostly about safety.** Looked up without solving, ours is about as good as the published
+one head to head, and much harder to attack. With solving, the attacker from the turn on found no way to
+win at all ([SOLVING.md](SOLVING.md)).
+
+| Measured without solving, bb/100 | Ours | Published |
+| --- | --- | --- |
+| Head to head, 100 bb each, two runs | +4.2 ± 3.8 and +3.2 ± 2.7 | |
+| Head to head, 75 bb each | -2.0 ± 7.9 | |
+| Head to head, 50 bb each | -3.4 ± 6.1 | |
+| Head to head, 20 bb each | -0.5 ± 3.0 | |
+| Attacker from the turn wins | 52.6 ± 22.6 | 309.1 ± 24.1 |
+| Attacker from the turn wins, shared sizes | 101.9 ± 37.6 | 371.1 ± 62 |
+| Attacker from before the flop wins | 12.1 ± 15.7 | 49.5 ± 20.0 |
+
+Ours beat all 12 scripted opponents, where the published one lost to three. It won 95 more from
+`calls-too-much` but 153 less from `random` and 109 less from `maniac`, and on average no more than the
+published one (-1.1 ± 3.4). Winning more from weak players is the job of the adapting part.
+
+The runs at 100 big blinds used seeds 2026, 2027 and 3101, and are kept with the project's files in
+`slumbot-run2`. The ones with shorter stacks used seed 2037, 80,000 hands each, on commit 14c2f7e, and are
+in `default-strategy/short-stacks`.
+
+## Verdict on the published strategy
 
 **The bot plays correctly, but it is not close to unbeatable.** The default version (`keep`) missed its
 pass mark: over 100,000 hands each, it beat 7 of 12 scripted opponents, lost to 3 and was too close to
