@@ -212,6 +212,8 @@ def test_watching_the_adapting_bot(run, habits):
     output = run("watch", "--adapt", "--hands", "30", "--opponent", "always-calls")
     trust = [line.split()[-1] for line in output.splitlines() if "trust in what it" in line]
     assert len(trust) == 30 and trust[-1] != "0%" and len(set(trust)) > 3
+    looks = [line for line in output.splitlines() if "Opponent looks like a player who" in line]
+    assert len(looks) == 30 and "who calls too much" in looks[-1]
     assert "trust" not in run("watch", "--hands", "1")
 
 

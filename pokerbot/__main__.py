@@ -179,6 +179,8 @@ def watch(args):
         if args.adapt:
             bot.hand_over(record_hand(hand, 0))
             print(f"  Bot's trust in what it has learned: {bot.model.trust:.0%}")
+            likeliest, chance = next(iter(bot.model.models["types"].likely().items()))
+            print(f"  Opponent looks like a player who {likeliest} ({chance:.0%} likely)")
 
 
 def main():
