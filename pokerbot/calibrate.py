@@ -16,7 +16,6 @@ from random import Random
 import numpy as np
 
 from pokerbot import baseline
-from pokerbot.adaptive import TRAINED_SETTINGS, AdaptSettings
 from pokerbot.cli import add_strategy_options, make_strategy, strategy_label
 from pokerbot.match import run_parallel
 from pokerbot.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
@@ -84,11 +83,6 @@ def stored(strategy):
     while isinstance(strategy, (AnyStack, SearchStrategy)):
         strategy = strategy.base
     return strategy
-
-
-def adapt_settings(strategy) -> AdaptSettings:
-    """The settings that were tuned for this strategy."""
-    return TRAINED_SETTINGS if isinstance(stored(strategy), TrainedStrategy) else AdaptSettings()
 
 
 def prior_path(label: str = "nearest") -> Path:

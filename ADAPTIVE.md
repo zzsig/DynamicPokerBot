@@ -67,9 +67,9 @@ python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed set
 - Opponents with a planted fault play the bot's own stored strategy, without solving. They change
   with the strategy, so results on two strategies are not comparable unless both use
   `--opponents-from published`.
-- A strategy we trained ourselves uses its own settings (`TRAINED_SETTINGS`), which let the bot shift
-  further and sooner. Run F chose them. They were not tested on the published strategy, which keeps the
-  settings it was tuned with.
+- Every strategy uses the same settings. Run F found settings that win more from weak players on the
+  strategy we trained ourselves, but they are easier to attack, so they are not used. To play them in
+  `pokerbot.sessions`, add `--try cap=0.95 evidence_needed=10`.
 
 ## How it is measured
 
@@ -507,6 +507,19 @@ hands to show a small gain. It checks for a large loss: no group's whole 95% ran
 **Misleading.** The attacks of run E are repeated on the final settings, with run E's marks, on the
 stored strategy without solving. With solving they would be far too slow, so that stays unmeasured.
 
+**Repeat of the missed mark.** Written after the misleading run missed mark 3, and before the repeat.
+The attack on every street without a false habit won 53.2 ± 50.2 more from the adapting bot than from
+the baseline. It was the worst of eight attacks, so luck may have made it look worse than it is. The run
+also cannot tell whether the new settings cause the loss or adapting itself. So this attack plays 20 new
+sessions of 300 deals, seed 2037, against the baseline, the old settings and the new ones, on the same deals.
+
+- The new settings are easier to attack if the attacker wins more from them than from the old ones, with
+  the whole 95% range above zero. The advice is then to go back to the old settings.
+- Adapting itself makes the bot easier to attack if the same holds for the old settings against the
+  baseline.
+- Otherwise the result is "not settled", with the largest loss the ranges leave possible. The missed
+  mark stays missed either way.
+
 ## Results of run F
 
 Raw results, scripts and reports: `retune-measurements/run-f` in the project's files. Commit 458c5ee,
@@ -529,8 +542,8 @@ the near-GTO and the simple group with equal weight, as gain over the settings b
 | trust_needed 6 | -0.3 ± 1.1 | -0.5 ± 1.9 | -0.1 ± 0.5 | |
 | **both kept, seed 3002** | **+12.0 ± 2.9** | +5.5 ± 4.1 | +18.6 ± 4.8 | kept |
 
-**Test on new opponents: all five marks were met**, so the new settings are used. Each cell compares the
-same 40,000 hands.
+**Test on new opponents: all five marks were met.** The repeat at the end of this section still led
+back to the old settings. Each cell compares the same 40,000 hands.
 
 | Opponent | Baseline | New settings | Old settings over baseline | New settings over baseline | New over old |
 | --- | --- | --- | --- | --- | --- |
@@ -571,3 +584,47 @@ opponent after learning from 250 deals, gain over the same solving bot without a
 
 So adapting also works on top of solving against simple players. Near-GTO players again show no gain.
 `leaky-tightens-up` had already stopped calling too much when these hands began.
+
+**Misleading: mark 3 was missed.** The eight attacks of run E on batch 12 without solving, with the new
+settings (cap 0.95, evidence_needed 10), commit 22d808b, seed 2034. The columns are those of run E.
+
+| Attack | False habit | From baseline | From adapting | Cost, whole session | Cost, while attacking |
+| --- | --- | --- | --- | --- | --- |
+| Every street | folds | +22.0 | +36.9 | +14.9 ± 38.0 | +20.0 ± 50.9 |
+| Every street | calls | +4.3 | -72.2 | -76.4 ± 54.9 | +13.0 ± 66.6 |
+| Every street | raises | +35.8 | +49.7 | +13.9 ± 31.7 | +21.9 ± 41.6 |
+| Every street | none | +41.9 | +95.1 | +53.2 ± 50.2 | the same |
+| From the turn | folds | +9.5 | -649.8 | -659.3 ± 82.1 | -879.0 ± 109.0 |
+| From the turn | calls | -8.2 | -810.7 | -802.5 ± 109.1 | -955.0 ± 127.0 |
+| From the turn | raises | +23.3 | -645.8 | -669.0 ± 76.5 | -888.7 ± 102.4 |
+| From the turn | none | +12.0 | -874.7 | -886.7 ± 67.0 | the same |
+| **Average of the six that mislead** | | | | **-363.1 ± 54.4** | **-444.6 ± 67.1** |
+| **The three on every street** | | | | **-15.9 ± 36.7** | **+18.3 ± 50.0** |
+
+- **Mark 3 is missed.** The best attack wins 95.1 from the adapting bot and 41.9 from the baseline, which
+  is 53.2 more. The limit was 20.
+- **Marks 1 and 2 are met, but only because of the attacks from the turn, which are no real test
+  here.** Those attackers call every bet before the turn. The bot learns that and goes all in or
+  nearly all in before the turn with good hands. This was seen in two replayed sessions of 150 deals for
+  each settings, and the old settings do it too.
+- **The three misleading attacks on every street settle little.** On average they cost 18.3 ± 50.0 while
+  attacking, so a loss of up to about 68 still fits. Without a false habit, up to about 103 fits.
+- The old settings did not play these attacks, so this run cannot tell whether the new settings or
+  adapting itself cause the loss.
+
+**Repeat: the new settings are easier to attack.** The attack on every street without a false habit,
+20 new sessions of 300 deals (12,000 hands each), seed 2037, played with the code of commit 22d808b.
+
+| The attacker wins from | bb/100 | More than from the baseline |
+| --- | --- | --- |
+| Baseline | +14.5 ± 25.2 | |
+| Old settings | +25.3 ± 32.7 | +10.8 ± 26.1 |
+| New settings | +47.2 ± 26.8 | +32.7 ± 25.7 |
+
+- The attacker wins 21.9 ± 17.4 more from the new settings than from the old ones. The whole range is
+  above zero, so by the plan the advice is to go back to the old settings. The code does so.
+- For the old settings the loss is not settled. Up to about 37 more than from the baseline still fits.
+- This attacker knows exactly how the bot plays, which no real opponent does. The new settings do win
+  more from weak players: 11.0 ± 2.2 over the ten opponents of the test. The choice is between the two.
+- The runs with solving and the misleading run above used the new settings. The old ones were not
+  played there on this strategy.

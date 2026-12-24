@@ -29,7 +29,7 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import adapt_settings, load_prior, stored
+from pokerbot.calibrate import load_prior, stored
 from pokerbot.cards import DECK
 from pokerbot.cli import (
     add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
@@ -43,9 +43,6 @@ from pokerbot.public import HandRecord
 from pokerbot.strategy import GtoStrategy
 from pokerbot.table import Hand
 
-# What "exploiting" was measured with. Those tuned for a trained strategy were not tested with it.
-EXPLOITING = AdaptSettings()
-
 # Each entry makes a new player from the `Setup`.
 PLAYERS = {
     "baseline": lambda s: GtoBot(s.strategy),
@@ -54,8 +51,7 @@ PLAYERS = {
                                            learning=False),
     "candidate": lambda s: AdaptiveBot.fresh(s.strategy, s.prior, *s.candidate),
     # Solves the turn and river against the opponent's habits. This takes seconds per hand.
-    "exploiting": lambda s: ExploitingBot.fresh(stored(s.strategy), s.prior, EXPLOITING,
-                                                s.learning),
+    "exploiting": lambda s: ExploitingBot.fresh(stored(s.strategy), s.prior, s.adapt, s.learning),
 }
 ON_REQUEST = ("candidate", "exploiting")  # not played unless asked for
 
@@ -371,7 +367,7 @@ def main():
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
-    adapt = adapt_settings(strategy)
+    adapt = AdaptSettings()
     candidate = changed_settings(args.changes, adapt) if args.changes else None
     setup = Setup(strategy, load_prior(strategy, strategy_label(args, solve=False)),
                   hands=args.hands, seed=args.seed, adapt=adapt, candidate=candidate,
@@ -383,8 +379,6 @@ def main():
     print(report(results))
     if args.save:
         details = {"candidate": [asdict(part) for part in candidate]} if candidate else {}
-        if "exploiting" in players:
-            details["exploiting"] = asdict(EXPLOITING)  # may differ from the others' "adapt"
         save(args.save, setup, results, **strategy_details(args),
              opponents_from=args.opponents_from, **details)
 

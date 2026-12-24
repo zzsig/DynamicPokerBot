@@ -116,3 +116,35 @@ that needs solving took about 2.7 seconds in the middle case and 4.3
 at most, and a river decision under 0.1 seconds. An unknown bet on the turn needs a second solution,
 so it takes about twice as long. The process used about 60 to 90 MB of its own memory, plus the
 stored strategy, which the system can drop from memory when it needs space. Not yet timed on a Mac.
+
+## The final trained strategy
+
+The strategies above were the published one and our short trial. The longer training run (11.7 billion
+deals) became easier to attack from the turn on as it trained, so solving was tested on it as well. The
+plan was written before these runs, on the new seed 2035. The code was commit e3a16c4 and none of the
+solver's settings were changed. The plan, script and raw results are with the project's files, in
+`solving-measurements/final-strategy`.
+
+What the attacker wins, in big blinds per 100 hands (lower is better for the bot):
+
+| Attacker | Hands | Without solving | With solving | Change |
+| --- | --- | --- | --- | --- |
+| From the turn, own sizes | 8,000 | +59.4 ± 35.6 | -110.8 ± 33.7 | **-170.1 ± 34.5** |
+| From the turn, shared sizes | 2,400 | +99.9 ± 67.0 | -99.4 ± 63.0 | **-199.3 ± 71.1** |
+| From before the flop, own sizes | 20,000 | +9.1 ± 15.8 | -16.1 ± 16.3 | **-25.2 ± 10.4** |
+| From before the flop, shared sizes | 4,000 | +100.9 ± 40.6 | +38.0 ± 41.7 | **-62.9 ± 29.7** |
+
+With the solver's sizes, the attacker from the turn wins +45.7 ± 36.0 without solving, so its own sizes
+are the stronger attack.
+
+The two rows from before the flop should not be compared with each other: the 4,000 hands with shared
+sizes were lucky deals for the attacker. On those same hands its own sizes win +50.1 ± 33.0 without
+solving. With solving, the attacker with shared sizes may still win there.
+
+Head to head, over 20,000 hands each, solving gains +7.6 ± 7.2 against the same strategy without it, and
++6.9 ± 10.6 against the published strategy, which is too close to zero to tell. The
+first only just clears zero, and its opponent plays exactly as the solver assumes, which flatters solving
+a little.
+
+By the rule of the plan, solving is an improvement here too. From the turn on, these attackers found no
+way to win against solving, but a better one still might. The most room left is before the turn.

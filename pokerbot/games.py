@@ -14,9 +14,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from random import Random
 
-from pokerbot.adaptive import AdaptiveBot
+from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import adapt_settings, load_prior
+from pokerbot.calibrate import load_prior
 from pokerbot.cards import DECK
 from pokerbot.cli import (
     add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
@@ -111,12 +111,12 @@ def main():
     def make_bot():
         if not args.adapt:
             return GtoBot(strategy)
-        return AdaptiveBot.fresh(strategy, prior, adapt_settings(strategy))
+        return AdaptiveBot.fresh(strategy, prior)
 
     record = {"seed": args.seed, "stacks": args.stacks, **strategy_details(args),
               "adapt": args.adapt, "commit": commit(), "opponents": {}}
     if args.adapt:
-        record["adapt_settings"] = asdict(adapt_settings(strategy))
+        record["adapt_settings"] = asdict(AdaptSettings())
     print(f"An equally good player would win {chips[0] / sum(chips):.0%} of the games.")
     for name in [*OPPONENTS, "itself"] if args.opponent == "all" else [args.opponent]:
         def make_opponent():

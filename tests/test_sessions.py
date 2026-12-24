@@ -1,7 +1,7 @@
 import json
 import sys
 from argparse import Namespace
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 from random import Random
 
@@ -10,7 +10,7 @@ import pytest
 
 from conftest import StubStrategy
 from pokerbot import calibrate, cli, sessions
-from pokerbot.adaptive import TRAINED_SETTINGS, AdaptiveBot, AdaptSettings
+from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.opponent_model import LearningSettings, OpponentModel, Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.practice import (
@@ -401,16 +401,8 @@ def test_bad_candidate_settings(change, message):
 
 
 def test_changes_start_from_the_settings_given():
-    adapt, _ = changed_settings(["worthwhile=100"], TRAINED_SETTINGS)
-    assert adapt == replace(TRAINED_SETTINGS, worthwhile=100)
-
-
-def test_each_kind_of_strategy_has_its_settings(stub_strategy, monkeypatch):
-    assert calibrate.adapt_settings(stub_strategy) == AdaptSettings()
-    monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
-    monkeypatch.setattr(StubStrategy, "folder", "ours", raising=False)
-    for strategy in (stub_strategy, SearchStrategy(stub_strategy)):
-        assert calibrate.adapt_settings(strategy) == TRAINED_SETTINGS
+    adapt, _ = changed_settings(["worthwhile=100"], AdaptSettings(cap=0.5))
+    assert adapt == AdaptSettings(cap=0.5, worthwhile=100)
 
 
 def test_the_candidate_differs_only_in_its_settings(setup):
@@ -504,6 +496,7 @@ def command(monkeypatch, capsys, tmp_path):
     return run
 
 
+PUBLISHED = ["--gaps", "nearest"]  # named, so that these tests don't depend on the default
 SHORT = ["--opponent", "leaky-folds", "--sessions", "2", "--hands", "4", "--workers", "1"]
 
 
@@ -534,8 +527,8 @@ def test_bad_options_are_refused_before_loading(command, capsys, args, message):
 
 
 def test_the_candidate_only_plays_when_asked(command):
-    command(calibrate, "--hands", "40", "--workers", "1")
-    assert "candidate" not in command(sessions, *SHORT)
+    command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
+    assert "candidate" not in command(sessions, *SHORT, *PUBLISHED)
 
 
 def test_calibrating_cannot_solve(command, capsys):
@@ -640,9 +633,10 @@ def test_learning_first_uses_other_cards_on_each_side_and_spares_fixed_models(
 
 
 def test_learn_first_option(command, tmp_path, capsys):
-    command(calibrate, "--hands", "40", "--workers", "1")
+    command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
     saved = tmp_path / "result.json"
-    command(sessions, *SHORT, "--players", "adapting", "--learn-first", "6", "--save", str(saved))
+    command(sessions, *SHORT, *PUBLISHED, "--players", "adapting", "--learn-first", "6",
+            "--save", str(saved))
     assert json.loads(saved.read_text())["learn_first"] == 6
     with pytest.raises(SystemExit):
         command(sessions, *SHORT, "--learn-first", "-1")
@@ -652,9 +646,10 @@ def test_learn_first_option(command, tmp_path, capsys):
 def test_solving_sessions_load_the_stored_habits(command, tmp_path, monkeypatch):
     quick = SearchSettings(turn_rounds=1, turn_cards=1, river_rounds=1)
     monkeypatch.setattr(cli, "SearchStrategy", lambda base: SearchStrategy(base, quick))
-    command(calibrate, "--hands", "40", "--workers", "1")
+    command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
     saved = tmp_path / "result.json"
-    command(sessions, *SHORT, "--players", "adapting", "--solve", "--save", str(saved))
+    command(sessions, *SHORT, *PUBLISHED, "--players", "adapting", "--solve",
+            "--save", str(saved))
     assert json.loads(saved.read_text())["solve"]
 
 
@@ -667,16 +662,9 @@ def test_calibrating_a_trained_strategy_refuses_gaps(command, capsys):
 def test_the_current_folder_has_a_name_too(tmp_path, monkeypatch):
     (tmp_path / "ours").mkdir()
     monkeypatch.chdir(tmp_path / "ours")
-    args = Namespace(trained=Path("."), gaps="nearest", solve=True)
+    args = Namespace(trained=Path("."), gaps=None, solve=True)
     assert cli.strategy_label(args) == "trained-ours-solve"
     assert cli.strategy_label(args, solve=False) == "trained-ours"
-
-
-def test_solving_against_habits_keeps_the_settings_it_was_measured_with(stub_strategy):
-    setup = Setup(stub_strategy, make_prior(), adapt=TRAINED_SETTINGS)
-    bot = sessions.PLAYERS["exploiting"](setup)
-    assert bot.settings == bot.solver.reading.settings == AdaptSettings()
-    assert sessions.PLAYERS["adapting"](setup).settings == TRAINED_SETTINGS
 
 
 def test_slow_players_only_play_when_asked_for(stub_strategy, monkeypatch):
@@ -700,31 +688,17 @@ def test_slow_players_only_play_when_asked_for(stub_strategy, monkeypatch):
     assert chosen == [["baseline", "adapting", "average-model"], ["adapting", "exploiting"]]
 
 
-def test_sessions_use_and_save_the_settings_of_the_strategy(command, tmp_path, monkeypatch):
-    monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
-    monkeypatch.setattr(StubStrategy, "folder", "ours", raising=False)
-    command(calibrate, "--hands", "40", "--workers", "1")
+def test_sessions_use_and_save_the_settings(command, tmp_path, monkeypatch):
+    command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
     saved = tmp_path / "result.json"
     setups = []
     real = sessions.compare
     monkeypatch.setattr(sessions, "compare",
                         lambda setup, *args: setups.append(setup) or real(setup, *args))
-    command(sessions, *SHORT, "--players", "adapting", "--try", "worthwhile=100",
+    command(sessions, *SHORT, *PUBLISHED, "--players", "adapting", "--try", "worthwhile=100",
             "--save", str(saved))
-    assert setups[0].adapt == TRAINED_SETTINGS
+    assert setups[0].adapt == AdaptSettings()
     kept = json.loads(saved.read_text())
-    assert (kept["adapt"]["cap"], kept["adapt"]["evidence_needed"]) == (0.95, 10)
+    assert (kept["adapt"]["cap"], kept["adapt"]["evidence_needed"]) == (0.8, 20)
     changed = kept["candidate"][0]
     assert changed == kept["adapt"] | {"worthwhile": 100}
-    assert "exploiting" not in kept
-
-
-def test_the_settings_of_solving_against_habits_are_saved(command, tmp_path, monkeypatch):
-    monkeypatch.setattr(sessions, "adapt_settings", lambda strategy: TRAINED_SETTINGS)
-    monkeypatch.setitem(sessions.PLAYERS, "exploiting", sessions.PLAYERS["adapting"])  # quicker
-    saved = tmp_path / "result.json"
-    command(calibrate, "--hands", "40", "--workers", "1")
-    command(sessions, *SHORT, "--players", "adapting", "exploiting", "--save", str(saved))
-    kept = json.loads(saved.read_text())
-    assert kept["adapt"] == asdict(TRAINED_SETTINGS)
-    assert kept["exploiting"] == asdict(AdaptSettings())
