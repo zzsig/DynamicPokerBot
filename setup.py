@@ -1,0 +1,16 @@
+"""Builds the parts written in C. Everything else about the package is in pyproject.toml."""
+
+import platform
+
+from setuptools import Extension, setup
+
+FLAGS = ["-O3", "-std=c11", "-Wall"]
+if platform.machine() in ("x86_64", "AMD64"):
+    # The files are built on the computer that runs them, so they may use everything the processor
+    # has. Other processors, such as Apple's, need no flag for this.
+    FLAGS.append("-march=native")
+
+setup(ext_modules=[Extension("pokerbot._exact", ["pokerbot/_exact.c"],
+                             depends=["pokerbot/_hand_value.h"],
+                             extra_compile_args=FLAGS,
+                             optional=True)])  # without a compiler, the rest still works

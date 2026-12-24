@@ -8,6 +8,7 @@ it play the fixed strategy unless you add `--adapt`.
 ## Set up
 
 You need Python 3.11 or newer, about 10 GB of free disk space and 3 GB of free memory.
+Exact scoring also needs a C compiler. Everything else works without one.
 
 ```sh
 python -m venv .venv
@@ -105,6 +106,19 @@ python -m pokerbot.trained FOLDER
 python -m pokerbot match --trained FOLDER
 ```
 
+A trained strategy can also be scored without playing hands, which is far quicker and leaves out the
+luck of the cards. The first line below gives what it wins against another one with the same bet
+sizes, the second what a perfect opponent wins from the turn on:
+
+```sh
+python -m pokerbot.exact FOLDER --against OTHER_FOLDER
+python -m pokerbot.exact FOLDER --worst-case turn
+```
+
+This cannot score the adapting bot, because its play changes, or a player with other bet sizes. Its
+C part is built by `pip install`. If there was no compiler then, install one (on a Mac,
+`xcode-select --install`) and run `pip install -e .` again.
+
 `--help` after any command lists its options. The same `--seed` always gives the same result.
 
 ## The game
@@ -120,6 +134,7 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | `pokerbot/strategy.py` | Turns a `View` into a probability for each action. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
 | `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
+| `pokerbot/exact.py`, `_exact.c` | Scores a trained strategy over all starting hands at once, without playing. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |

@@ -18,6 +18,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[test]"
+      # Users can do without the C part, but then its tests would be skipped.
+      - run: python -c "from pokerbot import exact; assert exact._library"
       # The tests need the original project's code, but not its 4.6 GB strategy.
       - run: python -m pokerbot.baseline --code-only
       - run: python -m pytest -rs
@@ -30,4 +32,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[test]"
-      - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py
+      - run: python -c "from pokerbot import exact; assert exact._library"
+      - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py tests/test_exact.py
