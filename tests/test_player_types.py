@@ -10,7 +10,7 @@ from pokerbot.player_types import (
     BET, BET_AGAIN, BLIND, FREE, KEEPS_ON, LEADS, LIMPED, NEAR_BASELINE, ODD_ONE, RAISED, RERAISED,
     SAMPLES, SPOTS, STABS, STEPS, TYPES, PlayerTypes, player_types, spot_of)
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, price, walk
-from pokerbot.table import Hand, PlayerActed
+from pokerbot.table import STREETS, Hand, PlayerActed
 from test_opponent_model import make_prior
 
 
@@ -91,6 +91,21 @@ def test_a_higher_price_never_makes_a_type_fold_less():
     types = PlayerTypes(make_prior())
     cheap, dear = (types.rules("river bet medium", cost)[FOLD_] for cost in (0.15, 0.4))
     assert (dear >= cheap - 1e-6).all() and dear.mean() > cheap.mean() + 0.02
+
+
+def test_the_types_need_better_hands_on_later_streets():
+    flop, turn, river = (list(average(f"{street} bet medium"))[0] for street in STREETS[1:])
+    # That is on average, before anything is known about them. A single player need not.
+    assert all(flop[name] < turn[name] < river[name] for name in TYPES)
+
+
+def test_people_sometimes_fold_great_hands_and_call_with_nothing():
+    types = PlayerTypes(make_prior())
+    folds, _, raises = types.rules("flop bet medium", 0.3)
+    folds = (folds / (1 - raises)).mean(axis=1)  # among the hands that do not raise
+    for name, row in zip(TYPES, folds):
+        assert 0.04 < row[-1] < 0.12, name
+        assert 0.85 < row[0] < 0.96 or name in ("calls too much", ODD_ONE), name
 
 
 def test_half_of_the_players_near_the_baseline_have_no_leak():

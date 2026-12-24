@@ -418,6 +418,12 @@ def test_the_type_model_starts_with_no_opinion_and_no_trust():
     assert sum(likely.values()) == pytest.approx(1) and set(likely) == {*TYPES, NEAR_BASELINE}
 
 
+def test_the_types_have_a_head_start_on_the_other_models():
+    model = OpponentModel(make_prior())
+    lead = LearningSettings().type_head_start
+    assert lead > 0 and model.gains == {"types": lead, "habits": 0, "strength": 0}
+
+
 def test_a_type_says_something_about_spots_not_seen_yet():
     """After folds before the flop, the bot expects more folds on the river too."""
     prior = make_prior()
@@ -463,6 +469,64 @@ def test_answers_are_the_hands_times_the_chances():
         assert answers.min() >= 0 and answers.sum(axis=1) == pytest.approx(reader.weights)
         assert answers.sum() == pytest.approx(1)
         assert answers[combo_index(("As", "2h"))].sum() == 0  # the bot holds that ace
+
+
+def test_each_type_answers_with_the_hands_that_it_would_hold():
+    """The answers are those of a reader for each type alone, weighed by the types' chances."""
+    model = learned(OfType("bets and bluffs too much", 2), 3).models["types"]
+    hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
+    for action in [Action("raise", 300), CALL, CHECK, Action("raise", 400)]:
+        hand.act(action)
+    history = hand.history
+    state = PublicState(1)
+    for event in history:
+        state.apply(event)
+    raised, table = state.after_raise(0, 1200), board_table(state.board)
+    whole = model.read(history, 1, 0, ("As", "Ah"))
+    expected = np.zeros((len(COMBOS), 3))
+    for row, chance in enumerate(model.shares):
+        alone = copy.deepcopy(model)
+        alone._logs = np.where(np.arange(len(model.shares)) == row, 0.0, -np.inf)
+        fits = whole._joint[row].sum()  # how well this type explains the hand so far
+        expected += chance * fits * alone.read(history, 1, 0, ("As", "Ah")).answers(raised, table)
+    answers = whole.answers(raised, table)
+    assert answers == pytest.approx(expected)
+    same_hands = whole.weights[:, None] * model.chances(raised, 1, whole.weights, table)
+    assert abs(answers - same_hands).sum() > 0.01
+
+
+def test_each_type_keeps_its_hands_from_before_every_decision():
+    model = learned(OfType("folds too much", 1), 3).models["types"]
+    record = next(record for record in hands_against(Fixed(0.0, 0.3), 50)
+                  if len(record.history) > 9)
+    hand = record.button, record.seat, record.hole
+    before, reader = [], model.read((), *hand)
+    for count, event in enumerate(record.history):
+        if not isinstance(event, BoardDealt) and event.seat != record.seat:
+            before.append(reader._rows())
+        reader.read(record.history[:count + 1])
+    assert len(before) == len(reader.by_type) == len(reader.decisions) > 2
+    assert all(kept == pytest.approx(rows) for kept, rows in zip(reader.by_type, before))
+
+
+def test_what_a_type_expects_changes_with_every_hand():
+    model = TypeModel(make_prior())
+    state, table = PublicState(1).after_raise(1, 300), board_table(())
+    everyone = np.tile(EVEN, (len(model.shares), 1))
+    expected = [model.by_type(state, 0, everyone, table)]
+    for record in hands_against(Fixed(0.9, 0.0), 12):
+        model.learn(record, None)
+        expected.append(model.by_type(state, 0, everyone, table))
+    folds = [chances[:, :, 0].mean(axis=1) for chances in expected]
+    assert (folds[-1] > folds[0] + 0.01).all()
+
+
+def test_a_leak_of_a_player_near_the_baseline_is_learned():
+    prior = make_prior()
+    model = learned(Fixed(0.75, 0.0), 40).models["types"]
+    assert model.near_rates("preflop bet large")[0] > prior.rates("preflop bet large")[0] + 0.15
+    assert TypeModel(prior).near_rates("preflop bet large")[0] == pytest.approx(
+        prior.rates("preflop bet large")[0], abs=0.05)
 
 
 def test_the_chance_of_each_type_follows_bayes():
