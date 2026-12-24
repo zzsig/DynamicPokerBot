@@ -183,7 +183,7 @@ def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_p
     code, copy = Path(weak.__file__).read_text(), tmp_path / "weak.py"
     monkeypatch.setattr(weak, "__file__", str(copy))
     for text, same in ((code + "\n# a comment\n", True), (code.replace("  # ", "  # So: "), True),
-                       (code.replace("traps=0.75", "traps=0.76"), False)):
+                       (code.replace("traps=0.18", "traps=0.19"), False)):
         assert text != code
         copy.write_text(text)
         assert (score.people_version("practice") == before) == same

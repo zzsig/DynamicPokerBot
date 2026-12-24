@@ -21,7 +21,7 @@ def test_the_same_name_is_the_same_person():
 
 def test_no_player_is_in_both_sets():
     everyone = [*PRACTICE.values(), *FINAL.values()]
-    assert len({kind.habits for kind in everyone}) == len(everyone) == 16
+    assert len({kind.habits for kind in everyone}) == len(everyone) == 17
     assert all(name == f"final-{number}" for number, name in enumerate(FINAL, 9))
 
 
