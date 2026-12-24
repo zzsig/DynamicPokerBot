@@ -102,7 +102,9 @@ def test_depths_add_up():
 
 
 @pytest.fixture
-def run(monkeypatch, capsys):
+def run(monkeypatch, tmp_path, capsys):
+    # Without this, the real strategy would be played where it has been downloaded.
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path / "data"))
     monkeypatch.setattr(cli, "TrainedStrategy", lambda folder: StubStrategy())
     monkeypatch.setattr(cli.download, "is_ready", lambda: True)
     monkeypatch.setattr(games, "load_prior", lambda strategy, path: make_prior())
