@@ -298,7 +298,8 @@ def test_shorter_stacks(run, tmp_path):
 
 @pytest.mark.parametrize("options", [["--stack", "0"], ["--stack", "101"],
                                      ["--stack", "50", "--adapt"],
-                                     ["--stack", "50", "--solve"]])
+                                     ["--stack", "50", "--solve"],
+                                     ["--stack", "50", "--solve", "flop"]])
 def test_stacks_that_cannot_be_measured_are_refused(run, options):
     for command in ("match", "attack"):
         with pytest.raises(SystemExit):

@@ -145,8 +145,9 @@ and the bot has no strategy for more than 100.
 
 The strategy was made for exactly 100 big blinds each. With less at stake the bot goes all in or folds
 when stacks are very short, and otherwise fits its usual play to the smaller stack. That is a stopgap:
-`MEASUREMENTS.md` says how good it is. The commands for measuring the bot start every hand with 100 big
-blinds unless you add `--stack`.
+`MEASUREMENTS.md` says how good it is. Strategies trained for each stack size do better. Give their folder
+to `--trained` to play them. This project does not include them yet. The commands for measuring the bot
+start every hand with 100 big blinds unless you add `--stack`.
 
 ## How it works
 
@@ -162,6 +163,7 @@ blinds unless you add `--stack`.
 | `pokerbot/games.py` | Plays whole games, in which chips carry over. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
 | `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
+| `pokerbot/depths.py` | Plays strategies trained for other stack sizes, each hand with the nearest size. |
 | `pokerbot/exact.py`, `_exact.c` | Scores a trained strategy over all starting hands at once, without playing. |
 | `pokerbot/train.py`, `_train.c` | Trains such a strategy, with slumbot2019's rules and files. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
