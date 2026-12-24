@@ -26,6 +26,8 @@ class AdaptSettings:
     # read is compared with, were measured at full stacks. So those hands are neither learned from
     # nor adapted to.
     smallest_stack: int = 50 * BIG_BLIND
+    # A cap of 0.95 and evidence_needed 10 won more from weak players on the strategy we trained, but
+    # were easier to attack for someone who knows the bot (run F in ADAPTIVE.md).
     cap: float = 0.8  # the most probability that may ever move away from the baseline
     evidence_needed: float = 20.0  # decisions seen for half of the cap
     worthwhile: float = 2 * BIG_BLIND  # expected gain, in chips, for half of the move
@@ -33,11 +35,6 @@ class AdaptSettings:
     rarely: float = 0.05
     # Before the river, a hand that is behind when called loses this much more than its share.
     behind_costs: float = 1.5
-
-
-# Chosen for the strategy we trained ourselves (run F in ADAPTIVE.md). They have not been tested on
-# the published one, which keeps the settings above.
-TRAINED_SETTINGS = AdaptSettings(cap=0.95, evidence_needed=10.0)
 
 
 @dataclass(frozen=True, slots=True)

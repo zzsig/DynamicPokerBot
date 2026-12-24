@@ -29,7 +29,7 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import adapt_settings, load_prior, stored
+from pokerbot.calibrate import load_prior, stored
 from pokerbot.cards import DECK
 from pokerbot.cli import (
     add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
@@ -362,7 +362,7 @@ def main():
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
-    adapt = adapt_settings(strategy)
+    adapt = AdaptSettings()
     candidate = changed_settings(args.changes, adapt) if args.changes else None
     setup = Setup(strategy, load_prior(strategy, strategy_label(args, solve=False)),
                   hands=args.hands, seed=args.seed, adapt=adapt, candidate=candidate,

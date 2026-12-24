@@ -6,7 +6,7 @@ import pytest
 
 from conftest import StubStrategy
 from pokerbot import calibrate, cli, games
-from pokerbot.adaptive import TRAINED_SETTINGS, AdaptSettings
+from pokerbot.adaptive import AdaptSettings
 from pokerbot.games import Game, depths, play_game, play_session, summarize
 from pokerbot.opponents import AllInBot, GtoBot, StyleBot
 from pokerbot.table import CHECK, FOLD, STACK
@@ -147,6 +147,6 @@ def test_the_adapting_bot_uses_the_settings_of_its_strategy(run, monkeypatch, tm
     file = tmp_path / "games.json"
     run("--adapt", "--opponent", "maniac", "--stacks", "5", "5", "--sessions", "2",
         "--save", str(file), *(["--trained", "ours"] if trained else []))
-    expected = TRAINED_SETTINGS if trained else AdaptSettings()
+    expected = AdaptSettings()
     assert {bot.settings for bot in used} == {expected}
     assert json.loads(file.read_text())["adapt_settings"] == asdict(expected)

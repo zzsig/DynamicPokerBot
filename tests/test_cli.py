@@ -9,7 +9,7 @@ from conftest import StubStrategy
 from pokerbot import __main__ as cli
 from pokerbot import baseline, calibrate
 from pokerbot import cli as shared
-from pokerbot.adaptive import TRAINED_SETTINGS, AdaptSettings
+from pokerbot.adaptive import AdaptSettings
 from pokerbot.attack import Attacker, measure
 from pokerbot.match import Result
 from pokerbot.mislead import HABITS
@@ -285,7 +285,7 @@ def test_the_adapting_bot_uses_the_settings_of_its_strategy(
     if command != "watch":
         extra += ["--workers", "1", "--save", str(tmp_path / "new")]
     run(command, "--adapt", *extra)
-    expected = TRAINED_SETTINGS if trained else AdaptSettings()
+    expected = AdaptSettings()
     assert {bot.settings for bot in used} == {expected}
     if command != "watch":
         file, = (tmp_path / "new").iterdir()
