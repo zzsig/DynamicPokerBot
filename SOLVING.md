@@ -100,7 +100,15 @@ judge: they range from -21.7 ± 84.6
 No clear change. This attacker does much of its betting before the turn, where solving does not help.
 That is the next thing to improve.
 
-**Attacker from the turn with shared sizes**, 800 hands: still running.
+**Attacker from the turn with shared sizes**, 800 hands:
+
+| Strategy | Without solving | With solving | Change |
+| --- | --- | --- | --- |
+| Published | +436.5 ± 138.9 | -15.1 ± 102.9 | -451.6 ± 148.3 |
+| Trained | -126.3 ± 132.0 | -239.1 ± 128.6 | -112.9 ± 121.7 |
+
+Solving also helps published against bet sizes that it had not considered. The change on trained points
+the same way, but it is not clear with this few hands.
 
 **Time and memory**, on one core of a 2.1 GHz cloud server, over 100 hands that the bot played
 against itself (15 turn and 9 river decisions): a turn decision
