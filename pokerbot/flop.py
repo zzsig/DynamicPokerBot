@@ -19,7 +19,7 @@ import ctypes
 import importlib.util
 import multiprocessing
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -192,8 +192,8 @@ class _Cards:
 
     combos: np.ndarray  # which of the 1,326 hands each column of a table stands for
     cards: np.ndarray  # their two card numbers
-    alive: np.ndarray  # for each turn card, 1 for the hands still possible
-    groups: np.ndarray  # for each turn and river card, the group of each hand
+    alive: np.ndarray | None  # for each turn card, 1 for the hands still possible
+    groups: np.ndarray | None  # for each turn and river card, the group of each hand
 
 
 def _prepare(board: tuple[str, ...], weights: np.ndarray) -> _Cards:
@@ -318,6 +318,7 @@ class FlopSolution(Solution):
             raise FloatingPointError("The solver's numbers got out of range")
         if not keep_later:
             self._problem = self._arrays = None  # frees the large tables
+            self._cards = replace(cards, alive=None, groups=None)
 
     def _hand_values(self, seat: int, best: bool) -> np.ndarray:
         values = np.empty(len(self._cards.cards), np.float32)

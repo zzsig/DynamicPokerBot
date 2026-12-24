@@ -34,3 +34,20 @@ jobs:
       - run: pip install -e ".[test]"
       - run: python -c "from pokerbot import exact, flop, train; assert exact._library and flop._library and train._library"
       - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py tests/test_exact.py tests/test_train.py tests/test_flop.py
+      # How long solving one flop takes on an Apple processor.
+      - run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          python - <<'END'
+          from time import perf_counter
+          import numpy as np
+          from pokerbot.flop import FlopSolution, build_flop, usable_threads
+          from pokerbot.search import Settings
+          plan = Settings(first_street="flop")
+          ranges = np.random.default_rng(1).random((2, 1326))
+          for level in (100, 250, 750):
+              root = build_flop(level, 1, plan.flop, plan.turn_on_flop, plan.river_on_flop)
+              for threads in (1, usable_threads()):
+                  start = perf_counter()
+                  FlopSolution(("Jc", "Th", "8h"), root, ranges, plan.flop_rounds, threads=threads)
+                  print(f"{level} chips each, {threads} threads: {perf_counter() - start:.1f} s")
+          END

@@ -2,6 +2,7 @@
 
 import ctypes
 import importlib.util
+import tracemalloc
 from itertools import combinations
 from random import Random
 
@@ -252,6 +253,19 @@ def test_more_rounds_leave_less_to_gain():
     # well above zero.
     assert 0 <= many.gain() / 4000 < 0.15 < few.gain() / 4000
     assert many.value(0) == pytest.approx(-many.value(1), abs=0.02 * 4000)
+
+
+def test_a_solution_keeps_only_what_play_needs():
+    # The bot remembers several solutions, and solving takes over 100 MB.
+    root = build_flop(300, 0, ONE_BET, ONE_BET, ONE_BET)
+    tracemalloc.start()
+    try:
+        solution = FlopSolution(FLOP, root, some_ranges(), 1)
+        kept, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert solution.strategy(()).shape == (len(COMBOS), 2)
+    assert kept < 1e6 < 1e7 < most
 
 
 def test_many_bet_sizes_fit():
