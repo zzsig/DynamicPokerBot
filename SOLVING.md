@@ -302,3 +302,12 @@ solver's rough plan for the turn and river 57 ± 9 and 27 ± 9. The solver is th
 
 The scripts and raw results are with the project's files, in `flop-solving`, and those of the last
 calculation in `better-start-research/solving-test`.
+
+## The default strategies
+
+The strategies for each stack size became the default after all of the above. Plan, written before the runs, which
+use commit bf7f82b and the new seed 2071:
+
+5. **Random flops**, as in measurement 1: 16 flops each with 20, 50 and 100 big blinds, from hands in which the
+   default strategies play each other. Nothing about the method or the settings changes. Solving the flop counts as
+   an improvement at a stack if it clearly loses less there than the stored flop play.
