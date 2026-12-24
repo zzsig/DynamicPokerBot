@@ -347,13 +347,18 @@ class Solution:
         if not self._can_measure:
             raise ValueError("Solve with keep_rivers to measure this")
         cards = self._cards.cards
-        values, chance = np.empty(len(cards), np.float32), np.empty(len(cards))
-        if _library.solver_values(self._problem, seat, best,
-                                  np.arange(max(1, self._problem.river_cards)), values):
-            raise MemoryError("Not enough memory to measure this situation")
+        values, chance = self._hand_values(seat, best), np.empty(len(cards))
         _library.solver_compatible(cards, self._ranges[1 - seat], len(cards), chance)
         mine = self._ranges[seat].astype(np.float64)
         return float(mine @ values / (mine @ chance))
+
+    def _hand_values(self, seat: int, best: bool) -> np.ndarray:
+        """What each hand of `seat` wins, weighted by the chance of the other player's hands."""
+        values = np.empty(len(self._cards.cards), np.float32)
+        if _library.solver_values(self._problem, seat, best,
+                                  np.arange(max(1, self._problem.river_cards)), values):
+            raise MemoryError("Not enough memory to measure this situation")
+        return values
 
     def gain(self) -> float:
         """How much both players together could win by changing their play, in chips.

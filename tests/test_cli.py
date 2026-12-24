@@ -1,6 +1,7 @@
 import json
 import sys
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 
@@ -139,6 +140,23 @@ def test_solve_option(run, tmp_path, monkeypatch):
     names = {file.stem: json.loads(file.read_text())["solve"] for file in tmp_path.iterdir()}
     assert names == {"match-always-calls-nearest-seed-1": False,
                      "match-always-calls-nearest-solve-seed-1": True}
+
+
+def test_solving_from_the_flop(run, tmp_path, monkeypatch):
+    seen = []
+
+    def make(base, settings):
+        seen.append(settings.first_street)
+        return SearchStrategy(base, replace(settings, flop_rounds=1, turn_rounds=1, turn_cards=1,
+                                            river_rounds=1))
+
+    monkeypatch.setattr(shared, "SearchStrategy", make)
+    output = run("match", "--hands", "4", "--opponent", "always-calls", "--workers", "1",
+                 "--solve", "flop", "--save", str(tmp_path))
+    assert seen == ["flop"] and "flop: solved 100.0%" in output
+    file, = tmp_path.iterdir()
+    assert file.stem == "match-always-calls-nearest-solve-flop-seed-1"
+    assert json.loads(file.read_text())["solve_from"] == "flop"
 
 
 def test_attack(run):
