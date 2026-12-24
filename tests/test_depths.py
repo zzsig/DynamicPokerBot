@@ -268,6 +268,14 @@ def test_habits_are_kept_for_a_folder_with_several_sizes(folder, strategy, tmp_p
     assert calibrate.load_prior(strategy, path).table
 
 
+def test_habits_need_the_size_they_are_measured_at(trainings, tmp_path):
+    small = DepthStrategy(pack(trainings[20], tmp_path).parent)
+    for measure in (lambda: calibrate.measure_prior(small, 20),
+                    lambda: calibrate.load_prior(small, tmp_path / "habits.json")):
+        with pytest.raises(SystemExit, match="no size for 100 big blinds"):
+            measure()
+
+
 def test_the_adapting_bot_can_play_every_size(strategy):
     prior, rng = calibrate.measure_prior(strategy, 20), Random(3)
     bot = AdaptiveBot.fresh(strategy, prior)

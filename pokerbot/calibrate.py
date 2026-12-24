@@ -21,7 +21,7 @@ from pokerbot.depths import DepthStrategy
 from pokerbot.match import run_parallel
 from pokerbot.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
 from pokerbot.public import KIND, HandRecord, walk
-from pokerbot.table import Hand, PlayerActed
+from pokerbot.table import BIG_BLIND, STACK, Hand, PlayerActed
 from pokerbot.trained import TrainedStrategy
 
 # How many showdowns of evidence the starting belief about card choice is worth.
@@ -41,6 +41,13 @@ def fingerprint(strategy) -> str:
     return digest.hexdigest()[:16]
 
 
+def check_sizes(strategy) -> None:
+    """Habits are measured with 100 big blinds each, so that size must be there."""
+    if isinstance(strategy, DepthStrategy) and STACK not in strategy.sizes:
+        raise SystemExit(f"{strategy.folder} has no size for {STACK // BIG_BLIND} big blinds, "
+                         "which adapting needs")
+
+
 def self_play(strategy, seed: int, index: int) -> list[HandRecord]:
     """One hand of the baseline against itself, as seen from each seat."""
     rng = Random(f"calibrate-{seed}-{index}")
@@ -53,6 +60,7 @@ def self_play(strategy, seed: int, index: int) -> list[HandRecord]:
 
 
 def measure_prior(strategy, hands: int, seed: int = 1, workers: int = 1) -> Prior:
+    check_sizes(strategy)
     records = [record for pair in run_parallel(lambda i: self_play(strategy, seed, i), hands,
                                                workers) for record in pair]
     counts = defaultdict(lambda: np.zeros(3))
@@ -79,6 +87,7 @@ def prior_path(name: str = "nearest") -> Path:
 
 
 def load_prior(strategy, path: Path) -> Prior:
+    check_sizes(strategy)
     played = getattr(strategy, "base", strategy)  # without the wrapper for short stacks
     choice = (f"--trained {shlex.quote(str(played.folder))}"
               if isinstance(played, (TrainedStrategy, DepthStrategy)) else f"--gaps {played.gaps}")
