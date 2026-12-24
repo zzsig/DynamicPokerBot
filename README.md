@@ -218,7 +218,8 @@ of them. When a row is missing or was never learned, the bot tries these in orde
 
 The published strategy raises too freely over bets where it was trained only a little, which is nearly
 every bet it faces on the turn and river. Two repairs were tried and removed, because neither passed its
-test. `ADAPTIVE.md` explains the adapting bot.
+test. `ADAPTIVE.md` explains the adapting bot. `WEAK-PLAYERS.md` explains the main score: what the bot
+wins from weak players in the first 50, 100 and 300 hands.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
 
