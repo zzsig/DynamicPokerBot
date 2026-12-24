@@ -624,6 +624,9 @@ settings (cap 0.95, evidence_needed 10), commit 22d808b, seed 2034. The columns 
 - The attacker wins 21.9 ± 17.4 more from the new settings than from the old ones. The whole range is
   above zero, so by the plan the advice is to go back to the old settings. The code does so.
 - For the old settings the loss is not settled. Up to about 37 more than from the baseline still fits.
+- The loss seems to grow during a session, though this was noticed afterwards and is only a hint. For
+  each 100 deals in turn, the new settings lose -14 ± 54, +40 ± 44 and +73 ± 47 more than the baseline,
+  and the old ones -7 ± 49, -3 ± 42 and +43 ± 55. So longer sessions could cost more.
 - This attacker knows exactly how the bot plays, which no real opponent does. The new settings do win
   more from weak players: 11.0 ± 2.2 over the ten opponents of the test. The choice is between the two.
 - The runs with solving and the misleading run above used the new settings. The old ones were not
