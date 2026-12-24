@@ -19,7 +19,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[test]"
       # Users can do without the C parts, but then their tests would be skipped.
-      - run: python -c "from pokerbot import all_hands, exact, train; assert all_hands._library and exact._library and train._library"
+      - run: python -c "from pokerbot import all_hands, exact, solver, train; assert all_hands._library and exact._library and solver._library and train._library"
       # The tests need the original project's code, but not its 4.6 GB strategy.
       - run: python -m pokerbot.baseline --code-only
       - run: python -m pytest -rs
@@ -32,5 +32,24 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[test]"
-      - run: python -c "from pokerbot import all_hands, exact, train; assert all_hands._library and exact._library and train._library"
-      - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py tests/test_exact.py tests/test_train.py tests/test_all_hands.py
+      - run: python -c "from pokerbot import all_hands, exact, solver, train; assert all_hands._library and exact._library and solver._library and train._library"
+      - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py tests/test_exact.py tests/test_train.py tests/test_all_hands.py tests/test_solver.py tests/test_search.py tests/test_download.py
+      # How long the bot thinks on an Apple processor.
+      - run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          python - <<'END'
+          from time import perf_counter
+          import numpy as np
+          from pokerbot.search import Settings
+          from pokerbot.solver import Solution, build
+          plan, board = Settings(), ("Jc", "Th", "8h", "2d", "6s")
+          ranges = np.random.default_rng(1).random((2, 1326))
+          for stack, level in ((10_000, 100), (10_000, 250), (10_000, 750), (3_000, 250)):
+              turn = build(level, 1, plan.turn, plan.river_on_turn, stack=stack)
+              river = build(level, 1, plan.river, stack=stack)
+              start = perf_counter()
+              Solution(board[:4], turn, ranges, plan.turn_rounds, plan.turn_cards, stack=stack)
+              middle = perf_counter()
+              Solution(board, river, ranges, plan.river_rounds, stack=stack)
+              print(f"{level} of {stack} chips in: turn {middle - start:.1f} s, river {perf_counter() - middle:.2f} s")
+          END

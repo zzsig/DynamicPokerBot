@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from pokerbot import download
 from pokerbot.depths import DepthStrategy, has_sizes
 from pokerbot.search import SearchStrategy
 from pokerbot.stacks import AnyStack
@@ -16,43 +17,53 @@ from pokerbot.trained import TrainedStrategy
 
 def add_strategy_options(parser: argparse.ArgumentParser, solve: bool = True) -> None:
     choice = parser.add_mutually_exclusive_group()
-    choice.add_argument("--gaps", choices=GAPS, default="nearest",
-                        help="what to do in situations the published strategy does not cover")
     choice.add_argument("--trained", type=Path, metavar="FOLDER",
-                        help="play a strategy we trained ourselves instead: one for 100 big "
-                             "blinds (pokerbot/trained.py) or several sizes (pokerbot/depths.py)")
+                        help="play another strategy we trained ourselves, not the one that "
+                             "`python -m pokerbot.download` fetches: one for 100 big blinds "
+                             "(pokerbot/trained.py) or several sizes (pokerbot/depths.py)")
+    choice.add_argument("--published", dest="gaps", action="store_const", const="nearest",
+                        help="play the published strategy that `python -m pokerbot.baseline` "
+                             "fetches")
+    choice.add_argument("--gaps", choices=GAPS,
+                        help="the same, and what to do in situations it does not cover")
     if solve:
         parser.add_argument("--solve", action="store_true",
                             help="work out the turn and river while playing (seconds per hand)")
 
 
-def make_strategy(args) -> AnyStack | DepthStrategy:
-    """The chosen strategy, able to play any stack up to 100 big blinds.
+def trained_folder(args) -> Path | None:
+    """Where the chosen strategy is if we trained it ourselves, and None for the published one."""
+    return None if args.gaps else args.trained or download.folder()
 
-    Solving takes both players to have 100 big blinds, so commands must not combine it with less.
-    """
-    solve = getattr(args, "solve", False)
-    if args.trained and has_sizes(args.trained):
-        if solve:
-            raise SystemExit("--solve needs a strategy for 100 big blinds alone")
-        return DepthStrategy(args.trained)
-    strategy = TrainedStrategy(args.trained) if args.trained else GtoStrategy(gaps=args.gaps)
-    if args.trained and strategy.stack != STACK:
-        raise SystemExit(f"{args.trained} was trained for {strategy.stack / BIG_BLIND:g} big blinds "
-                         "each. Pack it into a folder of sizes first: "
-                         f"python -m pokerbot.depths SIZES --add {shlex.quote(str(args.trained))}")
-    return AnyStack(SearchStrategy(strategy) if solve else strategy)
+
+def make_strategy(args) -> AnyStack | DepthStrategy | SearchStrategy:
+    """The chosen strategy, able to play any stack up to 100 big blinds."""
+    folder = trained_folder(args)
+    if not args.gaps and not args.trained:
+        download.check()
+    if args.gaps:
+        strategy = AnyStack(GtoStrategy(gaps=args.gaps))
+    elif has_sizes(folder):
+        strategy = DepthStrategy(folder)
+    else:
+        trained = TrainedStrategy(folder)
+        if trained.stack != STACK:
+            raise SystemExit(f"{folder} was trained for {trained.stack / BIG_BLIND:g} big blinds "
+                             "each. Pack it into a folder of sizes first: "
+                             f"python -m pokerbot.depths SIZES --add {shlex.quote(str(folder))}")
+        strategy = AnyStack(trained)
+    return SearchStrategy(strategy) if getattr(args, "solve", False) else strategy
 
 
 def strategy_label(args, solve: bool = True) -> str:
     """A name for the chosen strategy in file names, with or without the solving on top."""
-    label = f"trained-{args.trained.resolve().name}" if args.trained else args.gaps
+    label = args.gaps or f"trained-{trained_folder(args).resolve().name}"
     return f"{label}-solve" if solve and getattr(args, "solve", False) else label
 
 
 def strategy_details(args) -> dict:
     """The same choice, to be kept with a result."""
-    chosen = {"trained": str(args.trained)} if args.trained else {"gaps": args.gaps}
+    chosen = {"gaps": args.gaps} if args.gaps else {"trained": str(trained_folder(args))}
     return {**chosen, "solve": getattr(args, "solve", False)}
 
 
