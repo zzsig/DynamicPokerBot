@@ -9,6 +9,7 @@ from pokerbot.adaptive import AdaptiveBot, AdaptSettings, action_values, shift
 from pokerbot.match import play_hand
 from pokerbot.opponent_model import OpponentModel
 from pokerbot.opponents import OPPONENTS, GtoBot
+from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 from test_opponent_model import Fixed, make_prior
@@ -84,6 +85,23 @@ def test_calling_all_in_is_worth_its_equity():
     hand.act(Action("raise", STACK))
     values = action_values(hand.view(), (FOLD, CALL), Rates(0, 0, 1)).chips
     assert values[1] == pytest.approx(0.70 * STACK, abs=0.05 * STACK)  # aces win about 85%
+
+
+def test_a_short_stack_is_all_that_can_be_lost():
+    hand = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 1, 1500)
+    hand.act(Action("raise", 400))
+    raises = (Action("raise", 1499), Action("raise", 1500))
+    # Raised again, the first one plays for the stack, and nobody can raise the second again.
+    values = action_values(hand.view(), raises, Rates(0, 0.001, 1)).chips
+    assert values[0] == pytest.approx(values[1], rel=0.01)
+    assert values[1] == pytest.approx(0.70 * 1500, abs=0.05 * 1500)
+    shoved = Hand("7s 2h Ks Kh As Qd 9h Js 3c".split(), 1, 1500)
+    shoved.act(Action("raise", 1500))
+    called = action_values(shoved.view(), (FOLD, CALL), Rates(0, 0, 1))
+    # Everything is in, so nothing more is taken off for the betting still to come.
+    even = action_values(shoved.view(), (FOLD, CALL), Rates(0, 0, 1),
+                         AdaptSettings(behind_costs=0))
+    assert called.chips[1] == even.chips[1] < 0
 
 
 def test_strong_hands_prefer_callers_and_weak_hands_prefer_folders():
@@ -290,3 +308,21 @@ def test_a_fixed_model_does_not_learn(stub_strategy):
     assert model.hands == 40 and all((before[k] == after[k]).all() for k in before)
 
 
+
+
+@pytest.mark.parametrize("stack, uses", [(4999, False), (5000, True)])
+def test_short_stacks_are_played_and_remembered_as_the_baseline_would(stub_strategy, stack, uses):
+    bot = AdaptiveBot.fresh(stub_strategy, make_prior())
+    hand = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 0, stack)
+    hand.act(CALL)
+    record = HandRecord(0, 0, hand.holes[0], tuple(hand.history), None, stack)
+    bot.hand_over(record)
+    assert bot.model.hands == int(uses)
+    bot.model.gains["habits"] = 100.0  # full trust
+    for _ in range(200):
+        bot.model.models["habits"].learn(record, [(PublicState(1), None, 0, 1.0)])
+    view = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 0, stack).view()
+    asked = []
+    bot.model.chances = lambda *args: asked.append(1) or bot.model.prior.chances(*args)
+    bot.adjust(view, stub_strategy.decide(view))
+    assert bool(asked) == uses

@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from pokerbot.search import SearchStrategy
+from pokerbot.stacks import AnyStack
 from pokerbot.strategy import GAPS, GtoStrategy
 from pokerbot.trained import TrainedStrategy
 
@@ -21,9 +22,13 @@ def add_strategy_options(parser: argparse.ArgumentParser, solve: bool = True) ->
                             help="work out the turn and river while playing (seconds per hand)")
 
 
-def make_strategy(args) -> GtoStrategy | TrainedStrategy | SearchStrategy:
+def make_strategy(args) -> AnyStack:
+    """The chosen strategy, able to play any stack up to 100 big blinds.
+
+    Solving takes both players to have 100 big blinds, so commands must not combine it with less.
+    """
     strategy = TrainedStrategy(args.trained) if args.trained else GtoStrategy(gaps=args.gaps)
-    return SearchStrategy(strategy) if getattr(args, "solve", False) else strategy
+    return AnyStack(SearchStrategy(strategy) if getattr(args, "solve", False) else strategy)
 
 
 def strategy_label(args, solve: bool = True) -> str:

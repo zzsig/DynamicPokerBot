@@ -14,8 +14,8 @@ ACES_KINGS = tuple("As Ah Ks Kh".split())
 QUIET = tuple("2c 7d 9h Js 3c".split())
 
 
-def play(deck, actions, button=0):
-    hand = Hand(deck, button)
+def play(deck, actions, button=0, stack=STACK):
+    hand = Hand(deck, button, stack)
     for action in actions:
         hand.act(action)
     return hand
@@ -42,6 +42,14 @@ def test_an_all_in_before_the_flop_counts_as_its_average():
         assert hand.winnings()[0] == won
         # Aces win about 0.64 of a stack on average, whether or not they held up this time.
         assert won - board_luck(hand) == pytest.approx(0.64 * STACK, abs=0.07 * STACK)
+
+
+@pytest.mark.parametrize("stack, actions", [
+    (2000, [Action("raise", 2000), CALL]), (80, [CALL]), (30, [])])
+def test_a_short_all_in_counts_as_its_average_too(stack, actions):
+    hand = play(ACES_KINGS + QUIET, actions, stack=stack)
+    assert hand.winnings()[0] == stack
+    assert stack - board_luck(hand) == pytest.approx(0.64 * stack, abs=0.07 * stack)
 
 
 @pytest.mark.parametrize("checks, street", [(0, "flop"), (2, "turn")])

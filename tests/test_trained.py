@@ -19,8 +19,9 @@ from pokerbot.attack import Attacker, measure
 from pokerbot.cards import DECK, compare
 from pokerbot.match import play_match
 from pokerbot.opponents import OPPONENTS, GtoBot, strength
+from pokerbot.stacks import AnyStack
 from pokerbot.strategy import rule_action
-from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
+from pokerbot.table import CALL, CHECK, FOLD, STACK, STREETS, Action, Hand
 from pokerbot.trained import CARD, TrainedStrategy, hand_number, read_raise, margins
 
 GROUPS = 5  # groups per street in the made-up training
@@ -553,3 +554,11 @@ def test_missing_habits_give_a_short_message(folder, tmp_path, command):
                           capture_output=True, env=os.environ | {"POKERBOT_DATA": str(tmp_path)})
     assert done.returncode == 1 and done.stderr.startswith("Run `python -m pokerbot.calibrate")
     assert len(done.stderr.splitlines()) == 1
+
+
+def test_it_plays_shorter_stacks_with_the_wrapper(strategy):
+    wrapped, rng = AnyStack(strategy), Random(6)
+    for number in range(150):
+        hand = Hand.deal(rng, number % 2, rng.randint(51, STACK))
+        while not hand.finished:  # an illegal action would raise an error
+            hand.act(wrapped.decide(hand.view()).pick(rng))

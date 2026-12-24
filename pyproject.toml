@@ -15,7 +15,7 @@ test = ["pokerkit>=0.6", "pytest>=8"]
 
 [tool.setuptools]
 packages = ["pokerbot"]
-package-data = { pokerbot = ["play.html"] }
+package-data = { pokerbot = ["allin.npy", "play.html"] }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

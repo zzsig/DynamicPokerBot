@@ -16,7 +16,7 @@ import numpy as np
 from pokerbot.boards import HOLDS, hand_values
 from pokerbot.cards import COMBOS, DECK, hand_value
 from pokerbot.match import Result, run_parallel, summarize
-from pokerbot.table import BOARD_SIZE, FOLD, STREETS, Action, Hand, PlayerActed, View
+from pokerbot.table import BOARD_SIZE, FOLD, STACK, STREETS, Action, Hand, PlayerActed, View
 
 SAMPLED_BOARDS = 60
 # Extra raise sizes, as shares of the pot, that the bot's strategy has no exact row for.
@@ -40,7 +40,7 @@ class Attacker:
     def act(self, view: View, rng: Random) -> Action:
         if STREETS.index(view.street) < self.first_street:
             return view.passive
-        self._update(view.seat, view.button, view.hole, view.history)
+        self._update(view.seat, view.button, view.hole, view.history, view.stack)
         outcomes = self._showdown(view.hole, view.board, rng)
         mine, theirs = view.contributed[view.seat], view.contributed[1 - view.seat]
         weights = self.weights / self.weights.sum()
@@ -68,7 +68,8 @@ class Attacker:
             end = next(i for i, event in enumerate(hand.history)
                        if not isinstance(event, PlayerActed)
                        and BOARD_SIZE[event.street] > len(board))
-        self._update(seat, hand.button, hand.holes[seat], tuple(hand.history[:end]))
+        self._update(seat, hand.button, hand.holes[seat], tuple(hand.history[:end]),
+                     hand.stack)
         # New boards: the ones that shaped the attacker's choices would flatter those choices.
         outcomes = self._average_outcomes(hand.holes[seat], board, rng)
         return float(self.weights @ outcomes / self.weights.sum()) * min(hand.contributed)
@@ -84,14 +85,14 @@ class Attacker:
             actions.append(view.raise_to(view.max_raise_to))
         return list(dict.fromkeys(actions))
 
-    def _update(self, seat, button, hole, history) -> None:
+    def _update(self, seat, button, hole, history, stack) -> None:
         """Reweight the bot's possible hands by the actions it has taken since last time."""
         if self.weights is None:
             self.weights = np.ones(len(COMBOS))
             self._remove(hole)
         if self.seen == len(history):
             return
-        mirror = _Mirror(seat, button, hole, history)
+        mirror = _Mirror(seat, button, hole, history, stack)
         for i, event in enumerate(history):
             if i >= self.seen:
                 if not isinstance(event, PlayerActed):
@@ -128,7 +129,7 @@ class Attacker:
         return self._groups[board]
 
     def _fold_chances(self, view: View, action: Action) -> np.ndarray:
-        mirror = _Mirror(view.seat, view.button, view.hole, view.history)
+        mirror = _Mirror(view.seat, view.button, view.hole, view.history, view.stack)
         for event in view.history:
             mirror.step(event)
         mirror.hand.act(action)
@@ -170,24 +171,24 @@ class _Mirror:
     places, and nothing reads them: the strategy is asked about each card group separately.
     """
 
-    def __init__(self, seat, button, hole, history):
+    def __init__(self, seat, button, hole, history, stack):
         board = tuple(card for event in history if not isinstance(event, PlayerActed)
                       for card in event.cards)
         spare = [card for card in DECK if card not in hole + board]
         holes = [hole, tuple(spare[:2])] if seat == 0 else [tuple(spare[:2]), hole]
-        self.hand = Hand([*holes[0], *holes[1], *board, *spare[2:7 - len(board)]], button)
+        self.hand = Hand([*holes[0], *holes[1], *board, *spare[2:7 - len(board)]], button, stack)
 
     def step(self, event) -> None:
         if isinstance(event, PlayerActed):
             self.hand.act(event.action)
 
 
-def attack_hand(attacker: Attacker, seed: int, index: int) -> float:
+def attack_hand(attacker: Attacker, seed: int, index: int, stack: int = STACK) -> float:
     """The attacker's winnings in one hand, in chips. It has the button on even hands."""
     rng = Random(f"attack-{seed}-{index}")
     deal, play = Random(rng.random()), Random(rng.random())
     seat, bot_seat = 0, 1
-    hand = Hand.deal(deal, button=index % 2)
+    hand = Hand.deal(deal, button=index % 2, stack=stack)
     attacker.new_hand()
     board = hand.board
     while not hand.finished:
@@ -201,12 +202,13 @@ def attack_hand(attacker: Attacker, seed: int, index: int) -> float:
     return attacker.expected_showdown(hand, seat, board, play)
 
 
-def measure(attacker: Attacker, hands: int, seed: int = 1,
-            workers: int = 1) -> tuple[Result, list[float]]:
+def measure(attacker: Attacker, hands: int, seed: int = 1, workers: int = 1,
+            stack: int = STACK) -> tuple[Result, list[float]]:
     """The attacker's win rate, and its average winnings in each pair of hands in chips.
 
     A pair is one hand from each position.
     """
-    results = run_parallel(lambda i: attack_hand(attacker, seed, i), hands - hands % 2, workers)
+    results = run_parallel(lambda i: attack_hand(attacker, seed, i, stack), hands - hands % 2,
+                           workers)
     pairs = [math.fsum(pair) / 2 for pair in zip(results[::2], results[1::2])]
     return summarize(pairs, hands_per_sample=2), pairs

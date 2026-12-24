@@ -8,9 +8,11 @@ from conftest import StubStrategy
 from pokerbot import __main__ as cli
 from pokerbot import baseline, calibrate
 from pokerbot import cli as shared
+from pokerbot.attack import Attacker, measure
 from pokerbot.match import Result
 from pokerbot.mislead import HABITS
 from pokerbot.search import SearchStrategy, Settings
+from pokerbot.stacks import AnyStack
 
 
 options = []
@@ -261,3 +263,25 @@ def test_download_command(monkeypatch, tmp_path):
         monkeypatch.setattr(sys, "argv", ["baseline", *extra])
         baseline.main()
     assert calls == [("code", tmp_path / "chosen"), ("all", tmp_path / "chosen")]
+
+
+def test_shorter_stacks(run, tmp_path):
+    common = ["--hands", "8", "--workers", "1", "--stack", "7", "--save", str(tmp_path)]
+    run("match", "--opponent", "always-all-in", *common)
+    run("attack", *common)
+    for name in ("match-always-all-in", "attack-from-preflop"):
+        saved = json.loads((tmp_path / f"{name}-7-blinds-nearest-seed-1.json").read_text())
+        assert saved["stack"] == 7
+        assert max(map(abs, saved["chips_per_hand_by_pair"])) <= 700
+    strategy = AnyStack(StubStrategy())
+    assert saved["chips_per_hand_by_pair"] == measure(Attacker(strategy), 8, stack=700)[1]
+    assert saved["chips_per_hand_by_pair"] != measure(Attacker(strategy), 8)[1]
+
+
+@pytest.mark.parametrize("options", [["--stack", "0"], ["--stack", "101"],
+                                     ["--stack", "50", "--adapt"],
+                                     ["--stack", "50", "--solve"]])
+def test_stacks_that_cannot_be_measured_are_refused(run, options):
+    for command in ("match", "attack"):
+        with pytest.raises(SystemExit):
+            run(command, *options)

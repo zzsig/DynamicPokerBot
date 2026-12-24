@@ -21,7 +21,8 @@ from pokerbot.mislead import HABITS, Attack
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.sessions import play_session, record_hand, summary
 from pokerbot.strategy import GtoStrategy
-from pokerbot.table import STREETS, Hand, PlayerActed
+from pokerbot.stacks import AnyStack
+from pokerbot.table import BIG_BLIND, STACK, STREETS, Hand, PlayerActed
 
 # "original" is the strategy exactly as published, with random play in its gaps.
 # "default-bot" is the bot with default options, to compare other strategies with.
@@ -45,8 +46,11 @@ def save(args, strategy, name: str, **details) -> None:
     if args.save is None:
         return
     record = {"name": name, "seed": args.seed, **strategy_details(args), "adapt": args.adapt,
-              "commit": commit(), "strategy_sha256": strategy.checksums(), **details}
+              "stack": args.stack, "commit": commit(), "strategy_sha256": strategy.checksums(),
+              **details}
     adapt = "-adapt" if args.adapt else ""
+    if args.stack * BIG_BLIND != STACK:
+        name += f"-{args.stack}-blinds"
     (args.save / f"{name}-{strategy_label(args)}{adapt}-seed-{args.seed}.json").write_text(
         json.dumps(record) + "\n")
 
@@ -59,9 +63,9 @@ def make_opponent(name: str, strategy):
     if name == "itself":
         return GtoBot(strategy)
     if name == "default-bot":
-        return GtoBot(GtoStrategy())
+        return GtoBot(AnyStack(GtoStrategy()))
     if name == "original":
-        return GtoBot(GtoStrategy(gaps="uniform"))
+        return GtoBot(AnyStack(GtoStrategy(gaps="uniform")))
     return OPPONENTS[name]()
 
 
@@ -87,7 +91,7 @@ def match(args):
             result, sources, raw = adapting_match(args, strategy, prior, opponent)
         else:
             played = play_match(GtoBot(strategy), opponent, args.hands // 2, args.seed,
-                                args.workers)
+                                args.workers, args.stack * BIG_BLIND)
             result, sources = played.result, played.sources
             raw = {"chips_per_hand_by_pair": played.samples}
         print(f"{name:17}{result}\n{'':17}{describe_sources(sources)}", flush=True)
@@ -122,7 +126,8 @@ def attack(args):
         attack_adapting(args, strategy, name)
         return
     attacker = Attacker(strategy, args.first_street, args.unknown_sizes)
-    result, samples = measure(attacker, args.hands, args.seed, args.workers)
+    result, samples = measure(attacker, args.hands, args.seed, args.workers,
+                              args.stack * BIG_BLIND)
     save(args, strategy, name, **numbers(result), chips_per_hand_by_pair=samples)
     if result.rate > 0:
         print(f"The attacker wins {result}. The bot can lose at least about this much.")
@@ -206,6 +211,8 @@ def main():
         sub = commands.choices[name]
         sub.add_argument("--session", type=int, default=500, metavar="HANDS",
                          help="with --adapt: hands until the bot forgets and starts again")
+        sub.add_argument("--stack", type=int, default=STACK // BIG_BLIND, metavar="BLINDS",
+                         help="what both players start each hand with, in big blinds")
         sub.add_argument("--workers", type=int, default=os.cpu_count())
         sub.add_argument("--save", type=Path, metavar="FOLDER",
                          help="also save the raw results as JSON")
@@ -214,6 +221,11 @@ def main():
     smallest = 1 if args.function is watch else 4
     if args.hands < smallest:
         parser.error(f"--hands must be at least {smallest}")
+    if args.function is not watch:
+        if not 1 <= args.stack <= STACK // BIG_BLIND:
+            parser.error(f"--stack must be from 1 to {STACK // BIG_BLIND}")
+        if (args.adapt or args.solve) and args.stack * BIG_BLIND != STACK:
+            parser.error("--stack cannot be combined with --adapt or --solve")
     if args.function is attack and args.mislead and not args.adapt:
         parser.error("--mislead needs --adapt")
     if args.function is attack and args.adapt and not 0 < args.mislead_hands < args.session:

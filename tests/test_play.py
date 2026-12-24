@@ -13,6 +13,7 @@ from pokerbot.cards import DECK
 from pokerbot.play import BOT, YOU, Choice, Game, Refused
 from pokerbot.public import PublicState
 from pokerbot.strategy import Decision
+from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 from test_opponent_model import make_prior
 
@@ -24,7 +25,19 @@ def file(tmp_path):
 
 @pytest.fixture
 def game(stub_strategy, file):
-    return Game(stub_strategy, make_prior(), file, Random(3))
+    return Game(AnyStack(stub_strategy), make_prior(), file, Random(3))
+
+
+def as_dealt(state):
+    """What does not depend on the cards of the hand that has just been dealt."""
+    past = -1 if state["won"] is not None else None
+    return {"results": state["results"][:past], "hand": state["hand"],
+            **{part: state[part] for part in ("chips", "start", "game_hand")}}
+
+
+def reopen(game):
+    """What you get when you close the bot and start it again."""
+    return Game(game.strategy, game.prior, game.file, Random(3))
 
 
 def act(game, kind, raise_to=0):
@@ -43,6 +56,11 @@ def play_on(game, rng, chances=(1, 6, 2)):
             act(game, "fold")
         else:
             act(game, view.passive.kind)
+
+
+def give_up(game):
+    """Fold at the first bet."""
+    play_on(game, Random(1), (1, 0, 0))
 
 
 def play_hands(game, count):
@@ -87,8 +105,9 @@ def test_results_add_up_and_the_bot_learns_from_every_hand(game):
         play_on(game, rng)
         total += game.hand.winnings()[YOU]
         game.next_hand(game.number)
-    assert sum(game.results) == total
-    assert game.bot.model.hands == 30
+    assert sum(game.results[:30]) == total
+    deep = [hand for hand, _ in play.read_hands(game.file) if hand.stack >= 5000]
+    assert 0 < game.bot.model.hands == len(deep) < len(game.results)
 
 
 def test_the_bot_learns_only_what_it_may_see(game, monkeypatch):
@@ -157,6 +176,176 @@ def test_nothing_happens_after_the_hand_but_the_next_one(game):
     assert game.number == 2
 
 
+# Playing until one player has all the chips
+
+def lose_all_in(game, winner):
+    """End the current hand with an all-in that `winner` wins, whatever the bot would do."""
+    aces, sevens = ["As", "Ah"], ["7c", "2d"]
+    holes = aces + sevens if winner == YOU else sevens + aces
+    if game.hand.finished:  # the bot had folded, so this would count the same hand twice
+        game.next_hand(game.number)
+    game.hand = Hand([*holes, *"Kd Qs 9h 4c 3s".split()], YOU, min(game.chips))
+    game.hand.act(Action("raise", game.hand.view().max_raise_to))
+    game.hand.act(CALL)
+    game._let_bot_act()
+
+
+def test_chips_carry_over_until_one_player_has_them_all(game):
+    rng, chips, sizes = Random(12), [STACK, STACK], set()
+    for _ in range(3000):
+        assert game.chips == tuple(chips) and game.hand.stack == min(chips)
+        sizes.add(min(chips))
+        play_on(game, rng)
+        won = game.hand.winnings()[YOU]
+        chips = [chips[YOU] + won, chips[BOT] - won]
+        state = game.state()
+        assert state["chips_after"] == tuple(chips) and sum(chips) == 2 * STACK
+        assert state["over"] == (0 in chips)
+        if state["over"]:
+            break
+        game.next_hand(game.number)
+    assert state["over"] and len(sizes) > 3
+    assert state["games"] == [int(chips[YOU] > 0), int(chips[BOT] > 0)] and state["game"] == 1
+    hands = game.number
+    assert state["game_hand"] == hands
+    game.next_hand(hands)
+    state = game.state()
+    assert state["chips"] == (STACK, STACK) and not (state["over"] and not game.hand.finished)
+    assert (state["game"], state["game_hand"], state["hand"]) == (2, 1, hands + 1)
+
+
+@pytest.mark.parametrize("winner", [YOU, BOT])
+def test_the_winner_of_a_game_is_counted_once(game, winner):
+    lose_all_in(game, winner)
+    state = game.state()
+    assert state["over"] and state["games"][winner] == 1 and sum(state["games"]) == 1
+    assert state["chips_after"][winner] == 2 * STACK
+    game.next_hand(game.number)
+    assert game.state()["games"] == state["games"]
+
+
+def test_a_new_game_starts_with_the_stacks_you_choose(game):
+    game.new_game(1, 3000, 12_000)
+    state = game.state()
+    assert state["chips"] == state["start"] == (3000, 12_000)
+    assert (state["hand"], state["game"], state["game_hand"]) == (1, 1, 1)
+    assert state["turn"]["max"] == game.hand.stack == 3000  # nobody can lose more than that
+    lose_all_in(game, YOU)
+    assert game.state()["chips_after"] == (6000, 9000) and not game.state()["over"]
+    game.next_hand(1)
+    assert game.chips == (6000, 9000)
+
+
+def test_the_next_game_starts_with_the_same_stacks(game):
+    game.new_game(1, 3000, 12_000)
+    lose_all_in(game, BOT)
+    assert game.state()["games"] == [0, 1]
+    game.next_hand(1)
+    assert game.chips == (3000, 12_000)
+
+
+def test_leaving_a_game_counts_for_nobody(game):
+    act(game, "fold")
+    game.new_game(1, 5000, 5000)
+    state = game.state()
+    assert state["games"] == [0, 0] and state["results"] == [-50]
+    assert (state["hand"], state["game"], state["game_hand"]) == (2, 1, 1)
+
+
+def test_a_hand_you_have_acted_in_must_be_finished_first(game):
+    act(game, "call")
+    if not game.hand.finished:
+        with pytest.raises(Refused, match="Finish this hand"):
+            game.new_game(1, 5000, 5000)
+    assert game.chips == (STACK, STACK)
+    with pytest.raises(Refused, match="moved on"):
+        game.new_game(7, 5000, 5000)
+
+
+@pytest.mark.parametrize("you, bot", [(99, 5000), (5000, 99), (0, 100), (-100, 5000),
+                                      (10_001, 10_000), (100, 19_901)])
+def test_stacks_the_bot_cannot_play_are_refused(game, you, bot):
+    before = game.hand
+    with pytest.raises(Refused, match="Each stack must be"):
+        game.new_game(1, you, bot)
+    assert game.hand is before and game.chips == (STACK, STACK)
+
+
+@pytest.mark.parametrize("you, bot", [(100, 100), (100, 19_900), (19_900, 100), (STACK, STACK)])
+def test_the_largest_differences_can_be_played(game, you, bot):
+    game.new_game(1, you, bot)
+    rng = Random(2)
+    for _ in range(30):
+        play_on(game, rng)
+        assert sum(game.state()["chips_after"]) == you + bot
+        game.next_hand(game.number)
+
+
+def test_blinds_that_take_a_whole_stack_deal_the_hand_out(game):
+    game.chips = (30, 9970)
+    game._deal()
+    state = game.state()
+    assert game.hand.finished and len(state["frames"]) == 4 and state["turn"] is None
+    assert state["frames"][0]["bets"] == (30, 30)
+    assert sorted(state["chips_after"]) in ([0, 10_000], [60, 9940], [30, 9970])
+
+
+def test_a_new_game_is_kept_before_its_first_hand_ends(game):
+    game.new_game(1, 700, 900)
+    assert not game.hand.finished
+    again = reopen(game)
+    assert again.chips == again.start == (700, 900)
+    assert (again.results, again.number, again.games) == ([], 1, [0, 0])
+    again.start_over()
+    assert reopen(again).start == (STACK, STACK)
+
+
+@pytest.mark.parametrize("ending", ["carry on", "game over", "other stacks"])
+def test_a_restart_goes_on_with_the_same_game(game, ending):
+    game.new_game(1, 4000, 6000)
+    give_up(game)
+    if ending == "game over":
+        game.next_hand(game.number)
+        lose_all_in(game, YOU)
+        game.next_hand(game.number)
+        lose_all_in(game, YOU)
+        assert game.state()["over"]
+    if ending == "other stacks":
+        game.new_game(game.number, 2000, 700)
+        give_up(game)
+    again = reopen(game)
+    game.next_hand(game.number)
+    assert again.chips == game.chips and again.start == game.start
+    assert as_dealt(again.state()) == as_dealt(game.state())
+    assert again.state()["games"] == [int(ending == "game over"), 0]
+
+
+def test_hands_from_before_there_were_games_still_count(game, file):
+    """Every one of those began with full stacks, even after an all-in."""
+    old = [{"button": 0, "deck": DECK[:9], "actions": [["fold", 0]]},
+           {"button": 1, "deck": [*"As Ah 7c 2d Kd Qs 9h 4c 3s".split()],
+            "actions": [["raise", STACK], ["call", 0]]}]
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("".join(json.dumps(line) + "\n" for line in old))
+    again = reopen(game)
+    state = again.state()
+    assert state["results"] == [-50, STACK] and again.bot.model.hands == 2
+    assert again.chips == (STACK, STACK) and state["games"] == [0, 0]
+    assert (state["game"], state["game_hand"], state["hand"]) == (1, 1, 3)
+    give_up(again)
+    assert reopen(again).results[:3] == again.results
+
+
+def test_short_hands_teach_the_bot_nothing(game, monkeypatch):
+    smallest = game.bot.settings.smallest_stack
+    for stack, learned in ((smallest - 1, 0), (smallest, 1)):
+        game.start_over()
+        game.new_game(1, stack, STACK)
+        play_on(game, Random(1), (1, 0, 0))
+        assert len(game.results) == 1 and game.bot.model.hands == learned
+        assert bool(game.state()["habits"]) == bool(learned)
+
+
 # What the page is told
 
 def test_the_bots_cards_stay_hidden(game):
@@ -209,10 +398,11 @@ def test_frames_follow_the_hand(game):
     rng = Random(6)
     for _ in range(40):
         play_on(game, rng)
-        hand, steps = game.hand, play.frames(game.hand)
+        hand, steps = game.hand, play.frames(game.hand, game.chips)
         assert len(steps) == len(hand.history) + 1
         assert steps[0]["bets"] == ((50, 100) if hand.button == 0 else (100, 50))
-        assert steps[-1]["stacks"] == tuple(hand.stacks)
+        assert steps[-1]["stacks"] == tuple(had - paid for had, paid in
+                                            zip(game.chips, hand.contributed))
         assert steps[-1]["pot"] == sum(hand.contributed)
         assert steps[-1]["board"] == hand.board
         assert all(step["pot"] + sum(step["stacks"]) == 2 * STACK for step in steps)
@@ -221,7 +411,7 @@ def test_frames_follow_the_hand(game):
 
 def test_actions_are_described_as_at_a_table():
     def said(state, seat, action):
-        return play.describe_action(state, seat, action)
+        return play.describe_action(state, seat, action, (STACK, STACK))
 
     state = PublicState(YOU)
     assert said(state, YOU, FOLD) == "Fold"
@@ -233,6 +423,19 @@ def test_actions_are_described_as_at_a_table():
     state.bets = [0, 0]
     assert said(state, BOT, CHECK) == "Check"
     assert said(state, BOT, Action("raise", 300)) == "Bet 300"
+
+
+def test_an_all_in_names_the_player_it_puts_all_in():
+    def said(state, seat, action, chips):
+        return play.describe_action(state, seat, action, chips)
+
+    state, shove = PublicState(YOU, 3000), Action("raise", 3000)
+    assert said(state, YOU, shove, (3000, 9000)) == "Raise to 3,000, all in"
+    assert said(state, YOU, shove, (9000, 3000)) == "Raise to 3,000, puts the bot all in"
+    assert said(state, BOT, shove, (3000, 9000)) == "Raise to 3,000, puts you all in"
+    shoved = state.after_raise(YOU, 3000)
+    assert said(shoved, BOT, CALL, (3000, 9000)) == "Call 2,900"
+    assert said(shoved, BOT, CALL, (9000, 3000)) == "Call 2,900, all in"
 
 
 def test_the_bots_decisions_are_shown_next_to_the_baseline(game):
@@ -252,7 +455,7 @@ def test_a_first_bet_is_not_called_a_raise():
         hand.act(action)
     actions = (CHECK, Action("raise", 200), Action("raise", 9_900))
     decision = Decision(actions, (0.5, 0.25, 0.25), "exact")
-    shown = play.describe_choice(Choice(hand.view(), decision, decision, CHECK))
+    shown = play.describe_choice(Choice(hand.view(), decision, decision, CHECK), (STACK, STACK))
     assert [o["text"] for o in shown["options"]] == ["Check", "Bet 200", "Bet 9,900, all in"]
 
 
@@ -331,7 +534,7 @@ def test_only_the_last_hands_are_listed(game):
 
 def test_the_adjusted_result_leaves_out_the_board_cards_luck(game):
     play_hands(game, 40)
-    hands, state = play.read_hands(game.file), game.state()
+    hands, state = [hand for hand, _ in play.read_hands(game.file)], game.state()
     assert state["results"] == [hand.winnings()[YOU] for hand in hands]
     assert state["adjusted"] == [round(hand.winnings()[YOU] - play.board_luck(hand))
                                  for hand in hands]
@@ -357,9 +560,9 @@ def test_the_adjusted_result_says_nothing_during_a_hand(game):
 
 # Keeping the hands
 
-def test_the_bot_remembers_you_after_a_restart(game, stub_strategy, file):
+def test_the_bot_remembers_you_after_a_restart(game):
     play_hands(game, 26)
-    again = Game(stub_strategy, make_prior(), file, Random(3))
+    again = reopen(game)
     before, after = game.state(), again.state()
     assert len(before["results"]) == 26 and again.number == 27 and again.hand.button == YOU
     for part in ("trust", "model", "hands", "resets"):
@@ -370,11 +573,11 @@ def test_the_bot_remembers_you_after_a_restart(game, stub_strategy, file):
         assert np.array_equal(model, again.bot.model.models["habits"].counts[name])
 
 
-def test_a_line_cut_off_by_a_crash_is_dropped(game, stub_strategy, file):
+def test_a_line_cut_off_by_a_crash_is_dropped(game, file):
     play_hands(game, 2)
     with file.open("a") as stream:
         stream.write('{"button": 1, "de')
-    again = Game(stub_strategy, make_prior(), file, Random(3))
+    again = reopen(game)
     assert again.results == game.results
     act(again, "fold")
     assert len(play.read_hands(file)) == 3
@@ -383,6 +586,9 @@ def test_a_line_cut_off_by_a_crash_is_dropped(game, stub_strategy, file):
 @pytest.mark.parametrize("damaged", [
     "nonsense", "[]", '{"button": 0}', '{"button": 0, "deck": ["As"], "actions": []}',
     json.dumps({"button": 0, "deck": DECK[:9], "actions": [["call", 0]]}),
+    *(json.dumps({"new_game": chips}) for chips in ([0, 100], [100], [15_000, 5001], ["1", "1"])),
+    *(json.dumps({"button": 0, "deck": DECK[:9], "actions": [["fold", 0]], "chips": chips})
+      for chips in ([0, 5000], [15_000, 5001], [5000], 7, [5000.0, 5000], ["5000", "5000"])),
 ])
 def test_a_damaged_line_is_named(game, file, damaged):
     play_hands(game, 2)
@@ -440,6 +646,8 @@ def test_a_hand_over_the_web(ask, game):
     status, state = ask("POST", "/api/reveal", {"hand": 1})
     assert status == 200 and state["bot_cards"] == list(game.hand.holes[BOT])
     assert ask("POST", "/api/next", {"hand": 1})[1]["hand"] == 2
+    status, state = ask("POST", "/api/new-game", {"hand": 2, "you": 700, "bot": 900})
+    assert status == 200 and state["chips"] == [700, 900]
     assert ask("POST", "/api/start-over", {})[1]["results"] == []
 
 

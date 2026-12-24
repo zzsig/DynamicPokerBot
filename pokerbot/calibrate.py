@@ -21,6 +21,7 @@ from pokerbot.match import run_parallel
 from pokerbot.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
 from pokerbot.public import KIND, HandRecord, walk
 from pokerbot.search import SearchStrategy
+from pokerbot.stacks import AnyStack
 from pokerbot.table import Hand, PlayerActed
 from pokerbot.trained import TrainedStrategy
 
@@ -74,12 +75,14 @@ def measure_prior(strategy, hands: int, seed: int = 1, workers: int = 1) -> Prio
 
 
 def stored(strategy):
-    """The strategy that is looked up, without the solving on top of it.
+    """The strategy that is looked up, without what `AnyStack` and the solving add to it.
 
     Opponent models start from its habits even when the bot solves. Measuring the habits of a
     solving bot would take hours, and solving itself takes the opponent to play like this.
     """
-    return strategy.base if isinstance(strategy, SearchStrategy) else strategy
+    while isinstance(strategy, (AnyStack, SearchStrategy)):
+        strategy = strategy.base
+    return strategy
 
 
 def prior_path(label: str = "nearest") -> Path:
