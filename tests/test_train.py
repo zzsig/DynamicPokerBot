@@ -333,13 +333,21 @@ def test_training_goes_on_from_the_last_stage(folder, tmp_path):
     assert not list(folder.glob("*.part"))
 
 
-def test_training_makes_a_strategy_stronger(folder, few_cards, tmp_path):  # noqa: F811
-    new = Training(write_folder(tmp_path / "new", Trainer(1), river=0))
-    train._library.train_run(ctypes.byref(new.job), 1, 3200)  # hardly anything
-    new.save_as(0)
-    weak, strong = (exact.worst_case(TrainedStrategy(path), "turn", flops=3)[0].rate
-                    for path in (tmp_path / "new", folder))
-    assert strong < weak / 1.5
+def test_training_makes_a_strategy_stronger(few_cards, tmp_path):  # noqa: F811
+    """Only on the river, where the groups here are by strength. The threads do the deals in another
+    order each time, and what a random grouping learns on earlier streets varies a lot with that."""
+    folder = write_folder(tmp_path / "game", Trainer(1))
+    np.save(folder / trained.RIVER_GROUPS, np.arange(1981) * 12 // 1981)
+    training = Training(folder)
+
+    def worst_case():
+        training.save_as(0)
+        return exact.worst_case(TrainedStrategy(folder), "river", flops=3)[0].rate
+
+    train._library.train_run(ctypes.byref(training.job), 1, 3200)  # hardly anything
+    weak = worst_case()
+    training.run(640_000, workers=2)
+    assert worst_case() < weak / 2  # 65 runs gave 19 at most, against 54
 
 
 def test_wrong_files_are_refused(folder, tmp_path):
