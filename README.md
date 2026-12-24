@@ -8,7 +8,8 @@ it play the fixed strategy unless you add `--adapt`.
 ## Set up
 
 You need Python 3.11 or newer, about 10 GB of free disk space and 3 GB of free memory.
-Solving the turn and river while playing also needs a C compiler. Everything else works without one.
+Solving the turn and river while playing, exact scoring and training also need a C compiler.
+Everything else works without one.
 
 ```sh
 python -m venv .venv
@@ -111,6 +112,29 @@ python -m pokerbot match --trained FOLDER
 The adapting bot can run on any strategy. Add `--trained FOLDER` to `calibrate` once, and then to the
 other commands. `--solve` needs no `calibrate` of its own. ADAPTIVE.md has the details.
 
+A trained strategy can also be scored without playing hands, which is far quicker and leaves out the
+luck of the cards. The first line below gives what it wins against another one with the same bet
+sizes, the second what a perfect opponent wins from the turn on:
+
+```sh
+python -m pokerbot.exact FOLDER --against OTHER_FOLDER
+python -m pokerbot.exact FOLDER --worst-case turn
+```
+
+This cannot score the adapting bot or `--solve`, because they do not play a stored strategy, or a
+player with other bet sizes.
+
+You can also train here instead of with slumbot2019's own `run_tcfr`. It follows the same rules, uses
+the same files and is several times faster. The folder needs the betting tree and the card groups up to
+the turn, which slumbot2019 prepares. Each run goes on from the last stage in the folder:
+
+```sh
+python -m pokerbot.train FOLDER --deals 500 --stages 3   # millions of deals in each stage
+```
+
+Scoring and training have C parts, built by `pip install`. If there was no compiler then, install one
+(on a Mac, `xcode-select --install`) and run `pip install -e .` again.
+
 `--help` after any command lists its options. The same `--seed` always gives the same result.
 
 ## The game
@@ -140,6 +164,8 @@ blinds unless you add `--stack`.
 | `pokerbot/games.py` | Plays whole games, in which chips carry over. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
 | `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
+| `pokerbot/exact.py`, `_exact.c` | Scores a trained strategy over all starting hands at once, without playing. |
+| `pokerbot/train.py`, `_train.c` | Trains such a strategy, with slumbot2019's rules and files. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |

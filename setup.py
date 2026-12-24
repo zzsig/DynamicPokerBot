@@ -1,4 +1,4 @@
-"""Builds the solver's C part. Everything else about the package is in pyproject.toml."""
+"""Builds the parts written in C. Everything else about the package is in pyproject.toml."""
 
 import platform
 
@@ -6,10 +6,12 @@ from setuptools import Extension, setup
 
 FLAGS = ["-O3", "-std=c11", "-Wall"]
 if platform.machine() in ("x86_64", "AMD64"):
-    # The file is built on the computer that runs it, so it may use everything the processor has.
-    # Other processors, such as Apple's, need no flag for this.
+    # The files are built on the computer that runs them, so they may use everything the processor
+    # has. Other processors, such as Apple's, need no flag for this.
     FLAGS.append("-march=native")
 
-setup(ext_modules=[Extension("pokerbot._solver", ["pokerbot/_solver.c"],
+setup(ext_modules=[Extension(f"pokerbot.{name}", [f"pokerbot/{name}.c"],
+                             depends=["pokerbot/_hand_value.h"],
                              extra_compile_args=FLAGS,
-                             optional=True)])  # without a compiler, the rest still works
+                             optional=True)  # without a compiler, the rest still works
+                   for name in ("_exact", "_solver", "_train")])
