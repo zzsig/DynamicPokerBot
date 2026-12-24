@@ -208,8 +208,8 @@ from the flop on. The matches are from `pokerbot.exact --against` with two round
 
 The row with 100,000 boards is a run with training seed 1, the other two are one run with seed 2. With
 seed 1, 25,000 boards took 77 seconds and gave 95.9 ± 8.0. On 24 other flops (seed 8), a perfect opponent
-wins 104.5 ± 5.8 from the run with 88 seconds and 215.3 ± 25.5 from another run of the old way with 2.7
-billion deals.
+wins 104.5 ± 5.8 from the run with 88 seconds and 213.6 ± 25.8 from the old way's 2.7 billion deals. The
+difference on the same flops is 109.1 ± 21.4.
 
 - **After the flop:** a perfect opponent wins more there because more money gets there. On the flop,
   the pot is 4.2 big blinds on average over all hands with the new way (25,000 boards), and 1.9 with
