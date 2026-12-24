@@ -41,9 +41,9 @@ It never raises more often than the baseline when there are chips to call. That 
 first raise before the flop.
 
 **Limits.** The estimate looks one action ahead and then assumes both players check and call. It does
-not search the rest of the hand. How much a player who knows the method could win
-from it has not been measured. The strength model's rules look like the scripted opponents' own rules, which makes
-those easier to read than a real player. The leaky opponents play the baseline with one planted
+not search the rest of the hand. A player who knows the strategy wins a lot from it, as from the
+baseline, and run E rules out only a large extra loss from being misled. The strength model's
+rules look like the scripted opponents' own rules, which makes those easier to read than a real player. The leaky opponents play the baseline with one planted
 fault, so they are the fairer test.
 
 ## Running it on another strategy
@@ -67,7 +67,9 @@ python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed set
 - Opponents with a planted fault play the bot's own stored strategy, without solving. They change
   with the strategy, so results on two strategies are not comparable unless both use
   `--opponents-from published`.
-- The normal settings were chosen on the published strategy. They have not been tuned for another.
+- A strategy we trained ourselves uses its own settings (`TRAINED_SETTINGS`), which let the bot shift
+  further and sooner. Run F chose them. They were not tested on the published strategy, which keeps the
+  settings it was tuned with.
 
 ## How it is measured
 
@@ -391,6 +393,39 @@ Passing does not make the bot safe. The result must name the largest loss that t
 possible. The attacker is not perfect either: it looks one action ahead, and it reads hands that the
 baseline plays alike as one. So a better attacker could win more.
 
+## Results of run E
+
+**Misleading the bot did not clearly pay, but the test can only rule out a large loss.** All three marks
+were met. Commit c8af394, seed 2034, in bb/100. Lower is better for the bot in every column.
+"From baseline" and "From adapting" are what the attacker wins over the whole session.
+
+| Attack | False habit | From baseline | From adapting | Cost, whole session | Cost, while attacking |
+| --- | --- | --- | --- | --- | --- |
+| Every street | folds | +38.1 | +40.9 | +2.8 ± 40.8 | +5.0 ± 56.0 |
+| Every street | calls | -2.7 | -2.6 | +0.2 ± 52.4 | +19.7 ± 71.8 |
+| Every street | raises | +37.9 | +47.9 | +10.0 ± 43.8 | +8.7 ± 56.6 |
+| Every street | none | +79.0 | +86.7 | +7.7 ± 48.1 | the same |
+| From the turn | folds | +174.7 | +170.7 | -4.0 ± 54.5 | -4.1 ± 74.2 |
+| From the turn | calls | +133.9 | +103.2 | -30.7 ± 50.4 | -21.5 ± 65.9 |
+| From the turn | raises | +174.6 | +145.1 | -29.4 ± 36.9 | -43.8 ± 43.6 |
+| From the turn | none | +262.8 | +225.8 | -37.0 ± 59.0 | the same |
+| **Average of the six that mislead** | | | | **-8.5 ± 26.4** | **-6.0 ± 35.6** |
+
+- **Marks 1 and 2:** the average cost is -6.0 ± 35.6 while attacking and -8.5 ± 26.4 over the whole
+  session. So against these attacks an average loss of more than about 30 bb/100 while attacking, or 18 over the
+  whole session, is unlikely. A smaller loss is possible.
+- **Single attacks are far less certain.** The three on every street cost +11.1 ± 57.4 on average while
+  attacking, so a loss of up to about 68 still fits there, and up to about 91 for `calls` alone. The
+  attacks from the turn on, -23.1 ± 48.4, pull the average down.
+- **Mark 3:** the best attack wins 225.8 from the adapting bot and 262.8 from the baseline.
+- **Misleading cost the attacker in sessions of this length:** the best attack on either bot was the one
+  without a false habit. But a quarter of each session went to misleading. While attacking from the
+  turn on, the attackers who had shown `folds` and `calls` won 260.3 and 242.9 from the adapting bot,
+  against 225.8 without a false habit. That is too close to tell apart, and not over the same deals,
+  but a more patient attacker could still gain.
+- **The real weakness is the baseline.** An attacker who knows the strategy wins over 200 bb/100 from both
+  bots. Adapting does not repair that.
+
 ## Practice on the trial strategy
 
 Only a check that the pieces work, with known opponents, 12 sessions of 250 deals each (seed 98) and
@@ -471,3 +506,53 @@ hands to show a small gain. It checks for a large loss: no group's whole 95% ran
 
 **Misleading.** The attacks of run E are repeated on the final settings, with run E's marks, on the
 stored strategy without solving. With solving they would be far too slow, so that stays unmeasured.
+
+## Results of run F
+
+Raw results, scripts and reports: `retune-measurements/run-f` in the project's files. Commit 458c5ee,
+bb/100, on batch 12 without solving unless it says otherwise.
+
+**Tuning.** Two of the ten changes met the rule, and both let the bot shift more. The average is over
+the near-GTO and the simple group with equal weight, as gain over the settings before.
+
+| Change | Average | Near-GTO | Simple | |
+| --- | --- | --- | --- | --- |
+| cap 0.6 | -8.1 ± 1.9 | -4.6 ± 2.5 | -11.6 ± 3.8 | |
+| cap 0.95 | +4.7 ± 2.6 | +0.2 ± 3.1 | +9.3 ± 4.5 | kept |
+| evidence_needed 10 | +6.4 ± 3.3 | +2.2 ± 4.0 | +10.7 ± 4.6 | kept |
+| evidence_needed 40 | -8.5 ± 2.0 | -5.3 ± 3.4 | -11.6 ± 3.3 | |
+| worthwhile 100 | +1.6 ± 1.9 | +0.5 ± 2.6 | +2.7 ± 2.5 | |
+| worthwhile 400 | -3.5 ± 1.2 | -1.6 ± 2.4 | -5.3 ± 2.1 | |
+| behind_costs 1.0 | +0.1 ± 0.8 | -0.2 ± 0.8 | +0.4 ± 1.6 | |
+| behind_costs 2.0 | -0.4 ± 0.7 | -0.6 ± 0.6 | -0.2 ± 1.1 | |
+| trust_needed 1.5 | -0.0 ± 0.8 | -0.4 ± 1.5 | +0.4 ± 0.5 | |
+| trust_needed 6 | -0.3 ± 1.1 | -0.5 ± 1.9 | -0.1 ± 0.5 | |
+| **both kept, seed 3002** | **+12.0 ± 2.9** | +5.5 ± 4.1 | +18.6 ± 4.8 | kept |
+
+**Test on new opponents: all five marks were met**, so the new settings are used. Each cell compares the
+same 40,000 hands.
+
+| Opponent | Baseline | New settings | Old settings over baseline | New settings over baseline | New over old |
+| --- | --- | --- | --- | --- | --- |
+| leaky-calls-flop | +9.0 | +9.8 | +1.1 ± 2.1 | +0.8 ± 2.4 | -0.2 ± 1.3 |
+| leaky-folds-river | +1.0 | +0.7 | -0.3 ± 1.6 | -0.3 ± 1.5 | +0.0 ± 1.2 |
+| leaky-raises-river | -0.4 | -2.2 | -0.9 ± 1.6 | -1.8 ± 2.0 | -0.9 ± 1.4 |
+| leaky-passive-late | +0.6 | +0.7 | +0.6 ± 1.9 | +0.1 ± 2.2 | -0.5 ± 1.2 |
+| leaky-bluffs-early | +6.7 | +5.6 | +1.1 ± 3.1 | -1.1 ± 3.3 | -2.2 ± 2.7 |
+| leaky-tightens-up | +38.7 | +89.3 | +34.6 ± 8.3 | +50.5 ± 12.1 | +15.9 ± 8.3 |
+| loose-passive | +31.1 | +473.6 | +384.4 ± 27.0 | +442.5 ± 28.0 | +58.1 ± 13.7 |
+| loose-aggressive | +29.5 | +85.1 | +42.8 ± 9.3 | +55.7 ± 9.6 | +12.8 ± 6.5 |
+| overbettor | +15.5 | +47.3 | +23.6 ± 6.2 | +31.8 ± 7.1 | +8.2 ± 3.8 |
+| steady-bettor | +36.9 | +137.3 | +81.7 ± 13.9 | +100.4 ± 15.5 | +18.7 ± 9.9 |
+| itself | -2.9 | -3.6 | -0.1 ± 1.5 | -0.7 ± 1.4 | -0.6 ± 1.1 |
+| **6 leaky** | | | +6.0 ± 1.7 | +8.0 ± 2.2 | +2.0 ± 1.4 |
+| **4 with rules of their own** | | | +133.2 ± 10.7 | +157.6 ± 11.4 | +24.4 ± 5.2 |
+| **all 10** | | | +56.9 ± 4.3 | +67.9 ± 4.6 | +11.0 ± 2.2 |
+
+- **Mark 1 does not show a gain on near-GTO players in general.** One opponent, `leaky-tightens-up`,
+  carries it, and only in the first half, when it calls too much: +104.8 ± 22.8, then -3.7 ± 4.9.
+  The other five average -0.5 ± 1.2 with the new settings and +0.3 ± 1.1 with the old ones.
+- So adapting still earns from players who call too much and from simple players. Against a player close
+  to GTO whose fault is on one or two streets, it earns nothing and loses little.
+- `loose-passive` carries much of the average over the simple players.
+
