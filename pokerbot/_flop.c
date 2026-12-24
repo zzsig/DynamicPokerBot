@@ -173,8 +173,8 @@ INLINE float fold_amount(const Row *row, int me) {
 
 /* For each hand, the chance that the other player gets here with a hand that shares no card with
    it. `share` asks for that as a share of the chance over all hands, corrected for the river:
-   summed over the river cards that `h` allows, the groups' values then have exactly the weight
-   that the hands fitting `h` have. (`h` allows 46 river cards, and any pair of hands 44.) */
+   summed over the river cards that `h` allows, the groups' values then have the weight that the
+   hands fitting `h` have, to within 0.1%. (`h` allows 46 river cards, and any pair of hands 44.) */
 static void fitting(const Problem *p, const Lanes *restrict chance, int share,
                     Lanes *restrict out) {
     const int64_t n = p->hands;

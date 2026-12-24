@@ -3,6 +3,7 @@
 import ctypes
 import importlib.util
 import tracemalloc
+from collections import Counter, defaultdict
 from itertools import combinations
 from random import Random
 
@@ -201,7 +202,186 @@ def test_river_cards_that_do_the_same_are_of_one_kind():
     assert not flop._river_kinds(cards.groups, weights[cards.combos], 1).any()
 
 
+def test_river_cards_are_with_the_kind_they_are_closest_to():
+    weights = np.random.default_rng(1).random(len(COMBOS)) + 0.1
+    cards = flop._prepare(FLOP, weights)
+    weights = weights[cards.combos]
+    kinds = flop._river_kinds(cards.groups, weights, 6)
+    fitting = []
+    for turn in range(49):
+        rivers = np.delete(np.arange(49), turn)
+        places = np.ma.masked_equal(cards.groups[turn, rivers].astype(float), GROUPS - 1)
+        change = (places - places.mean(axis=0)).filled(0) * np.sqrt(weights)
+        mine = kinds[turn, rivers]
+        centers = np.array([change[mine == kind].mean(axis=0) for kind in range(6)])
+        apart = ((change[:, None] - centers) ** 2).sum(axis=2)
+        fitting.append(apart.argmin(axis=1) == mine)
+    assert np.mean(fitting) > 0.999
+
+
 # The solutions.
+
+class Plain:
+    """The method of the C part in plain Python, for the cards and hand groups of `solution`.
+
+    Every table belongs to one place: the flop, a turn card, or a turn card and a kind of river.
+    `reach` is how likely the other player is to hold each hand and to have played this way.
+    """
+
+    def __init__(self, solution, root, rounds, turn_cards, river_cards):
+        self.root, self.cards = root, solution._cards
+        self.kinds, self.ranges = solution._arrays["kinds"], solution._ranges.astype(float)
+        self.locks = {path: table[self.cards.combos].T for path, table in solution._locks.items()}
+        self.regrets, self.sums, self.visits = defaultdict(dict), defaultdict(dict), Counter()
+        turns, rivers = solution._turn_order, [list(order) for order in solution._river_order]
+        self.dealt = list(turns), list(map(list, rivers))
+        position = 0
+        for _ in range(rounds):
+            self.plan = []
+            for turn in np.take(turns, range(position, position + turn_cards), mode="wrap"):
+                self.plan.append((turn, rivers[turn][:river_cards]))
+                rivers[turn] = rivers[turn][river_cards:] + rivers[turn][:river_cards]
+            position += turn_cards
+            self.age("flop")
+            for turn, now in self.plan:
+                self.age(turn)
+                for kind in {self.kinds[turn, river] for river in now}:
+                    self.age((turn, kind))
+            for self.me in (0, 1):
+                self.on_flop("learn")
+
+    def age(self, place):
+        visit = self.visits[place]
+        self.visits[place] += 1
+        for table in self.regrets[place].values():
+            table *= np.where(table > 0, visit**1.5 / (visit**1.5 + 1), 0.5)
+        for table in self.sums[place].values():
+            table *= (visit / (visit + 1)) ** 2
+
+    def values(self, me, mode):
+        self.me, self.plan = me, [(turn, self.dealt[1][turn]) for turn in self.dealt[0]]
+        return self.on_flop(mode)
+
+    def on_flop(self, mode):
+        return self.walk(self.root, (), "flop", self.ranges[1 - self.me], mode, self.after_flop)
+
+    def walk(self, node, before, place, reach, mode, ending):
+        """What `me` wins with each hand. `before` is the betting on earlier streets."""
+        if node.kind != ACTS:
+            return ending(node, before, reach, mode)
+        path, shape = (*before, node.path), (len(node.moves), len(reach))
+        regrets, sums = (tables[place].setdefault(path, np.zeros(shape))
+                         for tables in (self.regrets, self.sums))
+        weights = np.maximum(regrets if mode == "learn" else sums, 0)
+        total = weights.sum(axis=0)
+        shares = np.where(total > 0, weights / np.where(total > 0, total, 1), 1 / len(weights))
+        fixed = place == "flop" and node.path in self.locks
+        if fixed:
+            shares = self.locks[node.path]
+        if node.player != self.me:
+            if mode == "learn":
+                sums += reach * shares
+            return sum(self.walk(child, before, place, reach * share, mode, ending)
+                       for child, share in zip(node.children, shares))
+        below = np.array([self.walk(child, before, place, reach, mode, ending)
+                          for child in node.children])
+        if mode == "best" and not fixed:
+            return below.max(axis=0)
+        value = (shares * below).sum(axis=0)
+        if mode == "learn" and not fixed:
+            regrets += below - value
+        return value
+
+    def fold(self, node):
+        return min(node.put_in) * (-1 if node.player == self.me else 1)
+
+    def sharing(self, reach):
+        """The chance of all hands that share a card with each hand, which counts itself twice."""
+        by_card = np.bincount(self.cards.cards.ravel(), np.repeat(reach, 2), len(DECK))
+        return by_card[self.cards.cards].sum(axis=1)
+
+    def after_flop(self, node, before, reach, mode):
+        if node.kind == FOLDED:
+            return self.fold(node) * (reach.sum() - self.sharing(reach) + reach)
+        total = 0
+        for turn, rivers in self.plan:
+            def after_turn(node, before, reach, mode):
+                return self.after_turn(turn, rivers, node, before, reach, mode)
+            alive = self.cards.alive[turn]
+            total += alive * self.walk(node.river or node, (*before, node.path), turn,
+                                       reach * alive, mode, after_turn)
+        return total / len(self.plan) * 49 / 45
+
+    def after_turn(self, turn, rivers, node, before, reach, mode):
+        everyone, sharing = reach.sum(), self.sharing(reach)
+        fitting = everyone - sharing + reach
+        if node.kind == FOLDED:
+            return self.fold(node) * fitting
+        if not everyone:
+            return fitting
+        total = 0
+        for river in rivers:
+            groups = self.cards.groups[turn, river]
+            grouped = np.bincount(groups, reach, GROUPS)
+            grouped[-1] = 0  # these hands are impossible now
+            values = self.walk(node.river or node, (*before, node.path),
+                               (turn, self.kinds[turn, river]), grouped, mode, self.after_river)
+            values[-1] = 0
+            total += values[groups]
+        return (total / len(rivers) * 48 / 44
+                * fitting / everyone * (1 - sharing / everyone / 44))
+
+    def after_river(self, node, before, reach, mode):
+        if node.kind == FOLDED:
+            return np.full(GROUPS, self.fold(node) * reach.sum())
+        below = np.cumsum(reach) - reach
+        return min(node.put_in) * (2 * below + reach - reach.sum())
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+def test_the_c_part_follows_the_method_exactly(fixed):
+    # Each round has every turn card, and more river cards than there are kinds of them.
+    rounds, turn_cards, river_cards = 3, 49, 8
+    root = build_flop(4000, 0, ONE_BET, ONE_BET, ONE_BET)
+    chances = np.random.default_rng(6).random(len(COMBOS))
+    locks = {(6000,): np.stack([chances, 1 - chances], axis=1)} if fixed else {}
+    solution = FlopSolution(FLOP, root, some_ranges(), rounds, turn_cards, river_cards,
+                            locks=locks, keep_later=True)
+    plain = Plain(solution, root, rounds, turn_cards, river_cards)
+    for path in ((), (CALL_MOVE,), (6000,), (CALL_MOVE, 6000)):
+        sums = plain.sums["flop"][path,] + 1e-12
+        found = solution.strategy(path)[solution._cards.combos].T
+        assert found == pytest.approx(sums / sums.sum(axis=0), abs=1e-4)
+    for seat in (0, 1):
+        for mode in ("average", "best"):
+            values = solution._hand_values(seat, mode == "best")
+            assert values == pytest.approx(plain.values(seat, mode), abs=0.5)
+
+
+def test_hands_that_share_a_card_never_meet():
+    board = ("Ks", "Kh", "Kd")
+    mine = only(("Kc4c", 1))  # it always wins, so only the size of the pot matters
+    root = build_flop(500, 0, NEVER, NEVER, NEVER)
+    checked = FlopSolution(board, root, [mine, only(("4c3c", 1), ("3d2h", 1))], 1, keep_later=True)
+    assert checked.value(0) == pytest.approx(500, abs=1)
+    # A bet that is always folded to.
+    root = build_flop(500, 0, ONE_BET, NEVER, NEVER)
+    locks = {(): always(1, 2), (1000,): always(0, 2)}
+    folded = FlopSolution(board, root, [mine, only(("Kc4c", 1), ("3d2h", 1))], 1, locks=locks,
+                          keep_later=True)
+    assert folded.value(0) == pytest.approx(500, abs=1)
+
+
+def test_hands_outside_the_ranges_are_played_sensibly():
+    # The same known game as below. A bet with a sure winner is called half of the time.
+    board = ("Ks", "Kh", "Kd")
+    ranges = [only(("Kc4c", 1), ("3c2d", 1)), only(("AhAs", 1))]
+    root = build_flop(1000, 0, ONE_BET, NEVER, NEVER)
+    solution = FlopSolution(board, root, ranges, 300, keep_later=True)
+    assert solution.strategy(())[number("Kc9d"), 1] > 0.95
+    assert solution.strategy((2000,))[number("Kc9d"), 1] > 0.95
+    # They also have their own places among the groups, instead of one above and one below.
+    assert len(np.unique(solution._arrays["groups"][3, 20])) > 20
 
 @pytest.mark.parametrize("mine, theirs", [("AsAd", "KsQs"), ("7h6h", "JhJd"), ("AcKc", "AdKd")])
 def test_checking_to_the_end_matches_dealing_every_card(mine, theirs):

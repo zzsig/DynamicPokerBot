@@ -13,7 +13,7 @@ from pokerbot.cards import COMBOS
 from pokerbot.match import play_match
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.search import SearchStrategy, Settings, _closest, _split, views
-from pokerbot.solver import CALL_MOVE, Sizes, Solution
+from pokerbot.solver import CALL_MOVE, FOLD_MOVE, Sizes, Solution
 from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
@@ -265,6 +265,23 @@ def test_the_flop_has_its_own_sizes_for_each_street():
     start, _ = _split(hand.history)
     turn = strategy._root(0, start, ()).children[0].children[0].river
     assert turn.moves[1] == 420 and turn.children[0].children[0].river.moves[1] == 540
+
+
+def test_the_usual_sizes_on_the_flop():
+    strategy = SearchStrategy(StubStrategy(), Settings(first_street="flop"))
+    root = strategy._root(0, _split(play(*TO_FLOP).history)[0], ())  # the pot is 600
+    assert root.moves == (CALL_MOVE, 198, 450)
+    check, small, large = root.children
+    assert small.moves == (FOLD_MOVE, CALL_MOVE, 198 + 996)
+    # All in comes in once it is at most four pots, and is the only third raise.
+    assert small.children[2].moves == (FOLD_MOVE, CALL_MOVE, 9700)
+    # Later there is one bet, no raise, and all in under the same rule.
+    turn = check.children[0].river
+    river = turn.children[0].children[0].river
+    for street in (turn, river):
+        assert street.moves == (CALL_MOVE, 450)
+        assert street.children[1].moves == (FOLD_MOVE, CALL_MOVE)
+    assert small.children[2].children[1].river.moves == (CALL_MOVE, 2241, 10000 - 1494)
 
 
 def test_the_bots_earlier_flop_play_stays_fixed_after_an_unknown_bet(from_flop):

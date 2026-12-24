@@ -146,16 +146,22 @@ These checks were made while choosing the settings, on flops that I picked mysel
   solved the whole game with every river hand kept apart (6,000 rounds, 3.5 minutes on four cores).
   Then one player's flop play was fixed to that of this solver and the other player adapted to it.
   Fixing it cost 0.17% of the pot for one player and 0.16% for the other, compared with fixing the
-  exact flop play. The uncertainty is about as large as the numbers.
+  slow program's own flop play. These compare the middles of ranges that are 2.0 to 3.1% of the pot wide,
+  because the slow solution was not finished either. So a small loss is likely, but not proven.
+- **Against a plain version of the method.** The tests hold a second version in plain Python. After three
+  rounds it gives the same strategy and values as the C part. This shows that the C part does what
+  this page says, and not how good the method is.
 - **Rounds.** With 500 rounds, the setting used in play, the cost against a much longer solution was
   0.32% and 0.18% of the pot on that flop. With 1,000 rounds it was under 0.1%.
 - **Simpler later streets.** Leaving out raises on the turn cost at most 0.1% of the pot on two flops.
   Leaving out river bets cost up to 1.5%, so one river bet stays.
 - **Against the stored strategies.** On eight chosen situations, the flop play of our long-trained
   strategy (11.7 billion deals) lost 3.6 to 23% of the pot to an opponent who knows it. The solver's
-  lost 0.7% at most. Later play was perfect for both in this comparison.
+  lost 0.7% at most. The solver itself is the judge here, as in measurement 1 below. It can't see
+  mistakes that come from its own groups of river hands or its correction for shared cards.
 - **Time and memory**, on a 2.3 GHz cloud server: 4 to 5.3 seconds on one core, and 1.8 to 2.5 on four, for each
-  flop. An unknown bet needs a second solution. The process used up to 160 MB.
+  flop. An unknown bet needs a second solution. The process used up to 160 MB. On GitHub's virtual
+  Mac with an M1 it took 4.2 to 5.7 seconds on one core, and 2.0 to 4.4 on its three.
 
 ## Plan for the measurements
 
