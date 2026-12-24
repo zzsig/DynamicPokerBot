@@ -4,8 +4,9 @@ The first part is about the turn and river, `--solve`. The flop, `--solve flop`,
 
 # The turn and river
 
-`--solve` adds this to either stored strategy. `pokerbot/search.py` describes the method and
-`pokerbot/solver.py` the solver.
+The play page does this by default (`--no-solve` turns it off). The commands for measuring only do it with
+`--solve`. It works on either stored strategy and with any stack. `pokerbot/search.py` describes the method
+and `pokerbot/solver.py` the solver.
 
 ## What it can and cannot do
 
@@ -119,7 +120,11 @@ against itself (15 turn and 9 river decisions): a turn decision
 that needs solving took about 2.7 seconds in the middle case and 4.3
 at most, and a river decision under 0.1 seconds. An unknown bet on the turn needs a second solution,
 so it takes about twice as long. The process used about 60 to 90 MB of its own memory, plus the
-stored strategy, which the system can drop from memory when it needs space. Not yet timed on a Mac.
+stored strategy, which the system can drop from memory when it needs space.
+
+**On a Mac**, GitHub's test machine with an M1 chip took 1.8 to 2.5 seconds for a turn decision and 0.1
+seconds on the river. It is a virtual machine, so a real M1 may differ a little. The automatic tests print
+these times for every push.
 
 ## The final trained strategy
 
@@ -153,10 +158,38 @@ a little.
 By the rule of the plan, solving is an improvement here too. From the turn on, these attackers found no
 way to win against solving, but a better one still might. The most room left is before the turn.
 
+## Shorter stacks
+
+On the play page chips carry over, so most hands are not played for 100 big blinds. The solver now uses the
+hand's real stack.
+
+**On the final trained strategy.** Before the turn, the bot then plays the 100 big blind strategy, fitted to
+the stack ([stacks.py](pokerbot/stacks.py)). This was tested at 20, 50 and 75 big blinds each. The plan was written before these runs, on the new seed 2037, and the code was commit 14c2f7e. None of
+the solver's settings were changed. The plan, script and raw results are with the project's files, in
+`default-strategy/short-stacks`.
+
+What the attacker from the turn on wins, in big blinds per 100 hands (lower is better for the bot), over
+2,000 hands at each stack:
+
+| Stack | Without solving | Without, solver's sizes | With solving | Change against the stronger attack |
+| --- | --- | --- | --- | --- |
+| 20 | +9.0 ± 24.6 | +15.5 ± 25.2 | -38.4 ± 26.6 | **-53.9 ± 24.2** |
+| 50 | +25.8 ± 42.7 | +50.6 ± 42.6 | -43.4 ± 46.8 | **-94.1 ± 47.3** |
+| 75 | +23.3 ± 57.7 | +30.4 ± 57.9 | -94.8 ± 55.6 | **-125.2 ± 60.6** |
+
+Head to head against the same strategy without it, over 6,000 hands at each stack, solving gains +0.8 ± 3.5
+at 20 big blinds, +3.5 ± 7.5 at 50 and +1.9 ± 10.5 at 75. None of these is clear.
+
+By the rule of the plan, solving is an improvement at all three stacks: it makes the bot harder to attack
+from the turn on, but no gain shows against a player who does not attack. As above, this attacker only checks
+and calls before the turn, so a better one may still win. Attacks with shared sizes or from before the flop
+were not run at these stacks.
+
 # The flop
 
 `--solve flop` also works out the flop, and then the turn and river as above. Every hand is weighed by
-the flop's solution when the turn comes. `pokerbot/flop.py` describes the method.
+the flop's solution when the turn comes. It works on every stored strategy and with any stack, but nothing
+does it by default. `pokerbot/flop.py` describes the method.
 
 ## What it can and cannot do
 
@@ -169,6 +202,9 @@ the flop's solution when the turn comes. `pokerbot/flop.py` describes the method
   at random otherwise. The stored strategy's mistakes before the flop stay, and an opponent who starts with very
   different hands can gain from that.
 - As on the turn, each street is solved on its own terms ("unsafe" solving).
+
+- So far it was only measured with 100 big blinds, on our long-trained strategy and the published one. The
+  default strategies for each stack size came later.
 
 ## How good its flop play is
 

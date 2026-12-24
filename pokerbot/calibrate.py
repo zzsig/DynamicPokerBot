@@ -26,6 +26,8 @@ from pokerbot.stacks import AnyStack
 from pokerbot.table import BIG_BLIND, STACK, Hand, PlayerActed
 from pokerbot.trained import TrainedStrategy
 
+# In the folder of a strategy that comes with its habits already measured.
+SHIPPED_HABITS = "habits.json"
 # How many showdowns of evidence the starting belief about card choice is worth.
 STYLE_SHOWDOWNS = 10
 
@@ -103,8 +105,11 @@ def load_prior(strategy, label: str = "nearest") -> Prior:
     """The habits of `strategy`, or of the stored one below it if it solves while playing."""
     strategy, path = stored(strategy), prior_path(label)
     check_sizes(strategy)
-    chosen = (f"--trained {shlex.quote(str(strategy.folder))}"
-              if isinstance(strategy, (TrainedStrategy, DepthStrategy))
+    ours = isinstance(strategy, (TrainedStrategy, DepthStrategy))
+    if ours and not path.exists():
+        shipped = strategy.folder / SHIPPED_HABITS
+        path = shipped if shipped.exists() else path
+    chosen = (f"--trained {shlex.quote(str(strategy.folder))}" if ours
               else f"--gaps {strategy.gaps}")
     command = f"python -m pokerbot.calibrate {chosen}"
     if sys.platform == "darwin":  # macOS does not reliably support the way workers are started

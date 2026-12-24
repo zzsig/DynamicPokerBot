@@ -58,13 +58,15 @@ def average_result(mine, theirs, board):
 def test_the_betting_follows_the_rules_of_the_table(seed):
     rng = Random(seed)
     level, button = rng.choice([100, 350, 1500, 4000, 9000]), rng.randrange(2)
-    hand = Hand.deal(rng, button)
+    stack = rng.choice([STACK, level + 20, level + 700, 2 * level])
+    hand = Hand.deal(rng, button, min(stack, STACK))
     if level > 100:
         hand.act(Action("raise", level))
     hand.act(CALL)
     if level == 100:
         hand.act(CHECK)
-    node = build_flop(level, 1 - button, MANY, Sizes((0.5,), (1.0,), 2), Sizes((0.1, 2.0), (), 1))
+    node = build_flop(level, 1 - button, MANY, Sizes((0.5,), (1.0,), 2), Sizes((0.1, 2.0), (), 1),
+                      stack=min(stack, STACK))
     while not hand.finished:
         if node.kind == RIVER_COMES:
             node = node.river

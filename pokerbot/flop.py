@@ -26,18 +26,20 @@ import numpy as np
 from pokerbot.cards import COMBOS, DECK
 from pokerbot.solver import (
     ACTS, RIVER_COMES, SHOWDOWN, SMALLEST_SHARE, Node, Sizes, Solution, build)
+from pokerbot.table import STACK
 
 GROUPS = 64  # the last one is for hands that a card makes impossible
 _NUMBER = {card: number for number, card in enumerate(DECK)}
 _COMBO_CARDS = np.array([[_NUMBER[a], _NUMBER[b]] for a, b in COMBOS], dtype=np.int64)
 
 
-def build_flop(level: int, first: int, flop: Sizes, turn: Sizes, river: Sizes, extra=None) -> Node:
+def build_flop(level: int, first: int, flop: Sizes, turn: Sizes, river: Sizes, extra=None,
+               stack: int = STACK) -> Node:
     """The betting from the flop on. The arguments are those of `solver.build`."""
-    root = build(level, first, flop, turn, extra)
+    root = build(level, first, flop, turn, extra, stack)
     for node in _in_order(root):
         if node.kind == RIVER_COMES:  # here: the turn
-            node.river = build(node.put_in[0], first, turn, river)
+            node.river = build(node.put_in[0], first, turn, river, stack=stack)
     return root
 
 
@@ -179,6 +181,13 @@ _found = importlib.util.find_spec("pokerbot._flop")
 _library = load_library(_found.origin if _found else None)
 
 
+def check_library() -> None:
+    """Raise an error that says what to do if no flop can be solved here."""
+    if _library is None:
+        raise RuntimeError("The flop solver's C part is missing or out of date. Install a C "
+                           "compiler and run `pip install -e .` again.")
+
+
 def usable_threads() -> int:
     """All processors, or one in a process that is itself one of several workers."""
     return 1 if multiprocessing.parent_process() else os.cpu_count() or 1
@@ -255,9 +264,7 @@ class FlopSolution(Solution):
         Each round uses `turn_cards` turn cards and `river_cards` river cards for each of them.
         `keep_later` is only needed for `value` and `gain`, and uses more memory.
         """
-        if _library is None:
-            raise RuntimeError("The flop solver's C part is missing or out of date. Install a C "
-                               "compiler and run `pip install -e .` again.")
+        check_library()
         if len(board) != 3:
             raise ValueError("Only the flop can be solved here")
         shares = np.asarray(ranges, dtype=np.float64).copy()

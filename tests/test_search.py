@@ -14,7 +14,8 @@ from pokerbot.match import play_match
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.search import SearchStrategy, Settings, _closest, _split, views
 from pokerbot.solver import CALL_MOVE, FOLD_MOVE, Sizes, Solution
-from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
+from pokerbot.stacks import AnyStack
+from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
                  river=Sizes((1.0,), (), 1), turn_rounds=16, turn_cards=12, river_rounds=30)
@@ -34,8 +35,8 @@ def from_flop():
     return SearchStrategy(StubStrategy(), FROM_FLOP)
 
 
-def play(*actions, cards=CARDS, button=0):
-    hand = Hand(cards, button)
+def play(*actions, cards=CARDS, button=0, stack=STACK):
+    hand = Hand(cards, button, stack)
     for action in actions:
         hand.act(action)
     return hand
@@ -99,7 +100,7 @@ def test_the_nuts_are_never_folded_and_nothing_is_called_with_nothing(strategy):
 
 def test_hands_are_weighed_by_the_stored_strategys_chances(strategy):
     start = play(*TO_TURN).history
-    ranges = strategy.ranges(0, 0, tuple(start))
+    ranges = strategy.ranges(0, 0, STACK, tuple(start))
     strong, weak = combo_index(("Kd", "Ks")), combo_index(("3c", "8d"))
     # Seat 0, the bot: a raise, then a check. The stub raises 0.5 and 0.1 of the time. When it is
     # free to check it does so with the chances of folding and calling together.
@@ -109,7 +110,7 @@ def test_hands_are_weighed_by_the_stored_strategys_chances(strategy):
     check = (0.9 * 0.5 + 0.1 / 3) / (0.9 * 0.9 + 0.1 / 3)
     assert ranges[1, strong] / ranges[1, weak] == pytest.approx(call * check)
     # From the other seat, seat 0 is the one who may surprise.
-    assert strategy.ranges(1, 0, tuple(start))[1, strong] != pytest.approx(ranges[1, strong])
+    assert strategy.ranges(1, 0, STACK, tuple(start))[1, strong] != pytest.approx(ranges[1, strong])
 
 
 def test_hands_with_a_board_card_are_ruled_out(strategy):
@@ -117,7 +118,7 @@ def test_hands_with_a_board_card_are_ruled_out(strategy):
         hand = play(*actions)
         start = tuple(hand.history)
         assert isinstance(start[-1], BoardDealt)
-        ranges = strategy.ranges(0, 0, start)
+        ranges = strategy.ranges(0, 0, STACK, start)
         used = np.array([bool(set(hole) & set(hand.board)) for hole in COMBOS])
         assert not ranges[:, used].any()
         assert (ranges[1, ~used] > 0).all()  # the other player may always surprise
@@ -126,8 +127,8 @@ def test_hands_with_a_board_card_are_ruled_out(strategy):
 def test_river_hands_are_weighed_by_the_turns_solution(strategy):
     turn = play(*TO_TURN)
     river = play(*TO_TURN, raise_to(600), CALL)
-    before = strategy.ranges(1, 0, tuple(turn.history))
-    after = strategy.ranges(1, 0, tuple(river.history))
+    before = strategy.ranges(1, 0, STACK, tuple(turn.history))
+    after = strategy.ranges(1, 0, STACK, tuple(river.history))
     a, b = combo_index(("As", "Ad")), combo_index(("8c", "8d"))
     bet = [strategy.decide(replace(turn.view(), hole=COMBOS[i])).probability(raise_to(600))
            for i in (a, b)]
@@ -153,7 +154,7 @@ def test_the_bots_earlier_play_stays_fixed_after_an_unknown_bet(strategy):
     decision = strategy.decide(first.view())
     strategy.decide(later.view())
     start, extra = tuple(first.history), (((CALL_MOVE,), 0, 777),)
-    solution = strategy._solve(1, 0, start, extra)
+    solution = strategy._solve(1, 0, STACK, start, extra)
     assert 777 in solution.node((CALL_MOVE,)).moves
     kept = solution.strategy(())[combo_index(first.view().hole)]
     assert kept.tolist() == list(decision.probabilities)
@@ -165,25 +166,25 @@ def test_the_other_players_earlier_play_is_worked_out_again(strategy):
     hand = play(*TO_TURN, CHECK, raise_to(600), raise_to(2222))
     start, _ = _split(hand.history)
     path = (CALL_MOVE, 600)
-    solution = strategy._solve(0, 0, start, ((path, 1, 2222),))
+    solution = strategy._solve(0, 0, STACK, start, ((path, 1, 2222),))
     assert set(solution._locks) == {(CALL_MOVE,)}  # the bot's bet, and not seat 1's check
-    before = strategy._solve(0, 0, start, ())
+    before = strategy._solve(0, 0, STACK, start, ())
     assert (solution.strategy((CALL_MOVE,)) == before.strategy((CALL_MOVE,))).all()
 
 
 def test_solving_uses_the_hands_as_the_bots_seat_sees_them(strategy, monkeypatch):
     seen = []
 
-    def record(board, root, ranges, *rest):
+    def record(board, root, ranges, *rest, **more):
         seen.append(ranges)
-        return Solution(board, root, ranges, *rest)
+        return Solution(board, root, ranges, *rest, **more)
 
     monkeypatch.setattr("pokerbot.search.Solution", record)
     view = play(*TO_TURN).view()
     strategy.decide(view)
     start, _ = _split(view.history)
-    assert (seen[0] == strategy.ranges(view.seat, 0, start)).all()
-    assert (seen[0] != strategy.ranges(1 - view.seat, 0, start)).any()
+    assert (seen[0] == strategy.ranges(view.seat, 0, STACK, start)).all()
+    assert (seen[0] != strategy.ranges(1 - view.seat, 0, STACK, start)).any()
 
 
 def test_each_street_has_its_own_sizes():
@@ -193,7 +194,7 @@ def test_each_street_has_its_own_sizes():
     raises = [strategy.spot(play(*moves).view()).actions[1] for moves in (TO_TURN, TO_RIVER)]
     assert raises == [raise_to(300), raise_to(540)]
     start, _ = _split(play(*TO_TURN).history)
-    ending = strategy._root(0, start, ()).children[0].children[0]
+    ending = strategy._root(0, STACK, start, ()).children[0].children[0]
     assert ending.river.moves == (CALL_MOVE, 420, 9700)
 
 
@@ -212,7 +213,7 @@ def test_the_closest_known_size_stands_in_before_the_turn():
 
 def test_replaying_shows_each_decision():
     hand = play(*TO_RIVER)
-    seen = list(views(0, tuple(hand.history)))
+    seen = list(views(0, STACK, tuple(hand.history)))
     assert [action for _, action in seen] == list(TO_RIVER)
     assert [view.seat for view, _ in seen] == [0, 1, 1, 0, 1, 0]
     assert seen[-1][0].board == CARDS[4:8]
@@ -245,8 +246,8 @@ def test_every_street_from_the_flop_on_is_solved(from_flop, actions):
 def test_turn_hands_are_weighed_by_the_flops_solution(from_flop):
     flop = play(*TO_FLOP)
     turn = play(*TO_FLOP, raise_to(600), CALL)
-    before = from_flop.ranges(1, 0, tuple(flop.history))
-    after = from_flop.ranges(1, 0, tuple(turn.history))
+    before = from_flop.ranges(1, 0, STACK, tuple(flop.history))
+    after = from_flop.ranges(1, 0, STACK, tuple(turn.history))
     a, b = combo_index(("As", "Ad")), combo_index(("8c", "8d"))
     bet = [from_flop.decide(replace(flop.view(), hole=COMBOS[i])).probability(raise_to(600))
            for i in (a, b)]
@@ -263,13 +264,13 @@ def test_the_flop_has_its_own_sizes_for_each_street():
     hand = play(*TO_FLOP)
     assert strategy.spot(hand.view()).actions[1] == raise_to(300)
     start, _ = _split(hand.history)
-    turn = strategy._root(0, start, ()).children[0].children[0].river
+    turn = strategy._root(0, STACK, start, ()).children[0].children[0].river
     assert turn.moves[1] == 420 and turn.children[0].children[0].river.moves[1] == 540
 
 
 def test_the_usual_sizes_on_the_flop():
     strategy = SearchStrategy(StubStrategy(), Settings(first_street="flop"))
-    root = strategy._root(0, _split(play(*TO_FLOP).history)[0], ())  # the pot is 600
+    root = strategy._root(0, STACK, _split(play(*TO_FLOP).history)[0], ())  # the pot is 600
     assert root.moves == (CALL_MOVE, 198, 450)
     check, small, large = root.children
     assert small.moves == (FOLD_MOVE, CALL_MOVE, 198 + 996)
@@ -289,7 +290,8 @@ def test_the_bots_earlier_flop_play_stays_fixed_after_an_unknown_bet(from_flop):
     first, later = play(*TO_FLOP), play(*TO_FLOP, CHECK, raise_to(777))
     decision = from_flop.decide(first.view())
     from_flop.decide(later.view())
-    solution = from_flop._solve(1, 0, tuple(first.history), (((CALL_MOVE,), 0, 777),))
+    solution = from_flop._solve(1, 0, STACK, tuple(first.history),
+                                (((CALL_MOVE,), 0, 777),))
     assert 777 in solution.node((CALL_MOVE,)).moves
     kept = solution.strategy(())[combo_index(first.view().hole)]
     assert kept.tolist() == list(decision.probabilities)
@@ -306,6 +308,92 @@ def test_the_attacker_can_measure_it_from_the_flop(from_flop):
     results = [[attack_hand(Attacker(strategy, "flop"), 1, i) for i in range(4)]
                for strategy in (from_flop, again)]
     assert results[0] == results[1] and np.isfinite(results).all()
+
+
+# Shorter stacks.
+
+def test_the_bets_fit_the_real_stack():
+    strategy = SearchStrategy(AnyStack(StubStrategy()), QUICK)
+    turn = play(*TO_TURN, stack=2000)  # 300 each, and 1700 left
+    assert strategy.spot(turn.view()).actions == (CHECK, raise_to(600), raise_to(1700))
+    facing = play(*TO_TURN, raise_to(1700), stack=2000).view()
+    assert strategy.spot(facing).actions == (FOLD, CALL)
+    river = play(*TO_TURN, raise_to(600), CALL, stack=2000).view()  # 900 each, and 1100 left
+    assert strategy.spot(river).actions == (CHECK, raise_to(1100))
+    # During the turn the river is planned for the same stack.
+    start, _ = _split(turn.history)
+    ending = strategy._root(0, 2000, start, ()).children[0].children[0]
+    assert ending.river.moves == (CALL_MOVE, 1700)
+
+
+def test_flop_bets_fit_the_real_stack():
+    strategy = SearchStrategy(AnyStack(StubStrategy()), FROM_FLOP)
+    flop = play(*TO_FLOP, stack=2000)  # 300 each, and 1700 left
+    assert strategy.spot(flop.view()).actions == (CHECK, raise_to(600), raise_to(1700))
+    # During the flop, the turn and river are planned for the same stack.
+    root = strategy._root(0, 2000, _split(flop.history)[0], ())
+    turn = root.children[0].children[0].river
+    assert turn.moves == (CALL_MOVE, 600, 1700)
+    assert turn.children[0].children[0].river.moves == (CALL_MOVE, 1700)
+    after_a_bet = root.children[1].children[1].river  # 900 each, and 1100 left
+    assert after_a_bet.moves == (CALL_MOVE, 1100)
+
+
+@pytest.mark.parametrize("settings, start", [(QUICK, TO_TURN), (FROM_FLOP, TO_FLOP)])
+def test_the_same_betting_with_another_stack_is_solved_again(settings, start):
+    strategy = SearchStrategy(AnyStack(StubStrategy()), settings)
+    for stack in (STACK, 1000, STACK):
+        decision = strategy.decide(play(*start, stack=stack).view())
+        fresh = SearchStrategy(AnyStack(StubStrategy()), settings)
+        assert decision == fresh.decide(play(*start, stack=stack).view())
+        assert decision.actions[-1] == raise_to(stack - 300)
+
+
+def test_the_stored_strategy_is_asked_about_the_real_stack(monkeypatch):
+    base, asked = StubStrategy(), set()
+    spot = base.spot
+    monkeypatch.setattr(base, "spot", lambda view: asked.add(view.stack) or spot(view))
+    hand = play(*TO_TURN, stack=2000)
+    SearchStrategy(base, QUICK).ranges(0, 0, 2000, tuple(hand.history))
+    assert asked == {2000}
+
+
+def test_with_full_stacks_the_order_of_the_wrappers_does_not_matter():
+    view = play(*TO_TURN).view()
+    inside = AnyStack(SearchStrategy(StubStrategy(), QUICK)).decide(view)
+    assert SearchStrategy(AnyStack(StubStrategy()), QUICK).decide(view) == inside
+
+
+@pytest.mark.parametrize("settings", [QUICK, FROM_FLOP], ids=["turn", "flop"])
+@pytest.mark.parametrize("stack", [120, 350, 1000, 2700, 9900])
+def test_whole_hands_with_any_stack(stack, settings):
+    strategy = SearchStrategy(AnyStack(StubStrategy()), settings)
+    rng = Random(stack)
+    for number in range(6):
+        hand = Hand.deal(rng, number % 2, stack)
+        while not hand.finished:
+            view = hand.view()
+            decision = strategy.decide(view)
+            if view.street in (settings.first_street, "turn", "river"):
+                assert decision.source == "solved"
+            likely = [a for a in decision.actions if a.kind != "fold"]
+            if view.can_raise and rng.random() < 0.3:  # sizes that were not considered
+                likely = [raise_to(rng.randint(view.min_raise_to, view.max_raise_to))]
+            hand.act(rng.choice(likely))
+        assert max(map(abs, hand.winnings())) <= stack
+
+
+def test_without_the_c_part_it_says_so_before_playing(monkeypatch):
+    monkeypatch.setattr("pokerbot.solver._library", None)
+    with pytest.raises(RuntimeError, match="pip install"):
+        SearchStrategy(StubStrategy(), QUICK)
+
+
+def test_without_the_flops_c_part_only_solving_from_the_flop_is_refused(monkeypatch):
+    monkeypatch.setattr("pokerbot.flop._library", None)
+    SearchStrategy(StubStrategy(), QUICK)
+    with pytest.raises(RuntimeError, match="pip install"):
+        SearchStrategy(StubStrategy(), FROM_FLOP)
 
 
 # Whole hands.

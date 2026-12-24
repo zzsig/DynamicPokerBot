@@ -1,5 +1,8 @@
 """Fetch the published strategy and turn it into files the bot can read quickly.
 
+The bot plays our own strategy unless told otherwise (see `pokerbot.download`). This one is only
+needed for `--published`, and to play against it.
+
 The strategy is release v0.5.3 of CFR-NLHE-6max (MIT licensed code by Davide Berweger
 Gaillard). Nothing from it is copied into this repository. `python -m pokerbot.baseline`
 downloads it into the data folder, checks every file against the hashes below and converts it.
@@ -147,21 +150,24 @@ def fetch_source(data: Path) -> None:
 
 
 def fetch_asset(folder: Path, name: str, progress: _Progress | None = None) -> None:
-    """Download a file, unless a good copy is there already."""
-    path = folder / name
-    if path.exists() and file_sha256(path) == SHA256[name]:
-        return
     url = f"https://github.com/{REPOSITORY}/releases/download/{RELEASE}/{name}"
-    temporary = path.with_name(name + ".partial")
+    fetch(url, folder / name, SHA256[name], progress)
+
+
+def fetch(url: str, path: Path, sha256: str, progress: _Progress | None = None) -> None:
+    """Download a file, unless a good copy is there already."""
+    if path.exists() and file_sha256(path) == sha256:
+        return
+    temporary = path.with_name(path.name + ".partial")
     with _open(url) as response, temporary.open("wb") as output:
         while block := response.read(1 << 20):
             output.write(block)
             if progress:
                 progress.add(len(block))
     # A dropped connection looks like the end of the file, so only the checksum shows it.
-    if file_sha256(temporary) != SHA256[name]:
+    if file_sha256(temporary) != sha256:
         temporary.unlink()
-        raise OSError(f"The download of {name} was cut off or damaged.")
+        raise OSError(f"The download of {path.name} was cut off or damaged.")
     temporary.replace(path)
 
 
@@ -343,7 +349,7 @@ def describe_error(error: Exception) -> str:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Download and prepare the bot's strategy.",
+    parser = argparse.ArgumentParser(description="Download and prepare the published strategy.",
                                      epilog="Set POKERBOT_DATA to keep it in another folder.")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--code-only", action="store_true",

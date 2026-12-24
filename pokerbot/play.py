@@ -1,5 +1,9 @@
 """Play against the adapting bot in your browser: `python -m pokerbot.play`.
 
+It plays our own trained strategy, works out the turn and river while you play (see
+`pokerbot/search.py`), and shifts its betting to how you play. It downloads the strategy the first
+time.
+
 A game goes on, hand after hand, until one player has all the chips. The next game then starts with
 the same stacks, or with others that you choose.
 
@@ -9,10 +13,12 @@ bot still knows you, and your result is still there, the next time you start it.
 
 import argparse
 import json
+import tarfile
 import webbrowser
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from random import Random, SystemRandom
@@ -21,18 +27,18 @@ from threading import Lock
 import eval7
 import numpy as np
 
-from pokerbot import baseline
+from pokerbot import baseline, download
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cards import hand_value
+from pokerbot.cli import add_strategy_options, make_strategy, strategy_label
 from pokerbot.luck import board_luck
 from pokerbot.match import summarize
 from pokerbot.opponent_model import group
 from pokerbot.public import FOLD_, KIND, RAISE_, PublicState, walk
 from pokerbot.sessions import record_hand
-from pokerbot.strategy import Decision, GtoStrategy
-from pokerbot.stacks import AnyStack
+from pokerbot.strategy import Decision
 from pokerbot.table import BIG_BLIND, FOLD, STACK, STREETS, Action, Hand, PlayerActed, View
 
 YOU, BOT = 0, 1
@@ -501,15 +507,26 @@ def main():
     parser = argparse.ArgumentParser(description="Play against the adapting bot in your browser.")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-browser", action="store_true", help="do not open the page")
+    parser.add_argument("--no-solve", dest="solve", action="store_const", const=None, default="turn",
+                        help="look up the turn and river too, for a computer that is too slow or "
+                             "has no C compiler")
+    add_strategy_options(parser, solve=False)
     args = parser.parse_args()
+    if not args.trained and not args.gaps:
+        try:
+            download.get()
+        except (OSError, ValueError, HTTPException, tarfile.TarError) as error:
+            parser.exit(1, f"The bot's strategy is not ready yet. {baseline.describe_error(error)}\n")
     print("Loading the bot...", flush=True)
     try:
-        strategy = AnyStack(GtoStrategy())
-        prior = load_prior(strategy)
+        strategy = make_strategy(args)
+        prior = load_prior(strategy, strategy_label(args, solve=False))
         warm_up()
         game = Game(strategy, prior, baseline.data_dir() / "play" / "hands.jsonl")
     except (FileNotFoundError, ValueError) as error:
         parser.exit(1, f"{error}\n")
+    except RuntimeError as error:  # it cannot solve here
+        parser.exit(1, f"{error} Or play without solving: add --no-solve.\n")
     try:
         server = make_server(game, args.port)
     except OSError as error:
