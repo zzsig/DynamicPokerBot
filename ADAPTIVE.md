@@ -507,6 +507,19 @@ hands to show a small gain. It checks for a large loss: no group's whole 95% ran
 **Misleading.** The attacks of run E are repeated on the final settings, with run E's marks, on the
 stored strategy without solving. With solving they would be far too slow, so that stays unmeasured.
 
+**Repeat of the missed mark.** Written after the misleading run missed mark 3, and before the repeat.
+The attack on every street without a false habit won 53.2 ± 50.2 more from the adapting bot than from
+the baseline. It was the worst of eight attacks, so luck may have made it look worse than it is. The run
+also cannot tell whether the new settings cause the loss or adapting itself. So this attack plays 20 new
+sessions of 300 deals, seed 2037, against the baseline, the old settings and the new ones, on the same deals.
+
+- The new settings are easier to attack if the attacker wins more from them than from the old ones, with
+  the whole 95% range above zero. The advice is then to go back to the old settings.
+- Adapting itself makes the bot easier to attack if the same holds for the old settings against the
+  baseline.
+- Otherwise the result is "not settled", with the largest loss the ranges leave possible. The missed
+  mark stays missed either way.
+
 ## Results of run F
 
 Raw results, scripts and reports: `retune-measurements/run-f` in the project's files. Commit 458c5ee,
