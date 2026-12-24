@@ -9,7 +9,7 @@ from pokerbot.attack import Attacker, attack_hand
 from pokerbot.cards import DECK
 from pokerbot.opponents import GtoBot
 from pokerbot.sessions import play_session
-from pokerbot.table import CALL, FOLD, Action, Hand
+from pokerbot.table import CALL, FOLD, STACK, Action, Hand
 from pokerbot.weak import (
     AVERAGE, FLUSH, FULL_HOUSE, NOTHING, ON_THE_BOARD, PRACTICE, SHARE, Habits, Kind, Person,
     KnownPerson, favourites, feel)
@@ -27,11 +27,11 @@ def cards(text):
     return tuple(text.split())
 
 
-def spot(hole, board="", actions=(), button=0, theirs="2c 2d"):
+def spot(hole, board="", actions=(), button=0, theirs="2c 2d", stack=STACK):
     """Seat 0's view with `hole`, after `actions` of both players."""
     used = cards(hole) + cards(theirs) + cards(board)
     rest = [card for card in cards("3c 4d 8h 9s Jc Qd 5h 6s Tc Kd") if card not in used]
-    hand = Hand([*used, *rest], button)
+    hand = Hand([*used, *rest], button, stack)
     for action in actions:
         hand.act(action)
     view = hand.view()
@@ -369,6 +369,14 @@ def test_after_a_call_it_rarely_folds_to_a_raise():
     assert raising(habits, facing(500)) == pytest.approx(0.02)
     folds = [folding(replace(habits, defends=share), facing(500)) for share in (0.8, 0.6, 0.4)]
     assert folds == sorted(folds) and folds[0] < 0.5 * folds[2]
+
+
+def test_after_a_call_it_never_folds_to_half_a_big_blind_more():
+    # The opponent is all in for less than a full raise, so every hand that called goes on.
+    habits = replace(SOMEONE, opens=0.2, limps=0.5)
+    for hole in ("Ah Ad", "Jh 8d", "9h 4d"):
+        view = spot(hole, "", [CALL, raise_to(150)], stack=150)
+        assert view.to_call == 50 and folding(habits, view) == 0
 
 
 def test_a_draw_adds_nothing_to_a_good_pair():
