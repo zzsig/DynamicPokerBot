@@ -338,9 +338,9 @@ def _raises(view: View) -> int:
 
 
 def _last_raise(view: View) -> tuple[int | None, bool]:
-    """Who made the last bet or raise before this street, and whether that was on the one before it."""
+    """Who bet or raised last when nobody has on this street, and whether it was on the one before."""
     last = [event for event in view.history if isinstance(event, PlayerActed)
-            and event.action.kind == "raise" and event.street != view.street]
+            and event.action.kind == "raise"]
     if not last:
         return None, False
     return last[-1].seat, STREETS.index(last[-1].street) == STREETS.index(view.street) - 1
