@@ -21,7 +21,7 @@ The folder, the betting tree, the card groups and the strategy files are the one
   is good early, and then each of the other 1,580 flops begins with what a similar one has learned.
 
 Each flop needs its own card groups. Threads share the tables without waiting for each other, so
-the result differs a little from run to run. Below 13,000 boards, some flops have not come up yet.
+the result differs a little from run to run. Below 10,000 boards, the other flops play at random.
 """
 
 import argparse

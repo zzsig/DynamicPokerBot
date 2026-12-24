@@ -179,3 +179,44 @@ above, the bot wins 21.1 ± 5.2 there.
 
 That the bot learns and adapts only with at least 50 big blinds at stake is a judgement. Other limits
 were not tested.
+
+## Two ways of training
+
+These ran on commit 953cb58 on a cloud computer with 4 cores (Intel Xeon, 2.3 GHz), at 100 big blinds with
+the small betting tree. The card groups keep all flop hands apart and have 1,927 groups on the turn and
+1,950 on the river. The scores, matches and scripts are in the project's shared folder `fast-training`.
+
+**The new way of training is stronger after 43 seconds than the old one after about 15 minutes.** A
+perfect opponent wins half as much from its strategy, and it wins the match. More of the money goes
+in after the flop, though, and there a perfect opponent wins more from it than from the old strategy.
+
+| Training | Time | A perfect opponent wins | From the flop on | Match against the old way's 2.7 billion deals |
+| --- | --- | --- | --- | --- |
+| `pokerbot.train`, 675 million deals | 4 min | 284.0 ± 33.4 | 54.2 ± 4.4 | |
+| `pokerbot.train`, 1.35 billion deals | 8 min | 246.2 ± 34.4 | 45.3 ± 4.4 | |
+| `pokerbot.train`, 2.7 billion deals | 14 to 16 min | 212.8 ± 31.1 | 41.7 ± 4.4 | |
+| `pokerbot.all_hands`, 12,500 boards | 43 s | 103.4 ± 7.6 | 66.9 ± 5.7 | +10.5 ± 0.4 |
+| `pokerbot.all_hands`, 25,000 boards | 88 s | 95.6 ± 9.7 | 69.4 ± 6.9 | +16.9 ± 0.4 |
+| `pokerbot.all_hands`, 100,000 boards | 5.3 min | 95.8 ± 10.0 | 76.8 ± 7.1 | +25.6 ± 0.4 |
+
+The results are in bb/100. The perfect opponent knows the strategy and plays perfectly from the first
+decision on, with the same bet sizes. Lower is better. This is measured on 12 random flops (seed 7) with
+all turns and rivers. What the opponent does before the flop is chosen on the other 11 flops, so it
+cannot fit its choices to the luck of one. The next column counts only what it wins by playing better
+from the flop on. The matches are from `pokerbot.exact --against` with two rounds.
+
+The row with 100,000 boards is a run with training seed 1, the other two are one run with seed 2. With
+seed 1, 25,000 boards took 77 seconds and gave 95.9 ± 8.0. On 24 other flops (seed 8), a perfect opponent
+wins 104.5 ± 5.8 from the run with 88 seconds and 215.3 ± 25.5 from another run of the old way with 2.7
+billion deals.
+
+- **After the flop:** a perfect opponent wins more there because more money gets there. On the flop,
+  the pot is 4.2 big blinds on average over all hands with the new way (25,000 boards), and 1.9 with
+  the old way. For each big blind in that pot, the opponent wins about the same: 17% and 22% of it.
+- **Longer training:** after 88 seconds it no longer helps against a perfect opponent, but it still
+  does in matches. The strategy of 88 seconds loses 17.2 ± 0.2 to one with 350,000 boards, and the one of
+  5.3 minutes loses 5.0 ± 0.1. That one is from commit 2d67d40, before the first boards came from a few
+  flops only.
+- **The first boards:** without that start, 25,000 boards give 174.8 ± 43.0 and 100,000 give 108.3 ± 20.0.
+  With 5,000 instead of 10,000 first boards, 25,000 boards give 109.8 ± 12.0.
+- **Not tested:** other stack sizes, other betting trees, and other card groups on the flop.
