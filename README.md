@@ -8,7 +8,7 @@ you add `--solve` and `--adapt`.
 
 ## Set up
 
-You need Python 3.11 or newer, about 4 GB of free disk space, 1 GB of free memory and a C compiler.
+You need Python 3.11.4 or newer, about 4 GB of free disk space, 1 GB of free memory and a C compiler.
 Without a compiler you can still play with `--no-solve`, but exact scoring and training do not work.
 
 ```sh

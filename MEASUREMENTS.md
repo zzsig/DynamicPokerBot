@@ -14,8 +14,9 @@ river while playing. The parts of this file below are about the published strate
 before and which `--published` still plays.
 
 **The change is mostly about safety.** Looked up without solving, ours is about as good as the published
-one head to head, and much harder to attack. With solving, the attacker from the turn on found no way to
-win at all ([SOLVING.md](SOLVING.md)).
+one head to head, and much harder to attack from the turn on. With solving, that attacker found no way to
+win at all at 100 big blinds ([SOLVING.md](SOLVING.md)). The attacker who starts before the flop with
+shared sizes wins a lot from both, and no difference shows.
 
 | Measured without solving, bb/100 | Ours | Published |
 | --- | --- | --- |
@@ -26,6 +27,7 @@ win at all ([SOLVING.md](SOLVING.md)).
 | Attacker from the turn wins | 52.6 ± 22.6 | 309.1 ± 24.1 |
 | Attacker from the turn wins, shared sizes | 101.9 ± 37.6 | 371.1 ± 62 |
 | Attacker from before the flop wins | 12.1 ± 15.7 | 49.5 ± 20.0 |
+| Attacker from before the flop wins, shared sizes | 86.0 ± 28.9 | 102.8, on fewer hands (change on the same deals +0.7 ± 53.7) |
 
 Ours beat all 12 scripted opponents, where the published one lost to three. It won 95 more from
 `calls-too-much` but 153 less from `random` and 109 less from `maniac`, and on average no more than the
