@@ -182,6 +182,7 @@ def test_match_with_the_adapting_bot(run, habits, tmp_path):
     saved = json.loads((tmp_path / "new" / "match-maniac-nearest-adapt-seed-5.json").read_text())
     rows = saved["chips_per_hand_by_session"]
     assert len(rows) == 3 and sum(rows) / 3 == pytest.approx(saved["big_blinds_per_100"])
+    assert saved["adapt_settings"]["cap"] == AdaptSettings().cap
     assert saved["adapt"] and saved["session"] == 20 and saved["sources"]["preflop exact"] > 60
 
 

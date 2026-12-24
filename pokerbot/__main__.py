@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from collections import Counter
+from dataclasses import asdict
 from pathlib import Path
 from random import Random
 
@@ -46,6 +47,8 @@ def save(args, strategy, name: str, **details) -> None:
         return
     record = {"name": name, "seed": args.seed, **strategy_details(args), "adapt": args.adapt,
               "commit": commit(), "strategy_sha256": strategy.checksums(), **details}
+    if args.adapt:
+        record["adapt_settings"] = asdict(adapt_settings(strategy))
     adapt = "-adapt" if args.adapt else ""
     (args.save / f"{name}-{strategy_label(args)}{adapt}-seed-{args.seed}.json").write_text(
         json.dumps(record) + "\n")

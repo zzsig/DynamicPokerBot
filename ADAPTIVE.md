@@ -551,8 +551,24 @@ same 40,000 hands.
 
 - **Mark 1 does not show a gain on near-GTO players in general.** One opponent, `leaky-tightens-up`,
   carries it, and only in the first half, when it calls too much: +104.8 ± 22.8, then -3.7 ± 4.9.
-  The other five average -0.5 ± 1.2 with the new settings and +0.3 ± 1.1 with the old ones.
+  The other five average -0.5 ± 1.2 with the new settings and +0.3 ± 1.1 with the old ones. For those
+  five the new settings are 0.8 ± 0.8 worse than the old ones, just short of a clear loss. The +2.0 for
+  all six comes only from `leaky-tightens-up`.
+- The near-GTO gain in tuning (+5.5 with both changes) has the same source. It comes mostly from
+  `leaky-calls`, at +73.8 ± 23.4.
 - So adapting still earns from players who call too much and from simple players. Against a player close
   to GTO whose fault is on one or two streets, it earns nothing and loses little.
 - `loose-passive` carries much of the average over the simple players.
+
+**With solving: no sign of a large loss.** The new settings with `--solve`, 1,000 hands for each
+opponent after learning from 250 deals, gain over the same solving bot without adapting:
+
+| Average over | Gain |
+| --- | --- |
+| 6 leaky | +0.3 ± 2.1 |
+| 4 with rules of their own | +115.6 ± 57.4 |
+| `itself` | -4.4 ± 9.9 |
+
+So adapting also works on top of solving against simple players. Near-GTO players again show no gain.
+`leaky-tightens-up` had already stopped calling too much when these hands began.
 
