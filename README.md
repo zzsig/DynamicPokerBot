@@ -136,6 +136,7 @@ draws one board at a time and lets every hand learn on it, in every betting situ
 python -m pokerbot.all_hands FOLDER --boards 25 --stages 2   # thousands of boards in each stage
 ```
 
+The first 25 thousand boards take about a minute on 4 cores, and fewer than 13 thousand are not enough.
 It needs card groups that keep the flops apart, and a folder of its own, because the two ways of
 training cannot go on from each other's work. `MEASUREMENTS.md` compares them.
 

@@ -1117,4 +1117,48 @@ EXPORT void all_hands_ends(const uint8_t *flop, uint16_t *ends) {
         }
 }
 
+/* Lets one flop begin with what another has learned. Each group takes it from the hand that ends
+   most alike, over all turns and rivers. Of the averages, only a part is `kept`. */
+EXPORT void all_hands_copy(const Job *job, int from, int to, float kept) {
+    const Street *flop = &job->street[FLOP];
+    const int flops[2] = {from, to};
+    const int32_t *group[2], *start[2];
+    int32_t below[2][FLOP_HANDS][BINS]; /* how often a hand ends in each step or a weaker one */
+    for (int i = 0; i < 2; i++) {
+        const uint16_t *ends = job->ends + (int64_t)flops[i] * FLOP_HANDS * BINS;
+        group[i] = job->flop_groups + (int64_t)flops[i] * FLOP_HANDS;
+        start[i] = job->flop_starts + flops[i];
+        for (int h = 0; h < FLOP_HANDS; h++)
+            for (int bin = 0, sum = 0; bin < BINS; bin++)
+                below[i][h][bin] = sum += ends[h * BINS + bin];
+    }
+    int32_t alike[FLOP_HANDS] = {0}; /* by group, plus one */
+    for (int h = 0; h < FLOP_HANDS; h++) {
+        const int mine = group[1][h] - start[1][0];
+        if (alike[mine]) continue;
+        int least = BINS * HANDS;
+        for (int other = 0; other < FLOP_HANDS; other++) {
+            int apart = 0;
+            for (int bin = 0; bin < BINS; bin++)
+                apart += abs(below[1][h][bin] - below[0][other][bin]);
+            if (apart < least) least = apart, alike[mine] = group[0][other] - start[0][0] + 1;
+        }
+    }
+    int64_t acts = 0;
+    for (int i = 0; i < flop->spot_count; i++) acts += flop->spots[i].count;
+    for (int a = 0; a < acts; a++) {
+        const int64_t width = flop->acts[a].width;
+        int64_t row[2]; /* the first of each flop */
+        for (int i = 0; i < 2; i++)
+            row[i] = start[i][0] * flop->width + flop->acts[a].first * (start[i][1] - start[i][0]);
+        for (int g = 0; g < start[1][1] - start[1][0]; g++) {
+            const int64_t there = row[0] + (alike[g] - 1) * width, here = row[1] + g * width;
+            for (int lane = 0; lane < width; lane++) {
+                if (from != to) flop->regrets[here + lane] = flop->regrets[there + lane];
+                flop->played[here + lane] = kept * flop->played[there + lane];
+            }
+        }
+    }
+}
+
 EXPORT int64_t all_hands_job_size(void) { return sizeof(Job); }

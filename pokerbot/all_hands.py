@@ -17,9 +17,11 @@ The folder, the betting tree, the card groups and the strategy files are the one
   average stays exactly right, because the same amount is added back for all turns and rivers.
 - A group of the turn or river holds hands with different pasts. They count in proportion to how
   often the strategy gets there with them.
+- The first boards all have one of 175 flops. So the play before the flop and on the turn and river
+  is good early, and then each of the other 1,580 flops begins with what a similar one has learned.
 
 Each flop needs its own card groups. Threads share the tables without waiting for each other, so
-the result differs a little from run to run.
+the result differs a little from run to run. Below 13,000 boards, some flops have not come up yet.
 """
 
 import argparse
@@ -63,6 +65,9 @@ EARLY = np.dtype([("player", "<i4"), ("count", "<i4"), ("first", "<i4"), ("child
                   ("place", "<i4")])
 
 ROUND = 22_100       # boards until each flop came up as often as it does in real play
+FIRST_FLOPS = 175
+FIRST_BOARDS = 10_000
+KEPT = 0.05  # how much the averages from these boards count on the flop, where play still changes
 ENDS = "flop_ends.npy"
 STATE = "all_hands.state"  # what is needed to go on
 FADE = 0.99
@@ -102,6 +107,8 @@ def load_library(path: str | None) -> ctypes.CDLL | None:
     library.all_hands_run.restype = None
     library.all_hands_ends.argtypes = [np.ctypeslib.ndpointer(np.uint8), _pointer]
     library.all_hands_ends.restype = None
+    library.all_hands_copy.argtypes = [job, ctypes.c_int32, ctypes.c_int32, ctypes.c_float]
+    library.all_hands_copy.restype = None
     return library
 
 
@@ -345,6 +352,22 @@ def flop_steps(ends: np.ndarray, preflop: np.ndarray) -> tuple[np.ndarray, np.nd
     return steps, (chances / chances.sum(axis=1, keepdims=True)).astype(np.float32)
 
 
+# Similar flops.
+
+def similar_flops(some: np.ndarray) -> np.ndarray:
+    """For each flop, the one among `some` that is most like it: if possible with as many different
+    suits and ranks, and then with ranks close to its own, above all the highest."""
+    flops = np.array([flop for flop, _ in _flops()])
+    ranks = np.sort(flops // 4, axis=1)[:, ::-1]
+    apart = np.abs(ranks[:, None] - ranks[some]) @ np.array([1.5, 1, 0.7])
+    for cards in (flops % 4, ranks):
+        different = np.array([len(set(row)) for row in cards.tolist()])
+        apart += 20 * (different[:, None] != different[some])
+    similar = some[apart.argmin(axis=1)]
+    similar[some] = some
+    return similar
+
+
 # Training.
 
 class Training:
@@ -369,6 +392,9 @@ class Training:
         flops = np.array([flop for flop, _ in _flops()], dtype=np.uint8)
         self._decks = np.array([np.setdiff1d(np.arange(52), flop) for flop in flops])
         self._weights = np.array([flop_weight(number) for number in range(len(flops))])
+        # Similar flops are close to each other in the list, so these are of all kinds.
+        places = (np.arange(FIRST_FLOPS) + 0.5) * ROUND / FIRST_FLOPS
+        self.first_flops = np.searchsorted(np.cumsum(self._weights), places, side="right")
         ends = flop_ends(self.folder)
         steps, chances = flop_steps(ends, preflop)
         # The arrays have to stay in memory as long as the C part uses them.
@@ -413,33 +439,68 @@ class Training:
 
     def draw(self, first: int, count: int) -> tuple[np.ndarray, np.ndarray]:
         """The boards from number `first` on, each with the player who learns, and how often each
-        one's flop had come up by then.
+        one's flop had come up by then. This starts again after FIRST_BOARDS.
 
-        In each round of 22,100 boards, every flop comes up as often as it does in real play. In 49
-        visits of a flop, every turn card comes up once, and the players learn there in turns."""
-        flops = np.repeat(np.arange(len(self._weights)), self._weights)
-        copies = np.arange(ROUND) - np.repeat(np.cumsum(self._weights) - self._weights,
-                                              self._weights)
-        rng = np.random.default_rng((self.seed, 0))
-        begin = rng.integers(49, size=len(self._weights))
-        step = rng.choice([step for step in range(49) if step % 7], len(self._weights))
+        Before that, each round has all of the first flops once. After it, a round has 22,100
+        boards, and every flop comes up as often as it does in real play. In 49 visits of a flop,
+        every turn card comes up once, and the players learn there in turns."""
+        end, parts = first + count, []
+        if first < FIRST_BOARDS:
+            weights = np.bincount(self.first_flops, minlength=len(self._weights))
+            parts.append(self._rounds(0, weights, first, min(end, FIRST_BOARDS)))
+        if end > FIRST_BOARDS:
+            parts.append(self._rounds(1, self._weights, max(first - FIRST_BOARDS, 0),
+                                      end - FIRST_BOARDS))
+        boards, visits = (np.concatenate(part) for part in zip(*parts))
+        return boards.astype(np.int32), visits
+
+    def _rounds(self, part: int, weights: np.ndarray, first: int,
+                end: int) -> tuple[np.ndarray, np.ndarray]:
+        """The boards from `first` to `end` of a part of the training. In each round, a flop comes
+        up as often as its weight says."""
+        size = weights.sum()
+        flops = np.repeat(np.arange(len(weights)), weights)
+        copies = np.arange(size) - np.repeat(np.cumsum(weights) - weights, weights)
+        rng = np.random.default_rng((self.seed, part, 0))
+        begin = rng.integers(49, size=len(weights))
+        step = rng.choice([step for step in range(49) if step % 7], len(weights))
         boards, visits = [], []
-        for number in range(first // ROUND, (first + count - 1) // ROUND + 1):
-            rng = np.random.default_rng((self.seed, 1, number))
+        for number in range(first // size, (end - 1) // size + 1):
+            rng = np.random.default_rng((self.seed, part, 1, number))
             here = rng.permutation(flops)
-            visit = np.empty(ROUND, dtype=np.int64)
+            visit = np.empty(size, dtype=np.int64)
             visit[np.argsort(here, kind="stable")] = copies
-            visit += number * self._weights[here]
+            visit += number * weights[here]
             turn = (begin[here] + step[here] * visit) % 49
-            river = (turn + rng.integers(1, 49, ROUND)) % 49
+            river = (turn + rng.integers(1, 49, size)) % 49
             boards.append(np.stack([here, self._decks[here, turn], self._decks[here, river],
                                     (begin[here] + visit) % 2], 1))
             visits.append(visit + 1)
-        there = slice(first % ROUND, first % ROUND + count)
-        return np.concatenate(boards)[there].astype(np.int32), np.concatenate(visits)[there]
+        there = slice(first % size, first % size + end - first)
+        return np.concatenate(boards)[there], np.concatenate(visits)[there]
 
     def run(self, count: int) -> None:
         """Train on more boards."""
+        first = min(max(FIRST_BOARDS - self.boards, 0), count)
+        if first:
+            self._run(first)
+            if self.boards == FIRST_BOARDS:
+                self.copy_flops()
+        if count > first:
+            self._run(count - first)
+
+    def copy_flops(self) -> None:
+        """Let every other flop begin with what a similar one of the first flops has learned."""
+        def copy(flop: int) -> None:
+            _library.all_hands_copy(ctypes.byref(self.job), similar[flop], flop, KEPT)
+
+        similar = similar_flops(self.first_flops).tolist()
+        others = np.setdiff1d(np.arange(len(similar)), self.first_flops)
+        with ThreadPoolExecutor(self.workers) as pool:
+            list(pool.map(copy, others.tolist()))
+            list(pool.map(copy, self.first_flops.tolist()))  # only takes KEPT of the averages
+
+    def _run(self, count: int) -> None:
         boards, visits = self.draw(self.boards, count)
         # Later boards count more, because the strategy was better by then. On the flop, only what
         # is played gets such weights, and by the visits of that flop.

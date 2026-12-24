@@ -13,8 +13,8 @@ import pytest
 
 from pokerbot import all_hands, exact, train, trained
 from pokerbot.all_hands import (
-    ALL_IN, BINS, ENDED, ENDS, FLOP_HANDS, FOLDS, GOES_ON, HANDS, LANES, NEXT_STREET, ROUND,
-    SHOWS, STATE, Training,
+    ALL_IN, BINS, ENDED, ENDS, FIRST_BOARDS, FIRST_FLOPS, FLOP_HANDS, FOLDS, GOES_ON, HANDS, LANES,
+    NEXT_STREET, ROUND, SHOWS, STATE, Training,
 )
 from pokerbot.cards import DECK, EVAL7
 from pokerbot.exact import ACTS, FOLDED, HIGH, LOW, SHOWDOWN
@@ -419,7 +419,11 @@ def test_taking_out_luck_changes_nothing_on_average(tmp_path):
 
 def test_boards_are_drawn_evenly(folder):
     training = Training(folder)
-    boards, visits = training.draw(0, 13 * ROUND)
+    first, their_visits = training.draw(0, FIRST_BOARDS)
+    assert set(first[:FIRST_FLOPS, 0]) == set(training.first_flops)
+    assert len(set(training.first_flops)) == FIRST_FLOPS
+    assert np.bincount(first[:98 * FIRST_FLOPS, 0]).max() == their_visits.max()
+    boards, visits = training.draw(FIRST_BOARDS, 13 * ROUND)
     flops = np.array([flop for flop, _ in _flops()])[boards[:, 0]]
     cards = np.sort(np.concatenate([flops, boards[:, 1:3]], axis=1))
     assert (cards[:, 1:] > cards[:, :-1]).all()  # five different ones
@@ -437,20 +441,69 @@ def test_boards_are_drawn_evenly(folder):
         expected[[card for card in range(52) if card not in flop]] += 13 * weight / 49
     for place in (1, 2):
         assert np.bincount(boards[:, place]) == pytest.approx(expected, rel=0.06)
-    middle, their_visits = training.draw(ROUND - 5, ROUND + 9)
+    middle, their_visits = training.draw(FIRST_BOARDS + ROUND - 5, ROUND + 9)
     assert (middle == boards[ROUND - 5:2 * ROUND + 4]).all()
     assert (their_visits == visits[ROUND - 5:2 * ROUND + 4]).all()
+    middle, their_visits = training.draw(FIRST_BOARDS - 300, 500)
+    assert (middle == np.concatenate([first[-300:], boards[:200]])).all()
+    assert their_visits[-200:].tolist() == visits[:200].tolist()
     training.seed = 2
-    assert (training.draw(0, 100)[0] != boards[:100]).any()
+    assert (training.draw(0, 100)[0] != first[:100]).any()
+
+
+def test_each_flop_is_like_a_similar_one(folder):
+    first = Training(folder).first_flops
+    similar = all_hands.similar_flops(first)
+    assert (similar[first] == first).all() and set(similar) == set(first)
+    flops = np.array([flop for flop, _ in _flops()])
+
+    def shape(number):
+        return len(set(flops[number] % 4)), len(set(flops[number] // 4))
+
+    shapes = {shape(number) for number in first}
+    for number, other in enumerate(similar):
+        assert shape(number) == shape(other) or shape(number) not in shapes
+    apart = np.abs(flops.max(axis=1) - flops[similar].max(axis=1)) // 4
+    assert apart.mean() < 1
+
+
+def test_other_flops_begin_with_what_a_similar_one_learned(folder, monkeypatch):
+    training = Training(folder, workers=2)
+    training.run(2 * FIRST_FLOPS)
+    before = tables_of_flops(training)
+    monkeypatch.setattr(all_hands, "KEPT", 0.25)
+    training.copy_flops()
+    after = tables_of_flops(training)
+    similar = all_hands.similar_flops(training.first_flops)
+    groups = np.fromfile(folder / trained.GROUPS[1], dtype="<i4").reshape(1755, FLOP_HANDS)
+    ends = np.cumsum(np.load(folder / ENDS).astype(int), axis=2)
+    learned = 0
+    for flop in [*range(0, 1755, 97), *training.first_flops[:3]]:
+        other = similar[flop]
+        apart = np.abs(ends[flop][:FLOP_GROUPS, None] - ends[other]).sum(axis=2)
+        rows = groups[other][apart.argmin(axis=1)]  # the first hands have a group each
+        if other == flop:
+            rows = groups[flop][:FLOP_GROUPS]
+        for old, new, share in zip(before, after, (1, 1, 0.25, 0.25)):
+            assert new[groups[flop][:FLOP_GROUPS]] == pytest.approx(share * old[rows])
+            learned += (new[groups[flop]] > 0).sum()
+    assert learned
 
 
 # Whole folders.
+
+def tables_of_flops(training):
+    """The regrets of each player and then their averages, by group and action."""
+    return [np.concatenate([rows for _, rows in training._rows(table, 1, player)], axis=1)
+            for table in (training.regrets[1], training.played[1]) for player in range(2)]
+
 
 def tables_of(training):
     return [table.copy() for table in training.regrets + training.played]
 
 
-def test_training_goes_on_where_it_stopped(copy):
+def test_training_goes_on_where_it_stopped(copy, monkeypatch):
+    monkeypatch.setattr(all_hands, "FIRST_BOARDS", 14)
     through, first = Training(copy), Training(copy)
     through.run(24)
     first.run(10)
