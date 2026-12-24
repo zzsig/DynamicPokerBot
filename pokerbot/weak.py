@@ -45,7 +45,7 @@ class Habits:
     opens: float = habit(SHARE, 0.56)  # raise first, from the button
     limps: float = habit(SHARE, 0.35)  # of the rest, only call the big blind from the button
     raises_limps: float = habit(SHARE, 0.26)
-    defends: float = habit(SHARE, 0.63)  # do not fold to a first raise
+    defends: float = habit(SHARE, 0.61)  # do not fold to a first raise
     reraises: float = habit(SHARE, 0.15)
     stands: float = habit(SHARE, 0.35)  # do not fold to a second raise
     all_in_with: float = habit(SHARE, 0.04)  # raise once more
@@ -60,7 +60,7 @@ class Habits:
     bets_with: float = habit(POINT, 0.59)
     fears_size: float = habit(FACTOR, 0.11)  # added to `calls_with` each time the bet doubles
     fears_later: float = habit(FACTOR, 0.05)  # added on the turn, and again on the river
-    fears_reraise: float = habit(FACTOR, 0.15)  # added for each raise after the first bet
+    fears_reraise: float = habit(FACTOR, 0.16)  # added when a bet is raised
     chases: float = habit(FACTOR, 0.3)  # how much better a good draw makes a hand feel
 
     # The chance of betting with a hand too weak to call with.
@@ -245,6 +245,15 @@ class Person:
             raising = with_share(h.opens if first else h.raises_limps)
             limping = with_share(h.opens + (1 - h.opens) * h.limps)
             return limping, raising, {h.open_size * BIG_BLIND * (1 if first else 1.3): 1.0}
+        if raises == 1 and view.seat == view.button:
+            # After only calling, people seldom fold to a small raise, and seldom raise again. Those
+            # who fold more to other raises also do so here.
+            limped = h.opens + (1 - h.opens) * h.limps
+            folds_more = (1 - h.defends) / (1 - Habits().defends)
+            kept = (1.8 * BIG_BLIND / highest) ** (1.7 * h.fears_raises * folds_more)
+            still = with_share(h.opens + (limped - h.opens) * min(1.0, kept))
+            return (still / (with_share(limped) or 1.0), h.reraises / 3,
+                    {highest * h.raise_times: 1.0})
         # The shares are for the usual sizes: 2.5, 8 and 22 big blinds. They shrink for more.
         usual = (2.5, 8, 22)[min(raises, 3) - 1] * BIG_BLIND
         smaller = min(1.3, (usual / highest) ** h.fears_raises)
@@ -270,10 +279,15 @@ class Person:
             return 1.0, value * great + (1 - value) * bluff, self._sizes(view, hand.made)
         before = view.pot - view.to_call
         size = max(-3.0, min(3.0, math.log2(view.to_call / before / 0.5)))
-        again = h.fears_reraise * (_raises(view) - 1)
-        # Bets over the pot scare people twice as much for each doubling, but no single bet makes
-        # them give up two pair or better.
-        need = min(SURE, need + h.fears_size * (size + max(0.0, size - 1))) + again
+        if _raises(view) == 1:
+            # Bets over the pot scare people more for each doubling, up to about twice the pot. But no
+            # single bet makes them give up two pair or better.
+            again = 0.0
+            need = min(SURE, need + h.fears_size * min(3.0, size + 0.7 * max(0.0, size - 1)))
+        else:
+            # After a raise its size matters less, and not at all from the size of the pot on.
+            again = h.fears_reraise
+            need += h.fears_size * min(1.0, size) / 2 + again
         draw = hand.draw * (0.6 if late else 1)  # with one card to come, half the chances are gone
         feels = max(hand.made, min(hand.made, 0.4) + h.chases * draw)
         going_on = _likely(feels - need, h.unsteady)
@@ -360,38 +374,38 @@ AVERAGE = Habits()
 # Fitted to real people with each mistake, except the two that say otherwise: see WEAK-PLAYERS.md.
 PRACTICE = {
     # Folds too little: calls with any pair, and often with less.
-    "station": Kind(replace(AVERAGE, opens=0.5, limps=0.45, defends=0.71, reraises=0.13,
+    "station": Kind(replace(AVERAGE, opens=0.5, limps=0.45, defends=0.69, reraises=0.13,
                             calls_with=0.15, raises_with=0.65, bets_with=0.53, fears_size=0.08,
-                            fears_later=0.04, fears_reraise=0.25, continues=0.35, barrels=0.46,
+                            fears_later=0.04, fears_reraise=0.32, continues=0.35, barrels=0.46,
                             stabs=0.02, river_bluffs=3.3, bluff_raises=0.1)),
     # Waits for good hands, and folds to pressure without one.
-    "nit": Kind(replace(AVERAGE, opens=0.44, limps=0.07, raises_limps=0.2, defends=0.32,
+    "nit": Kind(replace(AVERAGE, opens=0.44, limps=0.07, raises_limps=0.2, defends=0.31,
                         reraises=0.13, stands=0.28, calls_with=0.34, raises_with=0.8,
-                        fears_size=0.17, fears_reraise=0.08, barrels=0.26, stabs=0.03,
+                        fears_size=0.17, fears_reraise=0.14, barrels=0.26, stabs=0.03,
                         river_bluffs=1.4, bluff_raises=0.14, tell=0.7)),
     # Raises and bets with almost anything, and does not slow down.
     "maniac": Kind(replace(AVERAGE, opens=0.83, limps=0.15, raises_limps=0.36, defends=0.56,
                            reraises=0.35, stands=0.45, all_in_with=0.08, calls_with=0.34,
-                           raises_with=0.81, bets_with=0.58, fears_size=0.17, fears_reraise=0.07,
+                           raises_with=0.81, bets_with=0.58, fears_size=0.17, fears_reraise=0.06,
                            continues=0.79, barrels=0.71, stabs=0.41, river_bluffs=0.7,
                            bluff_raises=0.29, tell=1.0, acts_like=0.56)),
     # Plays many hands, but gives up on the flop unless it helped.
-    "fit-or-fold": Kind(replace(AVERAGE, opens=0.52, limps=0.56, raises_limps=0.31, defends=0.73,
+    "fit-or-fold": Kind(replace(AVERAGE, opens=0.52, limps=0.56, raises_limps=0.31, defends=0.69,
                                 calls_with=0.34, raises_with=0.78, bets_with=0.57, fears_size=0.14,
-                                fears_later=0.02, fears_reraise=0.05, continues=0.44,
+                                fears_later=0.02, fears_reraise=0.06, continues=0.44,
                                 barrels=0.35, stabs=0.13, bluff_raises=0.1, tell=0.85)),
     # Raises before the flop and bets it nearly every time, then stops without a real hand.
     "one-shot": Kind(replace(AVERAGE, opens=0.72, limps=0.09, defends=0.51, reraises=0.18,
                              stands=0.4, all_in_with=0.06, calls_with=0.32, raises_with=0.86,
                              bets_with=0.67, fears_size=0.17, fears_later=0.04,
-                             fears_reraise=0.11, continues=0.79, barrels=0.15, stabs=0.12,
+                             fears_reraise=0.15, continues=0.79, barrels=0.15, stabs=0.12,
                              river_bluffs=1.0, bluff_raises=0.2, tell=0.7)),
-    # Overrates draws: calls at nearly any price with one. Its other habits are the average ones.
-    "chaser": Kind(replace(AVERAGE, defends=0.68, likes_suited=4.5, chases=0.7)),
+    # Overrates draws: calls at nearly any price with one. Otherwise the average player.
+    "chaser": Kind(replace(AVERAGE, defends=0.66, likes_suited=4.5, chases=0.7)),
     # Calls small bets with nearly anything and folds to big ones.
-    "cheapskate": Kind(replace(AVERAGE, opens=0.61, limps=0.31, defends=0.6, stands=0.43,
-                               calls_with=0.23, fears_size=0.23, fears_reraise=0.11,
-                               continues=0.5, barrels=0.42, tell=0.9)),
-    # Checks and calls with great hands, and bets poor ones. Its other habits are the average ones.
+    "cheapskate": Kind(replace(AVERAGE, opens=0.61, limps=0.31, defends=0.57, stands=0.43,
+                               calls_with=0.23, fears_size=0.23, continues=0.5, barrels=0.42,
+                               tell=0.9)),
+    # Checks and calls with great hands, and bets poor ones. Otherwise the average player.
     "slow-player": Kind(replace(AVERAGE, traps=0.75, stabs=0.2, barrels=0.5)),
 }

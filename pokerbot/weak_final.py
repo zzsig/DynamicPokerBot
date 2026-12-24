@@ -37,64 +37,68 @@ class MoodyKind(Kind):
                      first=rng.randint(10, 60))
 
 
-# Each is a random one of the counted people in WEAK-PLAYERS.md, as far as the hands of that person
-# show how they play, and nobody chose them for it. The last is two of them: people have moods.
-# final-1 to final-8 were used on 2026-12-24 and are gone.
+# Each is a random one of the counted people in WEAK-PLAYERS.md, and nobody chose them for it. The
+# last is two of them, because people have moods. They have these numbers in the column "person" of
+# counts.csv.gz: 2607, 2664, 1443, 980, 1136, 823, 2941, 180 and 2297, which are
+# numpy.random.default_rng(20260).choice(3228, 9, replace=False).
+#
+# How often each does something was drawn from what is likely, given their hands and how much people
+# differ in general, so a few lucky hands do not become a habit: 200 people drawn like this differ
+# from the average by 1.01 times as much as real ones do. The habits were then fitted to that.
 LIKENESS = 0.4  # the people met differ less than those of a practice kind: each is like one person
 FINAL = {
     "final-9": Kind(replace(
-        AVERAGE, opens=0.1, limps=0.71, raises_limps=0.38, defends=0.79, reraises=0.12,
-        stands=0.053, all_in_with=0.005, open_size=2.62, calls_with=0.18, raises_with=0.73,
-        bets_with=0.42, fears_size=0.061, fears_later=0.08, fears_reraise=0.22, continues=0.71,
-        barrels=0.98, stabs=0.11, river_bluffs=0.66, bluff_raises=0.13, bet_size=0.54, tell=0.86,
-        acts_like=0.65), LIKENESS),
+        AVERAGE, opens=0.52, limps=0.018, raises_limps=0.21, defends=0.3, reraises=0.17, stands=0.1,
+        all_in_with=0.048, open_size=2.98, calls_with=0.29, raises_with=0.76, bets_with=0.65,
+        fears_later=0.0, fears_reraise=0.43, continues=0.52, barrels=0.38, stabs=0.003,
+        river_bluffs=1.48, bluff_raises=0.22, bet_size=0.57, tell=0.88, acts_like=0.66), LIKENESS),
     "final-10": Kind(replace(
-        AVERAGE, opens=0.31, limps=0.44, raises_limps=0.29, defends=0.82, reraises=0.23,
-        stands=0.45, all_in_with=0.035, open_size=2.34, calls_with=0.32, raises_with=0.61,
-        bets_with=0.62, fears_size=0.24, fears_later=-0.03, fears_reraise=0.0, continues=0.81,
-        barrels=0.98, stabs=0.45, river_bluffs=0.37, bluff_raises=0.1, bet_size=0.63, tell=0.79,
-        acts_like=0.67), LIKENESS),
+        AVERAGE, opens=0.28, limps=0.56, raises_limps=0.15, defends=0.66, reraises=0.065,
+        stands=0.26, all_in_with=0.013, open_size=2.76, calls_with=0.2, raises_with=0.65,
+        bets_with=0.71, fears_size=0.2, fears_later=0.03, fears_reraise=0.064, continues=0.75,
+        barrels=0.65, stabs=0.43, river_bluffs=0.44, bluff_raises=0.017, bet_size=0.59, tell=0.77,
+        acts_like=0.68), LIKENESS),
     "final-11": Kind(replace(
-        AVERAGE, opens=0.74, limps=0.008, raises_limps=0.37, defends=0.69, reraises=0.34,
-        stands=0.5, all_in_with=0.039, open_size=2.99, calls_with=0.2, raises_with=0.81,
-        bets_with=0.57, fears_size=0.18, fears_later=0.1, fears_reraise=0.26, continues=0.38,
-        barrels=0.72, stabs=0.09, river_bluffs=0.59, bluff_raises=0.21, bet_size=0.68,
-        tell=0.87), LIKENESS),
+        AVERAGE, opens=0.45, limps=0.097, raises_limps=0.31, defends=0.54, reraises=0.21,
+        stands=0.24, all_in_with=0.032, open_size=2.93, calls_with=0.17, raises_with=0.91,
+        bets_with=0.53, fears_size=0.18, fears_later=0.13, fears_reraise=0.34, continues=0.53,
+        barrels=0.74, stabs=0.12, river_bluffs=0.69, bluff_raises=0.39, bet_size=0.69, tell=0.79,
+        acts_like=0.65), LIKENESS),
     "final-12": Kind(replace(
-        AVERAGE, opens=0.28, limps=0.39, raises_limps=0.24, defends=0.56, reraises=0.041,
-        stands=0.088, all_in_with=0.007, open_size=2.32, calls_with=0.2, raises_with=0.76,
-        bets_with=0.39, fears_size=0.078, fears_later=0.06, fears_reraise=0.33, continues=0.043,
-        barrels=0.006, stabs=0.003, river_bluffs=6.0, bluff_raises=0.12, bet_size=0.55, tell=0.84,
-        acts_like=0.72), LIKENESS),
+        AVERAGE, opens=0.64, limps=0.022, raises_limps=0.55, defends=0.87, reraises=0.16,
+        stands=0.54, open_size=3.02, calls_with=0.12, raises_with=0.66, bets_with=0.52,
+        fears_size=0.069, fears_later=0.09, fears_reraise=0.29, continues=0.13, barrels=0.14,
+        stabs=0.003, river_bluffs=5.12, bluff_raises=0.17, bet_size=0.63, tell=0.76,
+        acts_like=0.71), LIKENESS),
     "final-13": Kind(replace(
-        AVERAGE, opens=0.15, limps=0.55, defends=0.65, reraises=0.055, stands=0.14,
-        all_in_with=0.021, open_size=3.25, calls_with=0.37, raises_with=0.7, bets_with=0.7,
-        fears_size=0.083, fears_later=-0.02, fears_reraise=0.002, continues=0.046, barrels=0.35,
-        stabs=0.13, river_bluffs=1.13, bluff_raises=0.003, bet_size=0.69, tell=0.7,
-        acts_like=0.74), LIKENESS),
-    "final-14": Kind(replace(
-        AVERAGE, opens=0.25, limps=0.8, raises_limps=0.16, defends=0.72, reraises=0.17, stands=0.19,
-        all_in_with=0.01, open_size=2.71, calls_with=0.26, raises_with=0.83, bets_with=0.69,
-        fears_size=0.17, fears_later=0.04, fears_reraise=0.011, continues=0.58, barrels=0.97,
-        stabs=0.26, river_bluffs=0.34, bluff_raises=0.063, bet_size=0.53, tell=0.85,
+        AVERAGE, opens=0.5, limps=0.007, raises_limps=0.19, defends=0.4, reraises=0.071,
+        stands=0.21, all_in_with=0.068, open_size=2.96, calls_with=0.33, raises_with=0.6,
+        bets_with=0.51, fears_size=0.058, fears_later=-0.01, fears_reraise=0.23, continues=0.25,
+        barrels=0.16, stabs=0.005, river_bluffs=5.28, bluff_raises=0.003, bet_size=0.51, tell=0.85,
         acts_like=0.67), LIKENESS),
+    "final-14": Kind(replace(
+        AVERAGE, opens=0.86, limps=0.073, raises_limps=0.41, defends=0.69, reraises=0.43,
+        stands=0.38, all_in_with=0.082, open_size=2.96, calls_with=0.2, raises_with=0.83,
+        bets_with=0.6, fears_size=0.19, fears_later=0.09, fears_reraise=0.36, continues=0.55,
+        barrels=0.47, stabs=0.063, river_bluffs=0.76, bluff_raises=0.31, bet_size=0.64, tell=0.81,
+        acts_like=0.66), LIKENESS),
     "final-15": Kind(replace(
-        AVERAGE, opens=0.31, limps=0.86, raises_limps=0.2, defends=0.97, reraises=0.098,
-        stands=0.25, all_in_with=0.008, open_size=2.39, calls_with=0.23, raises_with=0.85,
-        bets_with=0.61, fears_size=0.09, fears_reraise=0.24, continues=0.23, barrels=0.22,
-        stabs=0.003, river_bluffs=6.0, bluff_raises=0.059, bet_size=0.64, tell=0.71,
-        acts_like=0.7), LIKENESS),
+        AVERAGE, opens=0.34, limps=0.77, raises_limps=0.18, defends=0.87, reraises=0.13,
+        stands=0.34, all_in_with=0.024, open_size=3.15, calls_with=0.21, raises_with=0.74,
+        bets_with=0.41, fears_size=0.088, fears_later=0.03, fears_reraise=0.22, continues=0.15,
+        barrels=0.17, stabs=0.003, river_bluffs=5.8, bluff_raises=0.13, bet_size=0.74, tell=0.71,
+        acts_like=0.72), LIKENESS),
     "final-16": MoodyKind(
         replace(
-            AVERAGE, opens=0.52, limps=0.013, raises_limps=0.32, defends=0.53, reraises=0.22,
-            stands=0.47, all_in_with=0.051, open_size=2.98, calls_with=0.38, raises_with=0.76,
-            bets_with=0.5, fears_size=0.21, fears_later=0.0, fears_reraise=0.031, continues=0.53,
-            barrels=0.49, stabs=0.066, river_bluffs=0.99, bluff_raises=0.15, bet_size=0.66,
-            tell=0.83, acts_like=0.66), LIKENESS,
+            AVERAGE, opens=0.67, limps=0.025, raises_limps=0.15, defends=0.49, reraises=0.09,
+            all_in_with=0.035, open_size=2.98, calls_with=0.45, raises_with=0.84, bets_with=0.73,
+            fears_size=0.19, fears_later=0.03, fears_reraise=0.005, continues=0.67, barrels=0.5,
+            stabs=0.22, river_bluffs=0.56, bluff_raises=0.08, bet_size=0.66, tell=0.69,
+            acts_like=0.7), LIKENESS,
         other=replace(
-            AVERAGE, opens=0.88, limps=0.044, raises_limps=0.46, defends=0.38, reraises=0.21,
-            stands=0.36, all_in_with=0.063, open_size=2.1, calls_with=0.36, raises_with=0.88,
-            bets_with=0.48, fears_size=0.24, fears_later=-0.01, fears_reraise=0.21, continues=0.55,
-            barrels=0.16, stabs=0.19, river_bluffs=1.61, bluff_raises=0.25, bet_size=0.62, tell=0.8,
-            acts_like=0.67)),
+            AVERAGE, opens=0.14, limps=0.9, raises_limps=0.23, defends=0.8, reraises=0.12,
+            stands=0.25, all_in_with=0.008, open_size=2.5, calls_with=0.19, raises_with=0.55,
+            bets_with=0.3, fears_size=0.17, fears_later=-0.01, fears_reraise=0.3, continues=0.022,
+            barrels=0.29, stabs=0.052, river_bluffs=1.27, bluff_raises=0.37, bet_size=0.77,
+            tell=0.65, acts_like=0.74)),
 }
