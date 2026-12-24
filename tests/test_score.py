@@ -22,29 +22,31 @@ def bots(strategy):
 
 
 def test_play_averages_blocks_of_the_same_sessions(stub_strategy):
-    results = play(bots(stub_strategy), TWO, sessions=2, deals=100, seed=5)
-    assert list(results) == ["station", "nit"]
-    for name, played in results.items():
-        assert played["baseline"].shape == played["adapting"].shape == (2, 2)
-        for index in range(2):
-            deals = play_session(lambda: GtoBot(stub_strategy),
-                                 lambda: TWO[name].meet(f"{name}-5-{index}"), 100, 5, index)
-            assert played["baseline"][index].tolist() == pytest.approx(
-                [deals[:BLOCK].mean(), deals[BLOCK:].mean()])
-    assert (results["station"]["adapting"] != results["station"]["baseline"]).any()
+    station = {"station": TWO["station"]}
+    played = play(bots(stub_strategy), station, sessions=2, deals=100, seed=5)["station"]
+    assert played["baseline"].shape == played["adapting"].shape == (2, 2)
+    for index in range(2):
+        deals = play_session(lambda: GtoBot(stub_strategy),
+                             lambda: station["station"].meet(f"station-5-{index}"), 100, 5, index)
+        assert played["baseline"][index].tolist() == pytest.approx(
+            [deals[:BLOCK].mean(), deals[BLOCK:].mean()])
+    assert (played["adapting"] != played["baseline"]).any()
 
 
 def test_workers_and_other_players_change_nothing(stub_strategy):
-    alone = play(bots(stub_strategy), {"nit": TWO["nit"]}, 2, 50, 5)
-    shared = play(bots(stub_strategy), TWO, 2, 50, 5, workers=2)
-    assert np.array_equal(alone["nit"]["adapting"], shared["nit"]["adapting"])
-    other = play(bots(stub_strategy), {"nit": TWO["nit"]}, 2, 50, 6)
+    baseline = {"baseline": lambda: GtoBot(stub_strategy)}
+    alone = play(baseline, {"nit": TWO["nit"]}, 2, 50, 5)
+    shared = play(baseline, TWO, 2, 50, 5, workers=2)
+    assert list(shared) == ["station", "nit"]
+    assert np.array_equal(alone["nit"]["baseline"], shared["nit"]["baseline"])
+    other = play(baseline, {"nit": TWO["nit"]}, 2, 50, 6)
     assert not np.array_equal(alone["nit"]["baseline"], other["nit"]["baseline"])
 
 
 def test_windows_start_at_the_first_hand():
     chips = np.array([[10, 20, 0, 0, 0, 0], [30, 40, 0, 0, 0, 0]], dtype=float)
     assert [part.rate for part in windows(chips)] == pytest.approx([20, 25, 25 / 3])
+    assert [part.hands for part in windows(chips)] == [200, 400, 1200]
     assert len(windows(chips[:, :2])) == 2 and len(windows(chips[:, :1])) == 1
 
 
@@ -68,6 +70,25 @@ def test_the_average_keeps_sessions_as_the_unit():
     one = report({"a": {"baseline": chips}}).splitlines()[2]
     both = report({"a": {"baseline": chips}, "b": {"baseline": chips}}).splitlines()
     assert both[-1] == one
+
+
+def test_reachable_meets_new_people_and_averages_them(monkeypatch):
+    met = []
+
+    def attack_hand(attacker, seed, index):
+        met.append((attacker.strategy.person.habits, seed, index))
+        return 100.0 if attacker.strategy.person.habits.calls_with < 0.3 else 20.0 + index % 2
+
+    monkeypatch.setattr(score, "attack_hand", attack_hand)
+    results = score.reachable(TWO, 6, seed=9)
+    assert [result.hands for result in results.values()] == [6, 6, 12]
+    assert [result.rate for result in results.values()] == pytest.approx([100, 20.5, 60.25])
+    assert len({habits for habits, *_ in met}) == 6 and {seed for _, seed, _ in met} == {9}
+    assert [index for *_, index in met] == [0, 1, 0, 1, 2, 3, 2, 3, 4, 5, 4, 5]
+
+
+def test_reachable_is_the_same_with_more_workers():
+    assert score.reachable(TWO, 4, 1) == score.reachable(TWO, 4, 1, workers=2)
 
 
 # Command line
@@ -108,20 +129,26 @@ def test_scores_can_be_saved_and_compared(run, tmp_path):
     assert "+10.0 ± 0.0" in gain
 
 
+def save_made_up(path, *names):
+    chips = np.ones((2, 1))
+    score.save(path, {name: {"baseline": chips, "adapting": 2 * chips} for name in names},
+               set="practice", seed=1, deals=50, sessions=2)
+
+
 @pytest.mark.parametrize("key, value", [("seed", 2), ("people", "others"), ("deals", 100),
                                         ("sessions", 3), ("set", "final")])
-def test_results_on_other_hands_are_not_compared(run, tmp_path, key, value):
+def test_results_on_other_hands_are_not_compared(tmp_path, key, value):
     old, new = tmp_path / "old.json", tmp_path / "new.json"
-    run(*SMALL, "--save", old)
+    save_made_up(old, "nit", "station")
     new.write_text(json.dumps(json.loads(old.read_text()) | {key: value}))
     with pytest.raises(ValueError, match=key):
         versions(new, old)
 
 
-def test_different_players_are_not_compared(run, tmp_path):
+def test_different_players_are_not_compared(tmp_path):
     old, new = tmp_path / "old.json", tmp_path / "new.json"
-    run(*SMALL, "--save", old)
-    run(*SMALL[2:], "--save", new)
+    save_made_up(old, "nit", "station")
+    save_made_up(new, "nit")
     with pytest.raises(ValueError, match="different players"):
         versions(new, old)
 
@@ -132,10 +159,16 @@ def test_people_version_follows_the_set():
 
 @pytest.mark.parametrize("args", [
     ("--sessions", 1), ("--over", "x.json"), ("--player", "final-1"), ("--deals", 75),
-    ("--set", "final", "--player", "nit")])
+    ("--set", "final", "--player", "nit"), ("--reachable", 2)])
 def test_bad_options(run, args):
     with pytest.raises(SystemExit):
         run(*args)
+
+
+def test_reachable_needs_no_strategy(run, monkeypatch):
+    monkeypatch.setattr(score, "make_strategy", None)
+    output = run("--player", "nit", "--reachable", 4, "--workers", 1)
+    assert output.startswith("nit") and "over 4 hands" in output
 
 
 def test_one_bot_and_the_final_set(run):

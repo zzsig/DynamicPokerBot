@@ -10,6 +10,9 @@ To compare two versions of the bot, save each with `--save`, using the same seed
 `--set final` plays the kinds in `weak_final` instead. They are for one last test of a finished
 change: the bot must never be tuned on them, so they are only called final-1, final-2 and so on.
 
+`--reachable HANDS` shows how much there is to win: what someone wins who knows every person's exact
+habits from the first hand (see `attack`). That is not perfect play, so even more may be possible.
+
 As in `sessions`, two separate copies of the bot play each session, one for each side of every deal,
 and the 95% ranges are worked out over sessions.
 """
@@ -19,19 +22,22 @@ import hashlib
 import json
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 from pokerbot import weak, weak_final
 from pokerbot.adaptive import AdaptiveBot
+from pokerbot.attack import Attacker, attack_hand
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cli import (
     add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
-from pokerbot.match import run_parallel
+from pokerbot.match import run_parallel, summarize
 from pokerbot.opponents import GtoBot
 from pokerbot.sessions import play_session, summary
+from pokerbot.weak import KnownPerson
 
 SETS = {"practice": weak.PRACTICE, "final": weak_final.FINAL}
 BOTS = ("baseline", "adapting")
@@ -59,8 +65,10 @@ def play(bots, kinds: dict, sessions: int, deals: int, seed: int, workers: int =
 
 def windows(chips: np.ndarray) -> list:
     """The win rate over the first 50, 100 and 300 hands, as far as they were played."""
-    return [summary(chips[:, :hands // BLOCK]) for hands in WINDOWS
-            if hands <= chips.shape[1] * BLOCK]
+    results = {hands: summary(chips[:, :hands // BLOCK]) for hands in WINDOWS
+               if hands <= chips.shape[1] * BLOCK}
+    # Two copies of the bot play each deal of a session.
+    return [replace(result, hands=2 * hands * len(chips)) for hands, result in results.items()]
 
 
 def report(results: dict) -> str:
@@ -82,6 +90,26 @@ def report(results: dict) -> str:
                                           for part in windows(chips)).rstrip()
                   for row, chips in rows.items()]
     return "\n".join(lines)
+
+
+def reachable(kinds: dict, hands: int, seed: int, workers: int = 1) -> dict:
+    """{player: what `attack.Attacker` wins from people of that kind when it knows their habits}."""
+    names = list(kinds)
+
+    def job(number):
+        # Both hands of a pair, one from each position, meet the same new person.
+        pair, name = divmod(number, len(names))
+        person = kinds[names[name]].meet(f"{names[name]}-{seed}-{pair}")
+        for _ in range(pair % 100 + 1):  # for people who change during a session
+            person.new_hand()
+        attacker = Attacker(KnownPerson(person))
+        return sum(attack_hand(attacker, seed, 2 * pair + side) for side in (0, 1)) / 2
+
+    won = np.reshape(run_parallel(job, hands // 2 * len(names), workers), (-1, len(names)))
+    results = {name: summarize(won[:, i].tolist(), 2) for i, name in enumerate(names)}
+    if len(names) > 1:  # all players of a pair share its cards
+        results[f"average of {len(names)}"] = summarize(won.mean(axis=1).tolist(), 2 * len(names))
+    return results
 
 
 def people_version(name: str) -> str:
@@ -137,6 +165,9 @@ def main():
                         help="print the results in a saved file and play nothing")
     parser.add_argument("--over", type=Path, metavar="FILE",
                         help="with --report: compare the adapting bot with the one in this file")
+    parser.add_argument("--reachable", type=int, metavar="HANDS",
+                        help="show how much could be won from each player instead, with this many "
+                             "hands each")
     args = parser.parse_args()
     if args.over and not args.report:
         parser.error("--over needs --report")
@@ -150,6 +181,12 @@ def main():
         if name not in kinds:
             parser.error(f"--player must be one of {', '.join(kinds)}")
     kinds = {name: kinds[name] for name in args.player or kinds}
+    if args.reachable is not None:
+        if args.reachable < 4:
+            parser.error("--reachable needs at least 4 hands")
+        for name, result in reachable(kinds, args.reachable, args.seed, args.workers).items():
+            print(f"{name:14}{result}")
+        return
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
