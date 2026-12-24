@@ -1,0 +1,307 @@
+"""What the bot wins from weak players from the turn on, with nearly all luck taken out.
+
+`python -m pokerbot.turns` compares, against the people in `weak`:
+
+- adapting: `AdaptiveBot`, which looks one action ahead.
+- solving: `SearchStrategy`, which solves the hand without regard to the opponent.
+- adapting-solved: `AdaptiveBot` on top of solving, which is how the play page plays.
+- both: `ExploitStrategy`, which solves the hand against the opponent's habits.
+- small-bets: the same without its bigger bets.
+
+Each spot takes a new person, and an adapting bot that has played 0 to 300 hands against them. It
+then plays on until a hand reaches the turn with chips left to bet. From there every player gets
+the same spot, with what was learned so far.
+
+We know exactly how the person and the bot choose, so nothing is played out by chance. The program
+follows the betting to its end instead, for every hand the person can have and `HOLES` of the hands
+the bot can have, and adds up what is won times its chance. Four things are still drawn, in ways
+that do not change the average: those hands of the bot, one river card, one of the person's bet
+sizes each time they bet, and which of the unlikeliest lines are followed.
+
+Results are big blinds per 100 hands dealt, including those that end before the turn. All ways to
+play are alike there, so those hands add nothing to the difference.
+"""
+
+import argparse
+import copy
+import json
+import os
+from dataclasses import replace
+from pathlib import Path
+from random import Random
+
+import numpy as np
+
+from pokerbot.adaptive import AdaptiveBot
+from pokerbot.boards import HOLDS, hand_values, warm_up
+from pokerbot.calibrate import load_prior
+from pokerbot.cards import COMBOS, DECK
+from pokerbot.cli import (
+    add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
+from pokerbot.exploit import ExploitStrategy
+from pokerbot.late import _rate
+from pokerbot.match import play_hand, run_parallel
+from pokerbot.opponent_model import OpponentModel
+from pokerbot.score import SETS
+from pokerbot.search import SOLVED_STREETS, SearchStrategy, Settings, views
+from pokerbot.sessions import record_hand
+from pokerbot.table import Hand, PlayerActed
+from pokerbot.weak import KnownPerson
+
+PLAYERS = ("adapting", "solving", "adapting-solved", "small-bets", "both")
+HOLES = 40  # hands of the bot in each spot
+TRIES = 25  # hands dealt to find one that reaches the turn
+LEAST = 0.08  # lines with a smaller chance than this, times their pot, are not all followed
+FACTOR = 48 / 44  # one river card was drawn from 48, but the players' own cards leave 44
+
+
+def make_players(strategy, model: OpponentModel, solving: Settings = Settings()) -> dict:
+    """Everything here has `decide(view)`."""
+    solved = SearchStrategy(strategy, solving)
+    return {"adapting": AdaptiveBot(strategy, model, learning=False),
+            "solving": solved,
+            "adapting-solved": AdaptiveBot(solved, model, learning=False),
+            "small-bets": ExploitStrategy(strategy, model, solving, bigger_bets=False),
+            "both": ExploitStrategy(strategy, model, solving)}
+
+
+def chance_table(view, decide, holes) -> dict:
+    """For each action, its chance with each of `holes`. None is a hand that does not matter."""
+    table = {}
+    for i, hole in enumerate(holes):
+        if hole is None:
+            continue
+        decision = decide(replace(view, hole=hole))
+        for action, chance in zip(decision.actions, decision.probabilities):
+            table.setdefault(action, np.zeros(len(holes)))[i] += chance
+    return table
+
+
+class KnownPlayer:
+    """The chances of a player described by `known`, worked out once for hands played alike."""
+
+    def __init__(self, known: KnownPerson):
+        self.known, self._groups = known, {}
+
+    def table(self, view, weights: np.ndarray) -> dict:
+        """The chance of each action with each of `COMBOS` that has some weight."""
+        if view.board not in self._groups:
+            self._groups[view.board] = {}
+        groups, spot = self._groups[view.board], self.known.spot(view)
+        rows, places, chosen = {}, np.zeros(len(COMBOS), int), np.flatnonzero(weights)
+        for i in chosen:
+            if i not in groups:
+                groups[i] = self.known.card_group(COMBOS[i], view.board)
+            places[i] = rows.setdefault(groups[i], len(rows))
+        table = {}
+        for group, row in rows.items():
+            decision = self.known.decide_for(spot, group)
+            for action, chance in zip(decision.actions, decision.probabilities):
+                table.setdefault(action, np.zeros(len(rows)))[row] += chance
+        result = {}
+        for action, by_row in table.items():
+            result[action] = np.zeros(len(COMBOS))
+            result[action][chosen] = by_row[places[chosen]]
+        return result
+
+
+class Spot:
+    """A hand that has reached the turn, with the hands that both players can have there.
+
+    The bot is in seat 0. `ours` and `theirs` say how likely it is to have each of `holes` and the
+    person each of `COMBOS`, so that together they add up to 1 over all pairs without a shared card.
+    """
+
+    def __init__(self, hand: Hand, bot, known: KnownPerson, rng: Random):
+        self.person, turn = KnownPlayer(known), hand.board
+        possible = np.ones(len(COMBOS))
+        for card in turn:
+            possible[HOLDS[card]] = 0
+        ours, theirs = possible.copy(), possible.copy()
+        for view, action in views(hand.button, hand.stack, tuple(hand.history)):
+            if view.seat == 1:
+                theirs *= self.person.table(view, theirs)[action]
+            else:
+                holes = [hole if weight else None for hole, weight in zip(COMBOS, ours)]
+                ours *= chance_table(view, bot.decide, holes)[action]
+        alone = sum(theirs[HOLDS[card]].sum() * HOLDS[card] for card in DECK)
+        met = theirs.sum() - alone + theirs  # the chance of their hands without our two cards
+        chosen = rng.choices(range(len(COMBOS)), ours * met, k=HOLES)
+        self.holes = [COMBOS[i] for i in chosen]
+        self.ours, self.theirs = 1 / (HOLES * met[chosen]), theirs
+        self.apart = np.array([~np.any([HOLDS[card] for card in hole], axis=0)
+                               for hole in self.holes], dtype=float)
+        river = rng.choice([card for card in DECK if card not in turn])
+        spare = [card for card in DECK if card not in (*turn, river)]
+        self.hand = Hand([*spare[:4], *turn, river], hand.button, hand.stack)
+        for event in hand.history:
+            if isinstance(event, PlayerActed):
+                self.hand.act(event.action)
+        self.name = f"{turn}{river}{rng.random()}"
+        self._showdowns = {}
+
+    def value(self, decide) -> float:
+        """What the bot wins from here in chips, on average, if it plays by `decide`."""
+        return self._follow(self.hand, decide, self.ours, self.theirs, ())
+
+    def _follow(self, hand: Hand, decide, ours, theirs, path) -> float:
+        view = hand.view()
+        if view.seat == 0:
+            held = [hole if weight else None for hole, weight in zip(self.holes, ours)]
+            options = [(action, ours * chances, theirs)
+                       for action, chances in chance_table(view, decide, held).items()]
+        else:
+            options = [(action, ours, theirs * chances)
+                       for action, chances in self._one_size(
+                           self.person.table(view, theirs), theirs, path).items()]
+        total = 0.0
+        for action, mine, their in options:
+            after = copy.deepcopy(hand)
+            after.act(action)
+            step = (*path, (action.kind, action.raise_to))
+            if after.finished:
+                total += self._end(after, len(hand.board), mine, their)
+                continue
+            if len(after.board) > len(hand.board):
+                gone = HOLDS[after.board[-1]]
+                mine = mine * [after.board[-1] not in hole for hole in self.holes]
+                their = np.where(gone, 0, their) * FACTOR
+            size = mine @ self.apart @ their * sum(after.contributed) / sum(self.hand.contributed)
+            kept = min(1.0, size / LEAST)
+            # Every way to play draws the same number for the same line.
+            if kept and Random(f"{self.name}-{step}").random() < kept:
+                total += self._follow(after, decide, mine, their, step) / kept
+        return total
+
+    def _one_size(self, table: dict, theirs, path) -> dict:
+        """Lets one of the person's bet sizes stand for all of them, each as often as it is chosen."""
+        raises = [action for action in table if action.kind == "raise"]
+        shares = [table[action] @ theirs for action in raises]
+        if len(raises) < 2 or not sum(shares):
+            return table
+        chosen = Random(f"{self.name}-{path}").choices(range(len(raises)), shares)[0]
+        kept = {action: row for action, row in table.items() if action.kind != "raise"}
+        kept[raises[chosen]] = table[raises[chosen]] * sum(shares) / shares[chosen]
+        return kept
+
+    def _end(self, hand: Hand, cards: int, ours, theirs) -> float:
+        """`cards` were on the board at the last action."""
+        matched = min(hand.contributed)
+        if hand.folded is not None:
+            return (1 if hand.folded == 1 else -1) * matched * float(ours @ self.apart @ theirs)
+        return matched * float(ours @ self._showdown(cards) @ theirs)
+
+    def _showdown(self, cards: int) -> np.ndarray:
+        """The share of the matched chips that each of `holes` wins from each of `COMBOS`.
+
+        With all chips in on the turn, that is the average over every river.
+        """
+        if cards not in self._showdowns:
+            board = self.hand.runout[:cards]
+            rivers = [()] if cards == 5 else [(card,) for card in DECK if card not in board]
+            total = np.zeros((len(self.holes), len(COMBOS)))
+            places = [COMBOS.index(hole) for hole in self.holes]
+            for river in rivers:
+                full = (*board, *river)
+                live = ~np.any([HOLDS[card] for card in full], axis=0)
+                values = np.zeros(len(COMBOS))
+                values[live] = hand_values(full, np.flatnonzero(live))
+                total += np.sign(values[places, None] - values) * live * live[places, None]
+            self._showdowns[cards] = total * self.apart * (
+                FACTOR if cards == 4 else 1) / len(rivers)
+        return self._showdowns[cards]
+
+
+def play_spot(strategy, prior, person, players, hands: int, name: str,
+              solving: Settings = Settings()) -> np.ndarray:
+    """Chips won per hand dealt from the turn on, for each of `players`, after 0 to `hands` hands."""
+    model, rng = OpponentModel(prior), Random(f"turns-{name}")
+    learner = AdaptiveBot(strategy, model)
+    for number in range(rng.randrange(hands + 1)):
+        hand = Hand.deal(rng, number % 2)
+        play_hand(hand, (learner, person), (rng, rng))
+        learner.hand_over(record_hand(hand, 0))
+    bots = make_players(strategy, model, solving)
+    reached = []
+    for number in range(TRIES):
+        hand = Hand.deal(rng, number % 2)
+        while not hand.finished and hand.street not in SOLVED_STREETS:
+            hand.act((bots["adapting"], person)[hand.actor].act(hand.view(), rng))
+        if not hand.finished:
+            reached.append(hand)
+    if not reached:
+        return np.zeros(len(players))
+    spot = Spot(rng.choice(reached), bots["adapting"], KnownPerson(person), rng)
+    return np.array([spot.value(bots[player].decide) for player in players]) * (
+        len(reached) / TRIES)
+
+
+def report(results: dict[str, dict[str, np.ndarray]], over) -> str:
+    """`results[kind][player]` has the chips won per hand for each spot.
+
+    The first spots of every kind make up one sample, the second ones another, and so on.
+    """
+    players = list(next(iter(results.values())))
+    pairs = [(player, other) for other in over for player in players if player != other]
+
+    def lines(chosen):
+        average = {player: np.mean([results[kind][player] for kind in chosen], axis=0)[:, None]
+                   for player in players}
+        return [f"  {player}: {_rate(average[player])}" for player in players] + [
+            f"  {player} over {other}: {_rate(average[player] - average[other])}"
+            for player, other in pairs]
+
+    text = []
+    for kind in results:
+        text += [kind, *lines([kind])]
+    return "\n".join([*text, f"average of {len(results)}", *lines(list(results))])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--set", choices=SETS, default="practice")
+    parser.add_argument("--players", choices=PLAYERS, nargs="+",
+                        default=("adapting-solved", "both"))
+    parser.add_argument("--over", choices=PLAYERS, nargs="+", default=("adapting-solved",),
+                        help="who the others are compared with")
+    parser.add_argument("--spots", type=int, default=20, help="for each kind of player")
+    parser.add_argument("--hands", type=int, default=300,
+                        help="the most hands that the bot has learned from")
+    parser.add_argument("--seed", type=int, default=1)
+    add_strategy_options(parser, solve=False)
+    parser.add_argument("--workers", type=int, default=os.cpu_count())
+    parser.add_argument("--save", type=Path, metavar="FILE", help="save every spot as JSON")
+    args = parser.parse_args()
+    if args.spots < 2 or args.hands < 0:
+        parser.error("needs at least 2 spots, and no negative number of hands")
+    if not set(args.over) <= set(args.players):
+        parser.error("--over must be among --players")
+    if args.save:
+        check_file(args.save)
+    strategy = make_strategy(args)
+    prior = load_prior(strategy, strategy_label(args))
+    warm_up()
+    kinds = SETS[args.set]
+    jobs = [(kind, i) for i in range(args.spots) for kind in kinds]
+
+    def job(number):
+        kind, index = jobs[number]
+        name = f"{args.seed}-{index}-{kind}"
+        return play_spot(strategy, prior, kinds[kind].meet(name), args.players, args.hands, name)
+
+    played = dict(zip(jobs, run_parallel(job, len(jobs), args.workers)))
+    results = {kind: {player: np.array([played[kind, i][row] for i in range(args.spots)])
+                      for row, player in enumerate(args.players)} for kind in kinds}
+    print(report(results, args.over))
+    if args.save:
+        args.save.write_text(json.dumps({
+            "commit": commit(), "strategy_sha256": strategy.checksums(), "seed": args.seed,
+            **strategy_details(args), "set": args.set, "hands": args.hands,
+            "chips_by_spot": {kind: {player: values.round(3).tolist()
+                                     for player, values in rows.items()}
+                              for kind, rows in results.items()}}) + "\n")
+
+
+if __name__ == "__main__":
+    main()
