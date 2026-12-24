@@ -1,6 +1,7 @@
 import json
 import sys
 from collections import Counter
+from dataclasses import asdict
 
 import pytest
 
@@ -270,7 +271,7 @@ def test_download_command(monkeypatch, tmp_path):
 @pytest.mark.parametrize("trained", [True, False])
 @pytest.mark.parametrize("command", ["match", "attack", "watch"])
 def test_the_adapting_bot_uses_the_settings_of_its_strategy(
-        run, habits, monkeypatch, command, trained):
+        run, habits, monkeypatch, tmp_path, command, trained):
     if trained:  # the stub then counts as a strategy we trained ourselves
         monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
         monkeypatch.setattr(StubStrategy, "folder", "ours", raising=False)
@@ -281,8 +282,14 @@ def test_the_adapting_bot_uses_the_settings_of_its_strategy(
     extra = {"match": ["--session", "2", "--hands", "8", "--opponent", "maniac"],
              "attack": ["--session", "2", "--hands", "8", "--mislead-hands", "1",
                         "--mislead", "folds"], "watch": ["--hands", "1"]}[command]
-    run(command, "--adapt", *extra, *([] if command == "watch" else ["--workers", "1"]))
-    assert {bot.settings for bot in used} == {TRAINED_SETTINGS if trained else AdaptSettings()}
+    if command != "watch":
+        extra += ["--workers", "1", "--save", str(tmp_path / "new")]
+    run(command, "--adapt", *extra)
+    expected = TRAINED_SETTINGS if trained else AdaptSettings()
+    assert {bot.settings for bot in used} == {expected}
+    if command != "watch":
+        file, = (tmp_path / "new").iterdir()
+        assert json.loads(file.read_text())["adapt_settings"] == asdict(expected)
 
 
 def test_shorter_stacks(run, tmp_path):
