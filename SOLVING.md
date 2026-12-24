@@ -203,8 +203,8 @@ does it by default. `pokerbot/flop.py` describes the method.
   different hands can gain from that.
 - As on the turn, each street is solved on its own terms ("unsafe" solving).
 
-- So far it was only measured with 100 big blinds, on our long-trained strategy and the published one. The
-  default strategies for each stack size came later.
+- It makes the bot harder to beat, but once the bot has adapted to a weak player it wins less with it than
+  without ([The default strategies](#the-default-strategies)). So the play page does not do it.
 
 ## How good its flop play is
 
@@ -322,3 +322,52 @@ use commit bf7f82b and the new seed 2071:
 The code for 6 was checked against hands that were really played, and three flops with solving were run on
 another seed to see how long it takes. In one of them, against a player who calls too much, the adapted bot won
 less with flop solving.
+
+### Results
+
+**5. Random flops.** What the bot's flop play loses to a perfect opponent, in big blinds per 100 hands. The flop came
+with chips left in 40 to 42% of the hands at each stack, over 20,000 hands of the default strategies against
+themselves:
+
+| Stack | Opponent's bet sizes | Stored flop play | Solved flop play |
+| --- | --- | --- | --- |
+| 20 | our trained strategies' | 6.1 ± 1.0 | **0.3 ± 0.1** |
+| 20 | new to all | 7.2 ± 1.1 | **0.6 ± 0.2** |
+| 50 | our trained strategies' | 11.9 ± 3.3 | **0.5 ± 0.3** |
+| 50 | new to all | 15.6 ± 4.8 | **0.9 ± 0.6** |
+| 100 | our trained strategies' | 17.3 ± 6.4 | **0.5 ± 0.1** |
+| 100 | new to all | 21.6 ± 8.0 | **0.9 ± 0.4** |
+
+By the rule of the plan, solving the flop is an improvement at all three stacks. The stored flop play loses 4 to 9%
+of the pot on average, and the solved play 0.2 to 0.4%. As in measurement 1, the solver is the judge.
+
+**6. Weak players.** In big blinds per 100 hands from the flop on, solving from the turn against solving from the flop:
+
+| Player | As it is: turn | flop | Change | Adapted: turn | flop | Change |
+| --- | --- | --- | --- | --- | --- | --- |
+| `station` | +53.6 ± 43.3 | +39.9 ± 29.6 | -13.7 ± 17.0 | +291.3 ± 74.0 | +89.6 ± 41.4 | -201.7 ± 51.6 |
+| `nit` | +5.8 ± 11.9 | +8.9 ± 12.3 | +3.2 ± 2.0 | +13.8 ± 14.3 | +23.7 ± 20.9 | +9.9 ± 9.0 |
+| `maniac` | +72.3 ± 23.1 | +66.8 ± 25.7 | -5.5 ± 11.0 | +146.8 ± 80.5 | +134.8 ± 82.7 | -12.1 ± 19.1 |
+| `fit-or-fold` | +27.0 ± 18.9 | +33.3 ± 14.4 | +6.3 ± 9.3 | +61.7 ± 25.8 | +54.2 ± 16.4 | -7.5 ± 21.2 |
+| `one-shot` | +24.4 ± 7.9 | +32.5 ± 11.1 | +8.0 ± 11.6 | +48.7 ± 19.0 | +43.9 ± 23.7 | -4.8 ± 15.4 |
+| `chaser` | +17.3 ± 16.7 | +20.0 ± 14.7 | +2.7 ± 7.4 | +94.9 ± 37.8 | +38.9 ± 25.3 | -55.9 ± 25.3 |
+| `cheapskate` | +4.4 ± 20.6 | +14.7 ± 22.3 | +10.3 ± 13.5 | +20.9 ± 28.8 | +16.9 ± 27.1 | -4.0 ± 19.8 |
+| `slow-player` | +9.8 ± 21.3 | +14.8 ± 17.7 | +5.0 ± 11.1 | +14.8 ± 42.3 | -2.5 ± 34.0 | -17.3 ± 16.1 |
+| **Average** | +26.8 ± 7.6 | +28.8 ± 6.5 | +2.0 ± 3.7 | +86.6 ± 15.5 | +49.9 ± 13.1 | -36.7 ± 8.4 |
+
+Once the bot has adapted, **solving the flop wins clearly less from weak players: 36.7 ± 8.4 less.** Most of
+that comes from the two kinds who call too much, `station` and `chaser`. The bot as it is wins 2.0 ± 3.7
+more, which is not clear.
+
+The likely reason is the all in. Adapting only moves toward bets that the strategy has, and the stored flop play has
+an all in, which it almost never uses by itself. When nobody has bet yet on the flop, the adapted bot goes all in
+with 3 to 24% of its hands against these players, the most against `station`. The flop's solution leaves out an all
+in of more than 4 pots, so the adapted bot can't choose it.
+
+So `--solve flop` is for playing against strong opponents, and the play page keeps solving from the turn.
+
+Three things about this measurement. The turn and river cards came from the same deal as the hands that led to the
+flop, which makes cards that the players often hold a little too rare. The reviewer found this, and the numbers above are
+corrected for it by weighing each flop. Without that the changes are 2.1 and -36.6. The adapted bot was looked at with 40
+of its hands on each flop, which adds some luck but no bias. And the weak players are the first version of pull
+request 22, before they were fitted to real hands.
