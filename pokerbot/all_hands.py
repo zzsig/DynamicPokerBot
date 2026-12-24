@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
+from numpy.random import default_rng  # otherwise it loads on first use, and a Ctrl-C then is lost
 
 from pokerbot.exact import ACTS, FOLDED, SHOWDOWN, Tree, find_part, flop_weight, open_library
 from pokerbot.table import STREETS
@@ -66,7 +67,7 @@ EARLY = np.dtype([("player", "<i4"), ("count", "<i4"), ("first", "<i4"), ("child
 ROUND = 22_100       # boards until each flop came up as often as it does in real play
 FIRST_FLOPS = 175
 FIRST_BOARDS = 15_000
-KEPT = 0.05  # how much the averages from these boards count on the flop, where play still changes
+KEPT = 5  # on the flop, the averages from these boards then count as much as this many visits
 ENDS = "flop_ends.npy"
 STATE = "all_hands.state"  # what is needed to go on
 FADE = 0.99
@@ -369,6 +370,12 @@ def similar_flops(some: np.ndarray) -> np.ndarray:
 
 # Training.
 
+def weight(numbers: np.ndarray) -> np.ndarray:
+    """How much boards count in the averages. Later ones count much more, because the strategy was
+    better by then."""
+    return numbers ** 3
+
+
 class Training:
     """A strategy in training, with everything from its folder in memory."""
 
@@ -460,12 +467,12 @@ class Training:
         size = weights.sum()
         flops = np.repeat(np.arange(len(weights)), weights)
         copies = np.arange(size) - np.repeat(np.cumsum(weights) - weights, weights)
-        rng = np.random.default_rng((self.seed, part, 0))
+        rng = default_rng((self.seed, part, 0))
         begin = rng.integers(49, size=len(weights))
         step = rng.choice([step for step in range(49) if step % 7], len(weights))
         boards, visits = [], []
         for number in range(first // size, (end - 1) // size + 1):
-            rng = np.random.default_rng((self.seed, part, 1, number))
+            rng = default_rng((self.seed, part, 1, number))
             here = rng.permutation(flops)
             visit = np.empty(size, dtype=np.int64)
             visit[np.argsort(here, kind="stable")] = copies
@@ -489,22 +496,25 @@ class Training:
             self._run(count - first)
 
     def copy_flops(self) -> None:
-        """Let every other flop begin with what a similar one of the first flops has learned."""
+        """Let every other flop begin with what a similar one of the first flops has learned. Its
+        play still changes, so the averages only count as much as KEPT visits."""
         def copy(flop: int) -> None:
-            _library.all_hands_copy(ctypes.byref(self.job), similar[flop], flop, KEPT)
+            _library.all_hands_copy(ctypes.byref(self.job), similar[flop], flop, share)
 
+        kept, learned = (weight(np.arange(1, visits + 1)).sum()
+                         for visits in (KEPT, FIRST_BOARDS / FIRST_FLOPS))
+        share = min(1, kept / learned)
         similar = similar_flops(self.first_flops).tolist()
         others = np.setdiff1d(np.arange(len(similar)), self.first_flops)
         with ThreadPoolExecutor(self.workers) as pool:
             list(pool.map(copy, others.tolist()))
-            list(pool.map(copy, self.first_flops.tolist()))  # only takes KEPT of the averages
+            list(pool.map(copy, self.first_flops.tolist()))  # only for their averages
 
     def _run(self, count: int) -> None:
         boards, visits = self.draw(self.boards, count)
-        # In the averages, later boards count much more, because the strategy was better by then. On
-        # the flop, that goes by the visits of each flop.
+        # On the flop, how much a board counts goes by the visits of each flop.
         numbers = np.arange(self.boards + 1, self.boards + count + 1) / 1000
-        weights = (np.stack([numbers, visits, numbers, numbers], 1) ** 3).astype("<f4")
+        weights = weight(np.stack([numbers, visits, numbers, numbers], 1)).astype("<f4")
         done = ctypes.c_int64(0)
 
         def work(number: int) -> None:

@@ -1,6 +1,7 @@
 """Training with all hands at once, checked against a slow version that follows the same rules."""
 
 import ctypes
+import math
 import shutil
 import signal
 import subprocess
@@ -13,8 +14,8 @@ import pytest
 
 from pokerbot import all_hands, exact, train, trained
 from pokerbot.all_hands import (
-    ALL_IN, BINS, ENDED, ENDS, FIRST_BOARDS, FIRST_FLOPS, FLOP_HANDS, FOLDS, GOES_ON, HANDS, LANES,
-    NEXT_STREET, ROUND, SHOWS, STATE, Training,
+    ALL_IN, BINS, ENDED, ENDS, FIRST_BOARDS, FIRST_FLOPS, FLOP_HANDS, FOLDS, GOES_ON, HANDS, KEPT,
+    LANES, NEXT_STREET, ROUND, SHOWS, STATE, Training,
 )
 from pokerbot.cards import DECK, EVAL7
 from pokerbot.exact import ACTS, FOLDED, HIGH, LOW, SHOWDOWN
@@ -252,8 +253,8 @@ class SlowTraining:
             regrets[:, action] += np.bincount(groups[alive], better[alive], len(regrets))
             played[:, action] += self.weights[street] * np.bincount(
                 groups[alive], (reach[me] * shares[:, action])[alive], len(regrets))
-        if me == self.learner:
-            learned = np.unique(groups[alive])
+        if me == self.learner:  # on the flop, also groups that this turn and river rule out fade
+            learned = np.unique(groups[self.there[1] if street == 1 else alive])
             regrets[learned] *= np.where(regrets[learned] < 0, self.job.below, 1)
         return won
 
@@ -289,7 +290,7 @@ def test_training_follows_the_rules(tmp_path):
     boards = []
     for name, turn, river, learner in ((MONOTONE, 40, 3, 0), (RAINBOW, 11, 30, 1),
                                        (PAIRED, 48, 2, 0), (MONOTONE, 7, 41, 1),
-                                       (MONOTONE, 25, 12, 0)):
+                                       (MONOTONE, 45, 12, 0)):
         number = flop_number(name)
         flop, same = _flops()[number]
         deck = [card for card in range(52) if card not in flop]
@@ -301,6 +302,11 @@ def test_training_follows_the_rules(tmp_path):
         make_symmetric(turns, board, there, [
             suits for suits in same if trained._rename(board[3], suits) == board[3]])
         assert board[:3] == flop
+    # The first group of the last flop gets a single hand, with that board's turn card.
+    here = flops[FLOP_HANDS * number:][:FLOP_HANDS]
+    here[here == here.min()] += 1
+    alone = tuple(sorted((boards[-1][1], DECK.index("Jc")), reverse=True))
+    here[exact.hand_number(alone, flop)] = here.min() - 1
     flops.tofile(folder / trained.GROUPS[1])
     turns.tofile(folder / trained.GROUPS[2])
 
@@ -488,12 +494,14 @@ def test_the_other_flops_begin_when_the_first_boards_are_done(folder, monkeypatc
     assert learned().all()
 
 
-def test_other_flops_begin_with_what_a_similar_one_learned(folder, monkeypatch):
+def test_other_flops_begin_with_what_a_similar_one_learned(folder):
     training = Training(folder, workers=2)
     training.run(2 * FIRST_FLOPS)
     before = tables_of_flops(training)
-    monkeypatch.setattr(all_hands, "KEPT", 0.25)
     training.copy_flops()
+    # Averages count by the third power, and the first n of those add up to (n * (n + 1) / 2) ** 2.
+    visits = math.ceil(FIRST_BOARDS / FIRST_FLOPS)
+    kept = (KEPT * (KEPT + 1) / (visits * (visits + 1))) ** 2
     after = tables_of_flops(training)
     similar = all_hands.similar_flops(training.first_flops)
     groups = np.fromfile(folder / trained.GROUPS[1], dtype="<i4").reshape(1755, FLOP_HANDS)
@@ -505,10 +513,17 @@ def test_other_flops_begin_with_what_a_similar_one_learned(folder, monkeypatch):
         rows = groups[other][apart.argmin(axis=1)]  # the first hands have a group each
         if other == flop:
             rows = groups[flop][:FLOP_GROUPS]
-        for old, new, share in zip(before, after, (1, 1, 0.25, 0.25)):
+        for old, new, share in zip(before, after, (1, 1, kept, kept)):
             assert new[groups[flop][:FLOP_GROUPS]] == pytest.approx(share * old[rows])
             learned += (new[groups[flop]] > 0).sum()
     assert learned
+
+
+def test_each_flop_soon_plays_what_it_learned_itself(folder):
+    """After 100 thousand boards, that counts more in its averages than what it began with."""
+    boards, visits = Training(folder).draw(FIRST_BOARDS, 100_000 - FIRST_BOARDS)
+    itself = np.bincount(boards[:, 0], all_hands.weight(visits), 1755)
+    assert itself.min() > all_hands.weight(np.arange(1, KEPT + 1)).sum()
 
 
 # Whole folders.
@@ -662,9 +677,18 @@ def test_ctrl_c_stops_at_once_and_saves_nothing(copy):
                                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     assert "GB of memory" in process.stdout.readline()
     process.send_signal(signal.SIGINT)
-    _, message = process.communicate(timeout=20)
+    try:
+        _, message = process.communicate(timeout=20)
+    finally:
+        process.kill()
     assert message.startswith("Stopped.") and process.returncode
     assert not list(copy.glob("sumprobs*"))
+
+
+def test_random_numbers_are_loaded_before_training_starts():
+    """NumPy usually loads them on first use, and a Ctrl-C in that moment is lost."""
+    code = "import sys, pokerbot.all_hands; sys.exit('numpy.random' not in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
 @pytest.mark.parametrize("args, message", [

@@ -137,8 +137,8 @@ python -m pokerbot.all_hands FOLDER --boards 25 --stages 2   # thousands of boar
 ```
 
 25 thousand boards take about a minute on 4 cores. Below 15 thousand, only 175 of the 1,755 flops have been
-trained. Its strategies are made for a bot that solves the turn and river while it plays, and then 100
-thousand boards with 30 card groups on each flop are the best so far (`MEASUREMENTS.md`).
+trained. Its strategies are made for a bot that solves the turn and river while it plays. Without solving,
+a perfect opponent wins more from them after the flop (`MEASUREMENTS.md`).
 
 It needs card groups that keep the flops apart, and a folder of its own, because the two ways of
 training cannot go on from each other's work.
