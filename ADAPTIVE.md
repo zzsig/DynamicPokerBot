@@ -995,6 +995,13 @@ Raw results: `type-measurements/run-h` in the project's files. Code 66c1aee, in 
 2009. A crowd that plays in another way could give a smaller gain. Solving was off, and nobody misled the
 bot (run I does that).
 
+**A fault of these players,** found after the run by those who made them: when someone else bet or raised
+last, real people nearly always check to that person, whatever they hold. On the flop they bet 12% of the
+time then, on the turn 8%, on the river 15%. These players did so 23, 32 and 34% of the time, and over 70%
+with two pair or better. So their checks told more about their hands than real people's do, and every
+bot's winnings against them are probably too high. The comparison of the two bots is still fair, but
+the gain against real people could differ. The next check repeats it with corrected players.
+
 ## Plan for run I: misleading the bot that recognizes types
 
 Written before the run. The bot now goes most of the way to its read from the second hand on, so someone who
@@ -1015,3 +1022,17 @@ each session, because they play the same deals.
 This run has fewer hands than run E, so it can only find a large cost. The result must name the largest
 cost that the ranges leave possible. If a mark is missed, Zachary has to weigh that cost against what the bot
 wins from weak players.
+
+## Plan for a check on corrected weak players
+
+Written before the run. Both bots of run H (this branch, and main with the same players) play the
+corrected players of pull request 26 at 8b446c8, which mostly check to whoever bet last and hide great
+hands about as often as real people: the nine of `weak.PRACTICE`, 48 sessions of 300 deals each, seed 75, and
+the usual casual player, 48 sessions of 300 deals, seed 76. No settings change. The final set isn't
+ready yet, so these are practice players, but nothing here was fitted to them.
+
+1. **Main mark:** over all 300 hands, the whole 95% range of the average gain over the nine is above zero.
+2. Over the first 50 hands, the best estimate of that average is above zero.
+3. Against the usual casual player, no range of the gain lies wholly below zero.
+
+If one is missed, the advice is to wait with merging.
