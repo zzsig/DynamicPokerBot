@@ -22,19 +22,20 @@ import hashlib
 import json
 import os
 import sys
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
 
 from pokerbot import weak, weak_final
-from pokerbot.adaptive import AdaptiveBot
+from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.attack import Attacker, attack_hand
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cli import (
     add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
 from pokerbot.match import run_parallel, summarize
+from pokerbot.opponent_model import LearningSettings
 from pokerbot.opponents import GtoBot
 from pokerbot.sessions import play_session, summary
 from pokerbot.weak import KnownPerson
@@ -72,24 +73,51 @@ def windows(chips: np.ndarray) -> list:
 
 
 def report(results: dict) -> str:
-    """Big blinds per 100 hands for every player, and their average with equal weight."""
-    bots = list(next(iter(results.values())))
-    if len(results) > 1:
+    """Big blinds per 100 hands for every player, and their average with equal weight.
+
+    With two bots it also shows whether the gain is more than one player's: the average without the
+    player that brings the most, and from how many players the second bot clearly wins more or less.
+    """
+    bots, names = list(next(iter(results.values()))), list(results)
+    if len(names) > 1:
         # All players of a session share its cards, so a session stays the unit.
-        results = results | {f"average of {len(results)}": {
-            bot: np.mean([played[bot] for played in results.values()], axis=0) for bot in bots}}
-    count = len(windows(results[next(iter(results))][bots[0]]))
+        results = results | {f"average of {len(names)}": average(results, names)}
+    count = len(windows(results[names[0]][bots[0]]))
     lines = [f"{'bb/100 in the first':24}" + "".join(f"{hands:>8} hands  " for hands in
                                                     WINDOWS[:count])]
+    gain = f"{bots[-1]} over {bots[0]}"
     for name, played in results.items():
         rows = dict(played)
         if len(bots) == 2:
-            rows[f"{bots[1]} over {bots[0]}"] = played[bots[1]] - played[bots[0]]
-        lines.append(name)
-        lines += [f"  {row:22}" + "".join(f"{part.rate:+8.1f} ± {part.margin:<5.1f}"
-                                          for part in windows(chips)).rstrip()
-                  for row, chips in rows.items()]
+            rows[gain] = gained(played)
+        lines += [name, *(_row(row, chips) for row, chips in rows.items())]
+    if len(bots) == 2 and len(names) > 2:
+        most = max(names, key=lambda name: gained(results[name]).mean())
+        others = average(results, [name for name in names if name != most])
+        lines += [f"average without {most}", _row(gain, gained(others)),
+                  f"players of {len(names)} that {bots[1]} wins"]
+        parts = [windows(gained(results[name])) for name in names]
+        for label, sign in (("clearly more from", 1), ("clearly less from", -1)):
+            lines.append(f"  {label:22}" + "".join(
+                f"{sum(sign * part[i].rate > part[i].margin for part in parts):8d}{'':8}"
+                for i in range(count)).rstrip())
     return "\n".join(lines)
+
+
+def average(results: dict, names: list) -> dict:
+    return {bot: np.mean([results[name][bot] for name in names], axis=0)
+            for bot in results[names[0]]}
+
+
+def gained(played: dict) -> np.ndarray:
+    """What the second bot won more than the first."""
+    first, second = played.values()
+    return second - first
+
+
+def _row(label: str, chips: np.ndarray) -> str:
+    return (f"  {label:22}" + "".join(f"{part.rate:+8.1f} ± {part.margin:<5.1f}"
+                                      for part in windows(chips))).rstrip()
 
 
 def reachable(kinds: dict, hands: int, seed: int, workers: int = 1) -> dict:
@@ -199,7 +227,9 @@ def main():
     print(report(results))
     if args.save:
         save(args.save, results, set=args.set, seed=args.seed, deals=args.deals,
-             sessions=args.sessions, strategy_sha256=strategy.checksums(), **strategy_details(args))
+             sessions=args.sessions, strategy_sha256=strategy.checksums(),
+             adapt_settings=asdict(AdaptSettings()),
+             learning_settings=asdict(LearningSettings()), **strategy_details(args))
 
 
 if __name__ == "__main__":

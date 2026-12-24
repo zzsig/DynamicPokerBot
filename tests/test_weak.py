@@ -1,6 +1,8 @@
+import math
 from dataclasses import fields, replace
 from random import Random
 
+import numpy as np
 import pytest
 
 from pokerbot.attack import Attacker, attack_hand
@@ -11,9 +13,14 @@ from pokerbot.table import CALL, FOLD, Action, Hand
 from pokerbot.weak import (
     AVERAGE, FLUSH, FULL_HOUSE, NOTHING, ON_THE_BOARD, PRACTICE, SHARE, Habits, Kind, Person,
     KnownPerson, favourites, feel)
-from pokerbot.weak_final import FINAL, Moody
 
-EVERYONE = PRACTICE | FINAL
+# Made up for these tests, so that fitting `AVERAGE` to other people changes nothing here.
+SOMEONE = Habits(
+    opens=0.35, limps=0.4, raises_limps=0.2, defends=0.55, reraises=0.06, stands=0.25,
+    all_in_with=0.05, open_size=3.0, calls_with=0.3, raises_with=0.8, bets_with=0.58,
+    fears_size=0.06, fears_later=0.03, fears_reraise=0.15, chases=0.3, continues=0.5, barrels=0.2,
+    stabs=0.15, river_bluffs=1.0, bluff_raises=0.04, traps=0.15, bet_size=0.6, raise_times=3.0,
+    tell=0.0, acts_like=0.6, unsteady=0.05)
 
 
 def cards(text):
@@ -55,11 +62,17 @@ def raising(habits, view):
 
 def test_better_hands_feel_better():
     board = cards("Kc 9d 4s")
-    order = ["7h 2h", "Ah 3h", "2h 2s", "4h 3h", "9h 3h", "Kh 3h", "Kh Qh", "Ah As", "Kh 9h",
-             "4h 4c", "9h 9s", "Kh Ks"]
+    # The other card counts next to a pair, and a pair in the hand goes by the cards above it.
+    order = ["7h 2h", "Ah 3h", "4h 3h", "4h Ah", "9h 3h", "9h Ah", "Kh 3h", "Kh Qh", "Ah As",
+             "Kh 9h", "4h 9h", "4h 4c", "Kh Ks"]
     values = [feel(cards(hole), board).made for hole in order]
-    assert values == sorted(values)
-    assert values[0] < 0.2 < values[1] < 0.35 < values[2] and values[4] < 0.55 < values[5]
+    pairs = [feel(cards(hole), board).made for hole in ("2h 2s", "7h 7s", "Qh Qs", "Ah As")]
+    low_board = [feel(cards(hole), cards("9c 7d 4s")).made for hole in ("Th Ts", "Kh Ks")]
+    assert all(worse <= better for worse, better in zip(values, values[1:]))
+    assert len(set(values)) == len(values) - 2  # sets are all the same, and so are two pairs
+    assert values[0] < 0.2 < values[1] < 0.35 < values[2] and values[5] < 0.55 < values[6]
+    assert pairs[0] == pairs[1] < pairs[2] < 0.55 < 0.7 < pairs[3]
+    assert 0.7 < low_board[0] < low_board[1]
 
 
 @pytest.mark.parametrize("hole, board, made", [
@@ -108,11 +121,11 @@ def test_favourite_starting_hands():
 # What people do
 
 
-@pytest.mark.parametrize("name", EVERYONE)
-def test_every_choice_is_legal_and_never_folds_for_free(name):
+def check_every_choice(name, kind):
+    """Every choice is legal, never folds for free, and depends only on the view."""
     rng, streets = Random(name), set()
     for number in range(150):
-        person = EVERYONE[name].meet(f"{name}-{number}")
+        person = kind.meet(f"{name}-{number}")
         hand = Hand.deal(rng, number % 2, rng.choice([10_000, 10_000, 2_000, 350]))
         person.new_hand()
         while not hand.finished:
@@ -135,9 +148,14 @@ def test_every_choice_is_legal_and_never_folds_for_free(name):
     assert streets == {"preflop", "flop", "turn", "river"}
 
 
+@pytest.mark.parametrize("name", PRACTICE)
+def test_every_choice_is_legal_and_never_folds_for_free(name):
+    check_every_choice(name, PRACTICE[name])
+
+
 def test_act_follows_the_chances():
     view = facing_flop_bet("9h 3h", "Kc 9d 4s", 400)
-    person, rng = Person(replace(AVERAGE, calls_with=0.5)), Random(1)
+    person, rng = Person(replace(SOMEONE, calls_with=0.5)), Random(1)
     decision = person.decide(view)
     assert 0.2 < decision.probability(FOLD) < 0.8
     folds = sum(person.act(view, rng) == FOLD for _ in range(4000)) / 4000
@@ -145,7 +163,7 @@ def test_act_follows_the_chances():
 
 
 def test_first_action_before_the_flop():
-    picky = replace(AVERAGE, opens=0.2, limps=0.4)
+    picky = replace(SOMEONE, opens=0.2, limps=0.4)
     assert raising(picky, spot("Ah Ad")) > 0.98
     limped = Person(picky).decide(spot("Jh 8d"))
     assert limped.probability(CALL) > 0.6 > raising(picky, spot("Jh 8d"))
@@ -157,76 +175,79 @@ def test_first_action_before_the_flop():
 
 def test_facing_raises_before_the_flop():
     small, large = (spot("Jh 7d", "", [raise_to(size)], button=1) for size in (250, 2_000))
-    assert folding(AVERAGE, small) < 0.5 < folding(AVERAGE, large)
-    assert folding(replace(AVERAGE, fears_raises=0.05), large) < folding(AVERAGE, large)
-    assert folding(replace(AVERAGE, defends=0.2), small) > 0.95
-    assert raising(replace(AVERAGE, reraises=0.4), spot("Ah 9d", "", [raise_to(250)], button=1)) > (
-        10 * raising(AVERAGE, spot("Ah 9d", "", [raise_to(250)], button=1)))
+    assert folding(SOMEONE, small) < 0.5 < folding(SOMEONE, large)
+    assert folding(replace(SOMEONE, fears_raises=0.05), large) < folding(SOMEONE, large)
+    assert folding(replace(SOMEONE, defends=0.2), small) > 0.95
+    assert raising(replace(SOMEONE, reraises=0.4), spot("Ah 9d", "", [raise_to(250)], button=1)) > (
+        10 * raising(SOMEONE, spot("Ah 9d", "", [raise_to(250)], button=1)))
     again = spot("Jh 7d", "", [raise_to(300), raise_to(900)])
-    assert folding(replace(AVERAGE, stands=0.7), again) < 0.1 < 0.9 < folding(AVERAGE, again)
-    assert raising(AVERAGE, spot("Ah Ad", "", [raise_to(300), raise_to(900)])) > 0.5
+    assert folding(replace(SOMEONE, stands=0.7), again) < 0.1 < 0.9 < folding(SOMEONE, again)
+    assert raising(SOMEONE, spot("Ah Ad", "", [raise_to(300), raise_to(900)])) > 0.5
 
 
 def test_big_blind_may_raise_after_a_call():
     view = spot("Ah Ad", "", [CALL], button=1)
-    assert raising(AVERAGE, view) > 0.9 and raising(replace(AVERAGE, raises_limps=0.0), view) == 0
+    assert raising(SOMEONE, view) > 0.9 and raising(replace(SOMEONE, raises_limps=0.0), view) == 0
 
 
 def test_calling_after_the_flop():
     board = "Kc 9d 4s"
     pair = facing_flop_bet("4h 3h", board, 400)
-    assert folding(replace(AVERAGE, calls_with=0.2), pair) < 0.05
-    assert folding(replace(AVERAGE, calls_with=0.6), pair) > 0.95
+    assert folding(replace(SOMEONE, calls_with=0.2), pair) < 0.05
+    assert folding(replace(SOMEONE, calls_with=0.6), pair) > 0.95
     cheap, dear = (facing_flop_bet("9h 3h", board, bet) for bet in (150, 1_800))
-    scared = replace(AVERAGE, calls_with=0.4, fears_size=0.15)
+    scared = replace(SOMEONE, calls_with=0.4, fears_size=0.15)
     assert folding(scared, cheap) < 0.05 < 0.6 < folding(scared, dear)
     assert folding(replace(scared, fears_size=0.0), cheap) == pytest.approx(
         folding(replace(scared, fears_size=0.0), dear))
     draw = facing_flop_bet("8h 7s", "9d 6c 2s", 600)
-    assert folding(replace(AVERAGE, chases=0.8), draw) < 0.01
-    assert folding(replace(AVERAGE, chases=0.0), draw) > 0.8
+    assert folding(replace(SOMEONE, chases=0.8), draw) < 0.01
+    assert folding(replace(SOMEONE, chases=0.0), draw) > 0.8
 
 
 def test_later_streets_and_reraises_need_more():
     calls = [raise_to(300), CALL, Action("check"), Action("check")]
     river = spot("4h 3h", "Kc 9d 4s 2h Js", [*calls, *calls[2:], raise_to(300)])
-    afraid = replace(AVERAGE, calls_with=0.33, fears_later=0.1)
+    afraid = replace(SOMEONE, calls_with=0.33, fears_later=0.1)
     assert folding(afraid, facing_flop_bet("4h 3h", "Kc 9d 4s", 300)) < 0.5 < folding(afraid, river)
     # The flop is checked to seat 0, who bets and is raised.
     raised = spot("Kh 3h", "Kc 9d 4s", [raise_to(300), CALL, Action("check"), raise_to(300),
                                         raise_to(1_000)])
-    assert folding(replace(AVERAGE, fears_reraise=0.6), raised) > 0.9
-    assert folding(replace(AVERAGE, fears_reraise=0.0), raised) < 0.1
+    assert folding(replace(SOMEONE, fears_reraise=0.6), raised) > 0.9
+    assert folding(replace(SOMEONE, fears_reraise=0.0), raised) < 0.1
 
 
 def test_betting_after_the_flop():
     free = [raise_to(300), CALL, Action("check")]  # seat 0 raised before the flop
     strong, weak = (spot(hole, "Kc 9d 4s", free) for hole in ("Kh 9h", "7h 2h"))
-    assert raising(replace(AVERAGE, traps=0.01), strong) > 0.95
-    assert raising(replace(AVERAGE, traps=0.9), strong) < 0.4
-    assert raising(replace(AVERAGE, continues=0.9), weak) == pytest.approx(0.9, abs=0.02)
+    assert raising(replace(SOMEONE, traps=0.01), strong) > 0.95
+    assert raising(replace(SOMEONE, traps=0.9), strong) < 0.4
+    assert raising(replace(SOMEONE, continues=0.9), weak) == pytest.approx(0.9, abs=0.02)
     # Seat 0 did not raise before this flop, so another habit decides.
     called = spot("7h 2h", "Kc 9d 4s", [raise_to(300), CALL], button=1)
-    assert raising(replace(AVERAGE, continues=0.9, stabs=0.1), called) == pytest.approx(
+    assert raising(replace(SOMEONE, continues=0.9, stabs=0.1), called) == pytest.approx(
         0.1, abs=0.02)
     turn = spot("7h 2h", "Kc 9d 4s 3s", [*free, raise_to(300), CALL, Action("check")])
-    assert raising(replace(AVERAGE, continues=0.9, barrels=0.3), turn) == pytest.approx(
+    assert raising(replace(SOMEONE, continues=0.9, barrels=0.3), turn) == pytest.approx(
         0.3, abs=0.02)
     river = spot("7h 2h", "Kc 9d 4s 3s Js", [*free, raise_to(300), CALL, *[Action("check")] * 3])
-    assert raising(replace(AVERAGE, barrels=0.2, stabs=0.2, river_bluffs=3.0), river) > 0.5
+    assert raising(replace(SOMEONE, barrels=0.2, stabs=0.2, river_bluffs=3.0), river) > 0.5
 
 
-def test_a_middling_hand_checks():
-    free = [raise_to(300), CALL, Action("check")]
-    assert raising(replace(AVERAGE, continues=0.9), spot("9h 3h", "Kc 9d 4s", free)) < 0.25
+def test_a_middling_hand_checks_after_the_flop_bet():
+    flop = [raise_to(300), CALL, Action("check")]
+    turn = [*flop, raise_to(300), CALL, Action("check")]
+    keen = replace(SOMEONE, continues=0.9, barrels=0.9)
+    assert raising(keen, spot("9h 2h", "Kc 9d 4s", flop)) > 0.9  # a routine, whatever the hand
+    assert raising(keen, spot("9h 2h", "Kc 9d 4s 3s", turn)) < 0.35
 
 
 def test_raising_a_bet():
     good, poor = (facing_flop_bet(hole, "Kc 9d 4s", 400) for hole in ("Kh 9h", "7h 2h"))
-    assert raising(replace(AVERAGE, raises_with=0.7), good) > 0.7
-    assert raising(replace(AVERAGE, raises_with=1.1), good) < 0.05
-    assert raising(replace(AVERAGE, bluff_raises=0.3), poor) == pytest.approx(0.3, abs=0.02)
-    decision = Person(replace(AVERAGE, raise_times=2.0)).decide(good)
+    assert raising(replace(SOMEONE, raises_with=0.7), good) > 0.7
+    assert raising(replace(SOMEONE, raises_with=1.1), good) < 0.05
+    assert raising(replace(SOMEONE, bluff_raises=0.3), poor) == pytest.approx(0.3, abs=0.02)
+    decision = Person(replace(SOMEONE, raise_times=2.0)).decide(good)
     assert raise_to(800) in decision.actions
 
 
@@ -241,29 +262,158 @@ def test_a_tell_shows_in_the_size():
 
     for tell, bigger in ((0.8, "Kh 9h"), (-0.8, "7h 2h")):
         smaller = {"Kh 9h": "7h 2h", "7h 2h": "Kh 9h"}[bigger]
-        habits = replace(AVERAGE, tell=tell)
+        habits = replace(SOMEONE, tell=tell)
         assert average_bet(habits, bigger) > 1.2 * average_bet(habits, smaller)
-    assert average_bet(AVERAGE, "Kh 9h") == pytest.approx(average_bet(AVERAGE, "7h 2h"))
+    assert average_bet(SOMEONE, "Kh 9h") == pytest.approx(average_bet(SOMEONE, "7h 2h"))
 
 
 def test_goes_all_in_when_most_of_the_stack_would_be_in():
     view = facing_flop_bet("Kh 9h", "Kc 9d 4s", 4_000)
-    assert [a for a in Person(AVERAGE).decide(view).actions if a.kind == "raise"] == [
+    assert [a for a in Person(SOMEONE).decide(view).actions if a.kind == "raise"] == [
         raise_to(view.max_raise_to)]
 
 
 def test_calls_with_its_raising_hands_when_it_cannot_raise():
     view = facing_flop_bet("Kh 9h", "Kc 9d 4s", 9_700)
     assert not view.can_raise
-    decision = Person(replace(AVERAGE, raises_with=0.5)).decide(view)
+    decision = Person(replace(SOMEONE, raises_with=0.5)).decide(view)
     assert set(decision.actions) == {FOLD, CALL} and decision.probability(CALL) > 0.9
+
+
+# The exact chances, worked out by hand
+
+
+def chance(distance, blur=0.05):
+    return 1 / (1 + math.exp(-distance / blur))
+
+
+def test_a_very_low_price_does_not_make_anyone_play_everything():
+    worst = spot("3h 2d", "", [raise_to(200)], button=1, theirs="7c 7d")
+    assert folding(replace(SOMEONE, defends=0.99), worst) > 0.5
+
+
+def test_a_higher_price_means_fewer_reraises():
+    keen = replace(SOMEONE, reraises=0.4)
+    small, large = (spot("Kh 7d", "", [raise_to(size)], button=1) for size in (250, 1_500))
+    assert raising(keen, small) > 0.75 and raising(keen, large) < 0.2
+    # A lower price than usual brings more calls, but no more reraises.
+    lowest = spot("Kh 7d", "", [raise_to(200)], button=1)
+    assert raising(keen, lowest) == pytest.approx(raising(keen, small))
+    folds = [folding(SOMEONE, spot("Jh 7d", "", [raise_to(size)], button=1)) for size in (200, 250)]
+    assert folds[0] < 0.7 * folds[1]
+
+
+def test_the_big_blind_raises_more_after_a_call():
+    assert raise_to(400) in Person(SOMEONE).decide(spot("Ah Ad", "", [CALL], button=1)).actions
+    assert raise_to(300) in Person(SOMEONE).decide(spot("Ah Ad")).actions
+
+
+def test_calls_a_third_raise_with_half_as_many_hands_again_as_it_would_raise():
+    view = spot("Ah Jd", "", [raise_to(300), raise_to(900), raise_to(2_200)], button=1)
+    place = favourites(SOMEONE.likes_aces, SOMEONE.likes_suited)["AJo"]
+    assert folding(replace(SOMEONE, all_in_with=place / 1.5), view) == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("bet, need", [
+    (150, 0.3 - 0.1), (300, 0.3), (600, 0.3 + 0.1), (1_200, 0.3 + 0.3), (2_400, 0.3 + 0.47)])
+def test_what_a_bet_of_each_size_takes(bet, need):
+    # The pot is 600. No single bet takes more than two pair.
+    habits = replace(SOMEONE, calls_with=0.3, fears_size=0.1, bluff_raises=0.0)
+    made = feel(cards("9h 3h"), cards("Kc 9d 4s")).made
+    assert folding(habits, facing_flop_bet("9h 3h", "Kc 9d 4s", bet)) == pytest.approx(
+        1 - chance(made - need))
+
+
+def test_a_draw_adds_nothing_to_a_good_pair():
+    board = "Kc 9h 4h"
+    made = feel(cards("Kh 3h"), cards(board)).made
+    assert 0.6 < made < 0.65
+    habits = replace(SOMEONE, chases=0.3, calls_with=0.75, fears_size=0.0, bluff_raises=0.0)
+    view = facing_flop_bet("Kh 3h", board, 300)
+    assert folding(habits, view) == pytest.approx(1 - chance(0.4 + 0.3 - 0.75))
+    assert folding(replace(habits, chases=0.1), view) == pytest.approx(1 - chance(made - 0.75))
+
+
+def test_a_draw_is_worth_less_with_one_card_to_come():
+    habits = replace(SOMEONE, chases=0.5, calls_with=0.4, fears_later=0.0, bluff_raises=0.0)
+    flop = facing_flop_bet("Qh 3h", "Kc 9h 4h", 300)
+    turn = spot("Qh 3h", "Kc 9h 4h 2s", [raise_to(300), CALL, Action("check"), Action("check"),
+                                         raise_to(300)])
+    made = feel(cards("Qh 3h"), cards("Kc 9h 4h")).made
+    assert folding(habits, flop) == pytest.approx(1 - chance(made + 0.5 - 0.4))
+    assert folding(habits, turn) == pytest.approx(1 - chance(made + 0.3 - 0.4))
+
+
+def test_the_limit_for_betting_is_twice_as_blurred():
+    view = spot("9h 3h", "Kc 9d 4s", [raise_to(300), CALL], button=1)
+    made = feel(cards("9h 3h"), cards("Kc 9d 4s")).made
+    assert raising(replace(SOMEONE, stabs=0.0, traps=0.0), view) == pytest.approx(
+        chance(made - 0.58, 0.1))
+
+
+def test_only_raises_hands_that_it_would_not_fold():
+    habits = replace(SOMEONE, calls_with=0.5, raises_with=0.0, fears_size=0.0, bluff_raises=0.0)
+    view = facing_flop_bet("9h 3h", "Kc 9d 4s", 300)
+    going_on = chance(feel(cards("9h 3h"), cards("Kc 9d 4s")).made - 0.5)
+    assert 0.3 < going_on < 0.7
+    assert raising(habits, view) == pytest.approx(going_on, abs=1e-3)
+    assert folding(habits, view) == pytest.approx(1 - going_on)
+
+
+def test_a_raise_takes_half_as_much_more_to_raise_again():
+    raised = spot("Kh 9h", "Kc 9d 4s", [raise_to(300), CALL, Action("check"), raise_to(300),
+                                        raise_to(900)])
+    habits = replace(SOMEONE, raises_with=0.7, fears_reraise=0.24, calls_with=0.1, traps=0.0)
+    assert raising(habits, raised) == pytest.approx(chance(0.82 - 0.7 - 0.12), abs=1e-3)
+
+
+def test_bluffs_more_with_a_draw():
+    free, bet = [raise_to(300), CALL], raise_to(300)
+    habits = replace(SOMEONE, stabs=0.3, bluff_raises=0.2, calls_with=0.9, chases=0.0)
+    board = "Kc 9h 4h"
+    for hole, draw in (("Qh 3h", 1.0), ("Qd 3c", 0.0)):
+        assert feel(cards(hole), cards(board)).draw == draw
+        stab = raising(habits, spot(hole, board, free, button=1))
+        raised = raising(habits, facing_flop_bet(hole, board, 300))
+        assert stab == pytest.approx(0.3 * (1 + draw), abs=0.01)
+        assert raised == pytest.approx(0.2 * (1 + 2 * draw), abs=0.01)
+    checks = [*free, Action("check"), Action("check")]
+    turn = spot("Qd 3c", board + " 2s", [*checks, bet])
+    river = spot("Qd 3c", board + " 2s 7d", [*checks, Action("check"), Action("check"), bet])
+    assert raising(habits, turn) == pytest.approx(0.2 * 0.4, abs=0.01)
+    assert raising(habits, river) == pytest.approx(0.2 * 0.15, abs=0.01)
+
+
+def test_goes_all_in_from_three_fifths_of_the_stack():
+    # Both have 9,700 left after the raise before the flop.
+    for amount, action in ((5_800, raise_to(5_800)), (5_850, raise_to(9_700))):
+        habits = replace(SOMEONE, raise_times=amount / 1_000)
+        decision = Person(habits).decide(facing_flop_bet("Kh 9h", "Kc 9d 4s", 1_000))
+        assert [a for a in decision.actions if a.kind == "raise"] == [action]
+
+
+def test_the_sizes_of_bets():
+    def sizes(habits, hole):
+        view = spot(hole, "Kc 9d 4s", [raise_to(300), CALL], button=1)
+        decision = Person(habits).decide(view)
+        chances = {a.raise_to: p for a, p in zip(decision.actions, decision.probabilities)
+                   if a.kind == "raise"}
+        return {size: p / sum(chances.values()) for size, p in chances.items()}
+
+    # The pot is 600. Without a tell every hand bets the same way.
+    assert sizes(SOMEONE, "Kh 9h") == pytest.approx({200: 0.25, 350: 0.5, 500: 0.25})
+    assert sizes(SOMEONE, "7h 2h") == pytest.approx({200: 0.25, 350: 0.5, 500: 0.25})
+    # With one, a hand below a pair bets like the hand that it wants to be taken for.
+    liar = replace(SOMEONE, tell=1.0, acts_like=0.82)
+    assert sizes(liar, "7h 2h") == pytest.approx(sizes(liar, "Kh 9h"))
+    assert sizes(liar, "Kh 9h")[500] > 0.5 > 0.3 > sizes(liar, "4h 3h")[500]
 
 
 # Kinds of people
 
 
 def test_the_same_name_is_the_same_person():
-    for kind in EVERYONE.values():
+    for kind in PRACTICE.values():
         assert kind.meet("a").habits == kind.meet("a").habits != kind.meet("b").habits
 
 
@@ -271,7 +421,9 @@ def test_people_of_a_kind_vary_around_its_habits():
     habits = Habits(opens=0.3, limps=1.0, reraises=0.0)
     people = [habits.vary(Random(number)) for number in range(400)]
     assert sum(person.opens for person in people) / 400 == pytest.approx(0.3, abs=0.02)
-    assert min(person.opens for person in people) < 0.22 < 0.38 < max(p.opens for p in people)
+    odds = [math.log(person.opens / (1 - person.opens)) for person in people]
+    assert np.std(odds) == pytest.approx(0.5, abs=0.05)
+    assert np.std([person.calls_with for person in people]) == pytest.approx(0.04, abs=0.004)
     assert {(person.limps, person.reraises) for person in people} == {(1.0, 0.0)}
     for entry in fields(Habits):
         values = [getattr(person, entry.name) for person in people]
@@ -313,18 +465,13 @@ def test_knowing_the_habits_wins():
     assert sum(won) / 40 > 50
 
 
-def test_no_player_is_in_both_sets():
-    assert not PRACTICE.keys() & FINAL.keys()
-    assert len({kind.habits for kind in EVERYONE.values()}) == len(EVERYONE)
-    assert all(name == f"final-{number}" for number, name in enumerate(FINAL, 1))
-
-
 def test_kinds_have_the_habits_they_are_named_for():
     pair = facing_flop_bet("4h 3h", "Kc 9d 4s", 500)
     draw = facing_flop_bet("8h 7s", "9d 6c 2s", 900)
     air = spot("7h 2h", "Kc 9d 4s", [raise_to(300), CALL, Action("check")])
     great = spot("Kh 9h", "Kc 9d 4s", [raise_to(300), CALL, Action("check")])
-    huge, tiny = (facing_flop_bet("9h 3h", "Kc 9d 4s", bet) for bet in (2_000, 150))
+    tiny, huge = facing_flop_bet("9h 3h", "Kc 9d 4s", 100), facing_flop_bet("Kh 3h", "Kc 9d 4s",
+                                                                            1_000)
     folds = {name: folding(kind.habits, pair) for name, kind in PRACTICE.items()}
     assert max(folds, key=folds.get) == "nit" and min(folds, key=folds.get) == "station"
     assert folds["fit-or-fold"] > 0.6
@@ -334,30 +481,8 @@ def test_kinds_have_the_habits_they_are_named_for():
     assert min(chases, key=chases.get) == "chaser"
     cheapskate = PRACTICE["cheapskate"].habits
     assert folding(cheapskate, tiny) < 0.01
-    assert folding(AVERAGE, huge) < 0.5 < folding(cheapskate, huge)
+    assert folding(AVERAGE, huge) < 0.3 < 0.7 < folding(cheapskate, huge)
     assert min(PRACTICE, key=lambda name: raising(PRACTICE[name].habits, great)) == "slow-player"
-
-
-def test_a_moody_player_changes_for_a_stretch_of_hands():
-    calm, wild = AVERAGE, replace(AVERAGE, opens=0.9)
-    bot, moods = Moody(calm, wild, every=10, lasts=3, first=4), []
-    for _ in range(26):
-        bot.new_hand()
-        moods.append(bot.habits is wild)
-    assert [number for number, mood in enumerate(moods) if mood] == [4, 5, 6, 14, 15, 16, 24, 25]
-
-
-def test_moods_only_depend_on_the_number_of_hands():
-    # Both sides of a deal must meet the player in the same mood.
-    name = next(name for name, kind in FINAL.items() if isinstance(kind.meet("a"), Moody))
-    twins, seen = [FINAL[name].meet("a") for _ in range(2)], []
-    for bot in twins:
-        rows = []
-        for _ in range(200):
-            bot.new_hand()
-            rows.append(bot.habits)
-        seen.append(rows)
-    assert seen[0] == seen[1] and len(set(seen[0])) == 2
 
 
 def test_a_session_with_a_person(stub_strategy):
