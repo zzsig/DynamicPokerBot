@@ -9,7 +9,7 @@ import pytest
 from pokerbot import baseline
 from pokerbot.opponents import strength
 from pokerbot.strategy import Decision, GtoStrategy, Spot
-from pokerbot.table import FOLD, Hand
+from pokerbot.table import FOLD, STACK, Hand
 
 PREFLOP_GROUPS = [a + b + kind for i, a in enumerate("AKQJT98765432")
                   for b in "AKQJT98765432"[i:] for kind in ([""] if a == b else ["s", "o"])]
@@ -17,6 +17,8 @@ PREFLOP_GROUPS = [a + b + kind for i, a in enumerate("AKQJT98765432")
 
 class StubStrategy:
     """Two strength groups and a fixed mix, standing in for the real strategy."""
+
+    stack = STACK
 
     def __init__(self, strong=(0.0, 0.5, 0.5), weak=(0.5, 0.4, 0.1), gaps="nearest"):
         self.gaps = gaps
