@@ -22,7 +22,10 @@ jobs:
       - run: python -c "from pokerbot import exact, solver, train; assert exact._library and solver._library and train._library"
       # The tests need the original project's code, but not its 4.6 GB strategy.
       - run: python -m pokerbot.baseline --code-only
-      - run: python -m pytest -rs
+      # One process for each core. More threads inside them would only get in each other's way.
+      - run: python -m pytest -rs -n auto
+        env:
+          OPENBLAS_NUM_THREADS: 1
   mac:
     runs-on: macos-latest
     timeout-minutes: 15
