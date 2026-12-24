@@ -1,4 +1,8 @@
-# Solving the turn and river while playing
+# Solving hands while playing
+
+The first part is about the turn and river, `--solve`. The flop, `--solve flop`, comes after it.
+
+# The turn and river
 
 `--solve` adds this to either stored strategy. `pokerbot/search.py` describes the method and
 `pokerbot/solver.py` the solver.
@@ -116,3 +120,62 @@ that needs solving took about 2.7 seconds in the middle case and 4.3
 at most, and a river decision under 0.1 seconds. An unknown bet on the turn needs a second solution,
 so it takes about twice as long. The process used about 60 to 90 MB of its own memory, plus the
 stored strategy, which the system can drop from memory when it needs space. Not yet timed on a Mac.
+
+# The flop
+
+`--solve flop` also works out the flop, and then the turn and river as above. Every hand is weighed by
+the flop's solution when the turn comes. `pokerbot/flop.py` describes the method.
+
+## What it can and cannot do
+
+- On the flop it considers bets of 0.33 and 0.75 pots, one pot-sized raise, and all in where that is
+  at most 4 pots. Any other bet the opponent makes is added when it happens, and the flop is solved
+  again.
+- While solving the flop, it plans the turn and river with one bet size, 0.75 pots, and all in.
+  River hands are put into 63 groups by strength. Both are worked out again when those cards come.
+- It takes the opponent to have played like the stored strategy nine times in ten before the flop, and
+  at random otherwise. The stored strategy's mistakes before the flop stay, and an opponent who starts with very
+  different hands can gain from that.
+- As on the turn, each street is solved on its own terms ("unsafe" solving).
+
+## How good its flop play is
+
+These checks were made while choosing the settings, on flops that I picked myself.
+
+- **Against an exact solution.** On J♣ T♥ 8♥ after a raise and a call, with one bet size, a slow program
+  solved the whole game with every river hand kept apart (6,000 rounds, 3.5 minutes on four cores).
+  Then one player's flop play was fixed to that of this solver and the other player adapted to it.
+  Fixing it cost 0.17% of the pot for one player and 0.16% for the other, compared with fixing the
+  exact flop play. The uncertainty is about as large as the numbers.
+- **Rounds.** With 500 rounds, the setting used in play, the cost against a much longer solution was
+  0.32% and 0.18% of the pot on that flop. With 1,000 rounds it was under 0.1%.
+- **Simpler later streets.** Leaving out raises on the turn cost at most 0.1% of the pot on two flops.
+  Leaving out river bets cost up to 1.5%, so one river bet stays.
+- **Against the stored strategies.** On eight chosen situations, the flop play of our long-trained
+  strategy (11.7 billion deals) lost 3.6 to 23% of the pot to an opponent who knows it. The solver's
+  lost 0.7% at most. Later play was perfect for both in this comparison.
+- **Time and memory**, on a 2.3 GHz cloud server: 4 to 5.3 seconds on one core, and 1.8 to 2.5 on four, for each
+  flop. An unknown bet needs a second solution. The process used up to 160 MB.
+
+## Plan for the measurements
+
+Written before any of these runs, which use the commit that adds this plan. Nothing about the solver
+changes until they are done. All use the new seed 2050. Numbers are big blinds per 100 hands with 95% ranges. "Trained" is
+the long-trained strategy, and "turn" and "flop" say from which street the hand is solved.
+
+1. **Random flops**, the most precise measure: 16 flops that come up when a stored strategy plays itself, for each
+   of the two stored strategies. For each flop, both seats and two sets of bet sizes for the opponent,
+   it measures what the bot's flop play loses to an opponent who knows it, if later play is
+   perfect. One set is the trained strategy's own sizes. The other set (0.5, 1 and 2.5 pots) is new to all.
+   The average loss times the share of hands that see a flop gives big blinds per 100 hands.
+2. **Attacker who knows the bot's exact play, from the flop on**, as in `python -m pokerbot attack`: 4,000 hands
+   on trained, with turn and with flop.
+3. **Head to head**, flop against turn, both on trained: 6,000 hands. A hand counts as its result minus
+   the average of 30 ways in which the stored strategy plays the same cards on from the same flop. That
+   average is zero over all hands, because both seats play alike there, so it takes out luck and nothing
+   else. This flatters flop solving a little, because the opponent starts with the very hands
+   that the solver assumes.
+4. **Attacker from before the flop on**, 4,000 hands on trained, with turn and with flop.
+
+Solving the flop counts as an improvement if the loss in 1 is clearly smaller than the stored strategy's on
+both, and neither 2 nor 3 is worse with its whole range. Every result is reported, clear or not.

@@ -8,7 +8,7 @@ it play the fixed strategy unless you add `--adapt`.
 ## Set up
 
 You need Python 3.11 or newer, about 10 GB of free disk space and 3 GB of free memory.
-Solving the turn and river while playing, exact scoring and training also need a C compiler.
+Solving hands while playing, exact scoring and training also need a C compiler.
 Everything else works without one.
 
 ```sh
@@ -154,8 +154,9 @@ blinds unless you add `--stack`.
 | --- | --- |
 | `pokerbot/table.py` | Runs a hand and enforces the rules. Bots only see a `View` of it. |
 | `pokerbot/strategy.py` | Turns a `View` into a probability for each action. |
-| `pokerbot/search.py` | Works out the turn and river while playing, on top of a stored strategy. |
+| `pokerbot/search.py` | Works out the later streets while playing, on top of a stored strategy. |
 | `pokerbot/solver.py`, `_solver.c` | Finds a near-equilibrium strategy for one exact turn or river. |
+| `pokerbot/flop.py`, `_flop.c` | Does the same for the betting on one exact flop. |
 | `pokerbot/stacks.py` | Lets the strategy play stacks below 100 big blinds. |
 | `pokerbot/pushfold.py`, `allin.npy` | Solves all in or fold for very short stacks. |
 | `pokerbot/games.py` | Plays whole games, in which chips carry over. |
@@ -199,9 +200,11 @@ takes both players to have 100 big blinds:
 python -m pokerbot watch --solve --opponent maniac
 ```
 
+`--solve flop` works out the flop as well, which takes some more seconds for each hand that gets there.
+
 On a Mac, add `--workers 1` to `match` and `attack`, because macOS does not start the workers reliably.
 
-Its C part is built by `pip install`. If there was no compiler then, install one (on a Mac,
+Its C parts are built by `pip install`. If there was no compiler then, install one (on a Mac,
 `xcode-select --install`) and run `pip install -e .` again. [SOLVING.md](SOLVING.md) has the limits
 and the measurements.
 
