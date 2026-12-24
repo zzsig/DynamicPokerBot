@@ -145,8 +145,9 @@ and the bot has no strategy for more than 100.
 
 The strategy was made for exactly 100 big blinds each. With less at stake the bot goes all in or folds
 when stacks are very short, and otherwise fits its usual play to the smaller stack. That is a stopgap:
-`MEASUREMENTS.md` says how good it is. The commands for measuring the bot start every hand with 100 big
-blinds unless you add `--stack`.
+`MEASUREMENTS.md` says how good it is. Strategies trained for each stack size do better. Give their folder
+to `--trained` to play them. This project does not include them yet. The commands for measuring the bot
+start every hand with 100 big blinds unless you add `--stack`.
 
 ## How it works
 
