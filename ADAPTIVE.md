@@ -421,6 +421,11 @@ plans for training and for solving, where the attacker must have the same bet si
 trained strategy is the last stage of the long run of 23 December 2026, once that has ended. Its stage
 is named here before tuning starts. If two cannot be told apart, both are tuned.
 
+Named on 24 December 2026, before tuning: batch 12 of that run, 11.7 billion deals. With the same bet
+sizes, the best attack wins 102 ± 38 bb/100 from it and at least 371 ± 62 from published. Solving was
+only tested on the trial strategy, where it made the attack from the turn much weaker (SOLVING.md). So
+the strongest is taken to be batch 12 with solving, and tuning uses batch 12 without it.
+
 **Opponents.** Those with a fault, and `itself`, play the bot's own stored strategy
 (`--opponents-from own`) in every part of run F.
 
