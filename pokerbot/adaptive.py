@@ -17,11 +17,15 @@ from pokerbot.opponent_model import (
     Beliefs, LearningSettings, OpponentModel, Prior, follow)
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, HandRecord, PublicState
 from pokerbot.strategy import Decision
-from pokerbot.table import BIG_BLIND, STACK, Action, View
+from pokerbot.table import BIG_BLIND, Action, View
 
 
 @dataclass(frozen=True, slots=True)
 class AdaptSettings:
+    # With shorter stacks everyone plays differently, and the baseline's usual habits, which every
+    # read is compared with, were measured at full stacks. So those hands are neither learned from
+    # nor adapted to.
+    smallest_stack: int = 50 * BIG_BLIND
     cap: float = 0.8  # the most probability that may ever move away from the baseline
     evidence_needed: float = 20.0  # decisions seen for half of the cap
     worthwhile: float = 2 * BIG_BLIND  # expected gain, in chips, for half of the move
@@ -50,10 +54,11 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
     taken to fold or to call a pot-sized raise, whichever is better.
     """
     seat, other = view.seat, 1 - view.seat
-    state = PublicState(view.button)
+    state = PublicState(view.button, view.stack)
     for event in view.history:
         state.apply(event)
-    weights, decisions = follow(beliefs, view.history, view.button, seat, view.hole)
+    weights, decisions = follow(beliefs, view.history, view.button, seat, view.hole,
+                                view.stack)
     past = [before.situation(other) for before, *_ in decisions]
     table = board_table(view.board)
 
@@ -62,7 +67,7 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
 
         A hand that is behind loses more than its share: it gets bet at, and often gives up.
         """
-        if view.street == "river" or total >= STACK or result >= 0:
+        if view.street == "river" or total >= view.stack or result >= 0:
             return result
         return max(-1.0, result * (1 + settings.behind_costs))
 
@@ -87,7 +92,7 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
                 result = float(answers[:, PASSIVE_] @ outcomes) / called
                 value += called * played_on(result, total) * total
             if reraised:
-                bigger = min(STACK, 3 * total)
+                bigger = min(view.stack, 3 * total)
                 value += max(-total * reraised, float(answers[:, RAISE_] @ outcomes) * bigger)
         else:
             total = min(mine + view.to_call, theirs)
@@ -152,7 +157,8 @@ class AdaptiveBot:
     def adjust(self, view: View, base: Decision) -> Decision:
         """The baseline's decision, shifted as far as the evidence about the opponent allows."""
         model = self.model
-        if model.trust <= 0 or len(base.actions) < 2:
+        if (model.trust <= 0 or len(base.actions) < 2
+                or view.stack < self.settings.smallest_stack):
             return base
         learned = action_values(view, base.actions, model, self.settings)
         usual = action_values(view, base.actions, model.prior, self.settings)
@@ -176,5 +182,5 @@ class AdaptiveBot:
         return decision.pick(rng)
 
     def hand_over(self, record: HandRecord) -> None:
-        if self.learning:
+        if self.learning and record.stack >= self.settings.smallest_stack:
             self.model.learn(record)

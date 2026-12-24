@@ -13,7 +13,7 @@ from multiprocessing import get_all_start_methods, get_context
 from random import Random
 
 from pokerbot.cards import DECK, compare
-from pokerbot.table import BIG_BLIND, Hand
+from pokerbot.table import BIG_BLIND, STACK, Hand
 
 ALL_IN_BOARDS = 500  # tried before the flop, where there are too many to try them all
 
@@ -75,7 +75,7 @@ def average_result(holes, board, rng: Random, boards: int) -> float:
     return sum(compare(*holes, board + runout) for runout in runouts) / len(runouts)
 
 
-def play_deal(bot, opponent, seed: int, index: int) -> float:
+def play_deal(bot, opponent, seed: int, index: int, stack: int = STACK) -> float:
     """The bot's average winnings per hand over one deal played from both sides."""
     deck = Random(f"deal-{seed}-{index}").sample(DECK, 9)
     swapped = deck[2:4] + deck[0:2] + deck[4:]
@@ -84,7 +84,7 @@ def play_deal(bot, opponent, seed: int, index: int) -> float:
     for side, cards in enumerate((deck, swapped)):
         rngs = [Random(f"{name}-{seed}-{index}-{side}") for name in ("bot", "opponent")]
         # The bot keeps seat 0; swapping the cards and the button swaps everything else.
-        total += play_hand(Hand(cards, button ^ side), (bot, opponent), rngs)
+        total += play_hand(Hand(cards, button ^ side, stack), (bot, opponent), rngs)
     return total / 2
 
 
@@ -119,10 +119,11 @@ class Match:
     samples: list[float]  # the bot's average winnings per hand in each deal, in chips
 
 
-def play_match(bot, opponent, deals: int, seed: int = 1, workers: int = 1) -> Match:
+def play_match(bot, opponent, deals: int, seed: int = 1, workers: int = 1,
+               stack: int = STACK) -> Match:
     def job(index):
         bot.sources = Counter()
-        return play_deal(bot, opponent, seed, index), bot.sources
+        return play_deal(bot, opponent, seed, index, stack), bot.sources
 
     played = run_parallel(job, deals, workers)
     sources = sum((counts for _, counts in played), Counter())

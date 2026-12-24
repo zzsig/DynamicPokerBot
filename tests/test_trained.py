@@ -19,8 +19,9 @@ from pokerbot.attack import Attacker, measure
 from pokerbot.cards import DECK, compare
 from pokerbot.match import play_match
 from pokerbot.opponents import OPPONENTS, GtoBot, strength
+from pokerbot.stacks import AnyStack
 from pokerbot.strategy import rule_action
-from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
+from pokerbot.table import CALL, CHECK, FOLD, STACK, STREETS, Action, Hand
 from pokerbot.trained import CARD, TrainedStrategy, hand_number, read_raise, margins
 
 GROUPS = 5  # groups per street in the made-up training
@@ -29,10 +30,11 @@ GROUPS = 5  # groups per street in the made-up training
 class Trainer:
     """Writes a betting tree the way slumbot2019 does, with half-pot, pot and all-in raises.
 
-    Two raises are allowed per street. Every situation with a choice gets random totals.
+    Every situation with a choice gets random totals.
     """
 
-    def __init__(self):
+    def __init__(self, most_raises=2, sizes=lambda level: {2 * level, 3 * level, 200}):
+        self.most_raises, self.sizes = most_raises, sizes  # on each street
         self.records, self.numbers = [], {}
         self.rows = {}  # {line of play: (street, player, totals)}, with lines like "cc/r4c/"
         self.sums = {(street, player): [] for street in range(4) for player in (0, 1)}
@@ -42,7 +44,7 @@ class Trainer:
     def add(self, line, street, player, level, raises, to_act):
         options = []
         if level < 200:
-            sizes = {level + level, level + 2 * level, 200} if raises < 2 else set()
+            sizes = self.sizes(level) if raises < self.most_raises else set()
             options = sorted(size for size in sizes if size == 200 or size < 100)
         can_fold = raises > 0 or line == ""
         number = self.numbers.get((street, player), 0)
@@ -553,3 +555,11 @@ def test_missing_habits_give_a_short_message(folder, tmp_path, command):
                           capture_output=True, env=os.environ | {"POKERBOT_DATA": str(tmp_path)})
     assert done.returncode == 1 and done.stderr.startswith("Run `python -m pokerbot.calibrate")
     assert len(done.stderr.splitlines()) == 1
+
+
+def test_it_plays_shorter_stacks_with_the_wrapper(strategy):
+    wrapped, rng = AnyStack(strategy), Random(6)
+    for number in range(150):
+        hand = Hand.deal(rng, number % 2, rng.randint(51, STACK))
+        while not hand.finished:  # an illegal action would raise an error
+            hand.act(wrapped.decide(hand.view()).pick(rng))

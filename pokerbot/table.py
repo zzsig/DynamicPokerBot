@@ -1,5 +1,8 @@
 """A heads-up no-limit hold'em hand: fixed blinds, equal stacks, no ante and no rake.
 
+With unequal stacks, only as many chips as the shorter one count in a hand. The rest could never be
+lost or won, so a hand is always played with two stacks of that size.
+
 The button posts the small blind and acts first before the flop. The other player acts first
 on later streets. Amounts are whole chips, and a raise is given as the total bet on the
 street ("raise to"), not as the amount added.
@@ -69,6 +72,11 @@ class View:
         return self.min_raise_to is not None
 
     @property
+    def stack(self) -> int:
+        """What each player had at the start of the hand."""
+        return self.stacks[self.seat] + self.contributed[self.seat]
+
+    @property
     def passive(self) -> Action:
         """Check if it is free, otherwise call."""
         return CALL if self.to_call else CHECK
@@ -81,18 +89,21 @@ class View:
 class Hand:
     """One hand in progress. Bots only ever receive `view()`, never this object."""
 
-    def __init__(self, deck, button: int):
+    def __init__(self, deck, button: int, stack: int = STACK):
         """`deck` starts with seat 0's two cards, seat 1's two cards, then the board."""
         if len(deck) < 9 or len(set(deck)) != len(deck) or not set(deck) <= set(DECK):
             raise ValueError("A hand needs at least nine different cards")
         if button not in (0, 1):
             raise ValueError("The button must be seat 0 or seat 1")
+        if type(stack) is not int or stack < 1:
+            raise ValueError("A stack must be a whole number of chips above zero")
         self.holes = (tuple(deck[0:2]), tuple(deck[2:4]))
         self.runout = tuple(deck[4:9])
         self.button = button
         self.street = "preflop"
         self.board: tuple[str, ...] = ()
-        self.stacks = [STACK, STACK]
+        self.stack = stack
+        self.stacks = [stack, stack]
         self.street_bets = [0, 0]
         self.contributed = [0, 0]
         self.history: list[PlayerActed | BoardDealt] = []
@@ -101,12 +112,14 @@ class Hand:
         self.actor = button
         self._acted = [False, False]
         self._raise_size = BIG_BLIND
-        self._pay(button, SMALL_BLIND)
-        self._pay(1 - button, BIG_BLIND)
+        self._pay(button, min(SMALL_BLIND, stack))
+        self._pay(1 - button, min(BIG_BLIND, stack))
+        if not self.stacks[button]:  # the blinds took everything, so the cards decide
+            self._end_street()
 
     @classmethod
-    def deal(cls, rng: Random, button: int) -> "Hand":
-        return cls(rng.sample(DECK, 9), button)
+    def deal(cls, rng: Random, button: int, stack: int = STACK) -> "Hand":
+        return cls(rng.sample(DECK, 9), button, stack)
 
     def view(self) -> View:
         if self.finished:
@@ -151,7 +164,8 @@ class Hand:
         self._pay(seat, paid)
         self._acted[seat] = True
         other = 1 - seat
-        if action.kind == "raise" or not self._acted[other]:
+        # A big blind who is all in has no decision left when the button calls.
+        if action.kind == "raise" or (not self._acted[other] and self.stacks[other]):
             self.actor = other
         else:
             self._end_street()

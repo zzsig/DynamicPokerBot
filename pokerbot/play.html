@@ -43,7 +43,7 @@ main { padding-top: 0; display: grid; gap: 20px; grid-template-columns: minmax(0
 .who b { font-size: 18px; }
 .dealer { display: inline-block; background: #fff; color: #231519; font-size: 13px; font-weight: 700; border-radius: 50%; width: 22px; line-height: 22px; text-align: center; margin-right: 6px; }
 .said { font-weight: 600; }
-.said span { display: inline-block; background: var(--chip); color: #231519; border-radius: 99px; padding: 3px 13px; }
+.said span { display: inline-block; background: var(--chip); color: #231519; border-radius: 16px; padding: 3px 13px; }
 .cards { display: flex; gap: 8px; }
 .card { width: clamp(46px, 6.2vw, 78px); aspect-ratio: 5 / 7; border-radius: 9px; background: #fff; color: #1d1d22; padding: 4px 8px; line-height: 1.05; font-weight: 700; font-size: clamp(21px, 2.7vw, 34px); box-shadow: 0 3px 0 #0004; }
 .card i { display: block; font-style: normal; font-family: "Segoe UI Symbol", "Apple Symbols", "DejaVu Sans", sans-serif; }
@@ -60,6 +60,10 @@ main { padding-top: 0; display: grid; gap: 20px; grid-template-columns: minmax(0
 .sizes button { min-height: 44px; padding: 6px 14px; background: none; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
 #slider { flex: 1 1 140px; min-height: 44px; accent-color: #a3213f; }
 #amount { font: inherit; width: 100px; height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
+#new-game input { font: inherit; width: 84px; height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
+#new-game label { display: flex; align-items: center; gap: 8px; }
+#new-game p { margin-bottom: 10px; }
+#game { margin: 0 4px 8px; }
 #error { color: light-dark(#a3213f, #ff9aae); font-weight: 600; }
 #error:empty { display: none; }
 
@@ -95,6 +99,7 @@ th:first-child, td:first-child { text-align: left; padding-left: 0; }
 </header>
 <main>
   <section aria-label="Table">
+    <p id="game"></p>
     <div class="table">
       <div class="seat"><div class="who" id="who-1"></div><div class="cards" id="cards-1"></div><div class="said" id="said-1"></div></div>
       <div class="pot" id="pot"></div>
@@ -114,6 +119,16 @@ th:first-child, td:first-child { text-align: left; padding-left: 0; }
       </div>
       <div class="row main" id="next-row"><button id="next">Next hand</button><button id="reveal">Show the bot's cards</button></div>
       <p class="soft">Keys: F to fold, C to check or call, R to bet or raise, N for the next hand.</p>
+      <details id="new-game">
+        <summary>Start a new game with other stacks</summary>
+        <p class="soft" id="stack-note"></p>
+        <form class="row" id="stacks">
+          <label>You <input type="number" id="stack-0" min="1" step="1" required></label>
+          <label>Bot <input type="number" id="stack-1" min="1" step="1" required></label>
+          <span class="soft">big blinds</span>
+          <button class="quiet" id="deal">Start this game</button>
+        </form>
+      </details>
     </div>
   </section>
 
@@ -214,6 +229,9 @@ function table(id, heads, rows) {
   }));
 }
 
+// Whether you have more chips than the bot, so that your largest bet puts the bot all in, not you.
+const covering = () => state.chips[0] > state.chips[1];
+
 function drawTable() {
   const frame = state.frames[shown - 1], done = shown === state.frames.length;
   for (const seat of [0, 1]) {
@@ -224,7 +242,9 @@ function drawTable() {
       name.append(dealer);
     }
     name.append(el("b", seat ? "Bot" : "You"));
-    who.replaceChildren(name, el("div", chips(frame.stacks[seat]) + " left"));
+    // Once the hand is over, the pot is back with the players.
+    const left = done && state.won !== null ? state.chips_after[seat] : frame.stacks[seat];
+    who.replaceChildren(name, el("div", chips(left) + (left === 1 ? " chip" : " chips")));
     // The last thing each player did on this street.
     const steps = state.frames.slice(0, shown).filter(f => f.street === frame.street && f.seat === seat);
     let said = steps.length ? steps.at(-1).text : "";
@@ -241,8 +261,13 @@ function drawTable() {
     result = state.won > 0 ? `You win ${chips(state.won)}` : state.won < 0 ? `The bot wins ${chips(-state.won)}` : "Split pot";
     if (state.folded !== null) result += state.folded ? ". The bot folded." : ". You folded.";
     else result += `. You have ${state.made[0]}, the bot has ${state.made[1]}.`;
+    if (state.over) result += state.chips_after[0] ? " You have all the chips and win the game!" : " The bot has all the chips and wins the game.";
   }
   $("result").textContent = result;
+  const [yours, bots] = state.games;
+  // While the last hand is still being shown, the score must not give the ending away.
+  $("game").textContent = !done && state.over ? "" : `Game ${state.game}, hand ${state.game_hand}.` +
+    (yours + bots ? ` Games won: you ${yours}, the bot ${bots}.` : " It goes on until one of you has all the chips.");
 }
 
 function drawControls() {
@@ -252,7 +277,8 @@ function drawControls() {
   $("next-row").style.display = over ? "" : "none";
   $("reveal").style.display = over && !state.bot_cards ? "" : "none";
   for (const id of ["fold", "passive", "raise", "slider", "amount"]) $(id).disabled = !turn;
-  $("start-over").disabled = busy;
+  $("start-over").disabled = $("deal").disabled = busy;
+  $("next").textContent = state.over ? "Next game" : "Next hand";
   $("presets").replaceChildren();
   if (!turn) return;
   const frame = state.frames.at(-1);
@@ -265,7 +291,7 @@ function drawControls() {
   const presets = frame.street === "preflop" && high === 100
     ? [["2.5 blinds", 250], ["3 blinds", 300], ["4 blinds", 400]]
     : [["Half pot", high + pot / 2], ["\u00be pot", high + pot * .75], ["Pot", high + pot]];
-  for (const [name, size] of [...presets, ["All in", turn.max]]) {
+  for (const [name, size] of [...presets, [covering() ? "Put the bot all in" : "All in", turn.max]]) {
     const button = el("button", name);
     button.onclick = () => setSize(clamp(size));
     $("presets").append(button);
@@ -286,7 +312,7 @@ function labelRaise() {
   const legal = Number.isInteger(size) && size >= turn.min && size <= turn.max;
   $("raise").disabled = !legal;
   const verb = Math.max(...state.frames.at(-1).bets) ? "Raise to " : "Bet ";
-  $("raise").textContent = legal ? (size === turn.max ? "All in, " : verb) + chips(size)
+  $("raise").textContent = legal ? (size === turn.max ? (covering() ? "Put the bot all in, " : "All in, ") : verb) + chips(size)
     : `Between ${chips(turn.min)} and ${chips(turn.max)}`;
 }
 
@@ -299,13 +325,14 @@ function drawPanels() {
   $("verdict").textContent = verdictText(hands, state.verdict, state.adjusted_rate);
   drawChart();
 
-  const {trust, model, hands: seen, resets, moved, decisions} = state.read;
+  const {trust, model, hands: seen, resets, smallest_stack, moved, decisions} = state.read;
   $("moved").style.width = percent(trust > 0 ? moved : 0);
   $("read").textContent = trust <= 0 ? "It is playing its standard strategy, because it has found nothing in your play that it can use."
     : (model === "habits" ? "It has a read on how often you fold, call and raise in each spot. " : "It has a read on how strong your hand is when you fold, call or raise. ") +
       (decisions ? `That changed ${moved < .01 ? "less than 1%" : percent(moved)} of its play over its last ${decisions === 1 ? "decision" : decisions + " decisions"}. It changes more as it sees more hands.`
         : "It has made no decisions since you started it.");
-  $("read-note").textContent = `Learned from ${seen} ${seen === 1 ? "hand" : "hands"}.` +
+  $("read-note").textContent = `Learned from ${seen} ${seen === 1 ? "hand" : "hands"}. ` +
+    `It learns and adapts only while both of you have at least ${smallest_stack / 100} big blinds. With less, everyone plays differently.` +
     (resets ? ` It has dropped a wrong read ${resets === 1 ? "once" : resets + " times"}.` : "");
 
   const pair = (yours, usual) => `${percent(yours)} (${percent(usual)})`;
@@ -343,7 +370,7 @@ function svg(tag, attributes, text = "") {
 
 // Who is really winning, as far as the result without board luck can tell. The server decides.
 function verdictText(hands, verdict, rate) {
-  if (!hands) return "A big blind is 100 chips. Both of you start every hand with 10,000.";
+  if (!hands) return "A big blind is 100 chips. Your chips carry over from hand to hand.";
   if (!rate) return `After ${hands} ${hands === 1 ? "hand" : "hands"} it is too early to tell who is winning. The first estimate comes after 30.`;
   const low = signed(Math.round(rate.rate - rate.margin)), high = signed(Math.round(rate.rate + rate.margin));
   const range = `judging without board luck, your real rate is probably between ${low} and ${high} big blinds per 100 hands.`;
@@ -398,7 +425,7 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
 
 // Show a new answer from the server: the steps one at a time, then everything else.
 async function show(next, animate) {
-  const sameHand = state && state.hand === next.hand && state.frames.length <= next.frames.length;
+  const sameHand = state && state.hand === next.hand && String(state.cards) === String(next.cards) && state.frames.length <= next.frames.length;
   state = next;
   shown = !animate ? next.frames.length : sameHand ? Math.min(shown, next.frames.length) : 1;
   drawTable();
@@ -441,6 +468,12 @@ $("reveal").onclick = () => send("/api/reveal", {hand: state.hand});
 $("start-over").onclick = () => {
   if (confirm("Start over? The bot forgets how you play and your result goes back to zero.")) send("/api/start-over", {});
 };
+$("stacks").onsubmit = event => {
+  event.preventDefault();
+  const [you, bot] = [0, 1].map(seat => 100 * $("stack-" + seat).value);
+  const fresh = state.game_hand === 1 && !state.frames.some(frame => frame.seat === 0);
+  if (state.over || fresh || confirm("Leave this game? It will not count as won by either of you.")) send("/api/new-game", {hand: state.hand, you, bot});
+};
 $("slider").oninput = () => { $("amount").value = $("slider").value; labelRaise(); };
 $("amount").oninput = () => { $("slider").value = $("amount").value; labelRaise(); };
 $("chart").onpointermove = point;
@@ -455,7 +488,11 @@ document.addEventListener("keydown", event => {
   const button = $({f: "fold", c: "passive", r: "raise", n: "next"}[event.key.toLowerCase()]);
   if (button && !button.disabled && button.offsetParent) button.click();
 });
-send("/api/state");
+send("/api/state").then(() => {
+  if (!state) return;
+  for (const seat of [0, 1]) $("stack-" + seat).value = Math.max(1, Math.round(state.start[seat] / 100));
+  $("stack-note").textContent = `A big blind is 100 chips. Both stacks together can be at most ${state.most_chips / 100} big blinds, because the bot has no strategy for deeper stacks.`;
+});
 </script>
 </body>
 </html>

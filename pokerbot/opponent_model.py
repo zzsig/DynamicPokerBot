@@ -24,7 +24,7 @@ import numpy as np
 from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
 from pokerbot.cards import COMBOS
 from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price, walk
-from pokerbot.table import BoardDealt
+from pokerbot.table import STACK, BoardDealt
 
 GROUPS = ("free", "facing a bet")
 # The candidate shares of raises, and of calls, made without regard to the cards.
@@ -71,7 +71,7 @@ class Beliefs:
         raise NotImplementedError
 
 
-def follow(beliefs: Beliefs, history, button: int, seat: int, hole):
+def follow(beliefs: Beliefs, history, button: int, seat: int, hole, stack: int = STACK):
     """Read the hand's history as `seat`, whose cards are `hole`.
 
     Returns the weight of each hand the opponent could hold at the end, and a list with
@@ -82,7 +82,7 @@ def follow(beliefs: Beliefs, history, button: int, seat: int, hole):
         weights[HOLDS[card]] = 0
     weights /= weights.sum()
     decisions = []
-    for state, event in walk(history, button):
+    for state, event in walk(history, button, stack):
         if isinstance(event, BoardDealt):
             for card in event.cards:
                 weights = np.where(HOLDS[card], 0, weights)
@@ -243,7 +243,8 @@ def style_likelihood(beliefs: RateBeliefs, record: HandRecord) -> np.ndarray:
     """The log chance of the shown cards for each (bluff, loose) pair."""
     return np.array([[
         math.log(shown_chance(follow(_Style(beliefs, bluff, loose), record.history,
-                                     record.button, record.seat, record.hole)[0], record.shown))
+                                     record.button, record.seat, record.hole, record.stack)[0],
+                              record.shown))
         for loose in LOOSENESS] for bluff in LOOSENESS])
 
 
@@ -409,7 +410,8 @@ class OpponentModel(Beliefs):
 
 def _scores(beliefs: Beliefs, record: HandRecord):
     """The log chance of each of the opponent's actions and of any shown cards."""
-    weights, decisions = follow(beliefs, record.history, record.button, record.seat, record.hole)
+    weights, decisions = follow(beliefs, record.history, record.button, record.seat, record.hole,
+                                record.stack)
     chances = [chance for *_, chance in decisions]
     if record.shown is not None:
         chances.append(shown_chance(weights, record.shown))
