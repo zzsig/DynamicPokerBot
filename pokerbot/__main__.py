@@ -13,10 +13,9 @@ import numpy as np
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.attack import Attacker, measure
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, prior_path
+from pokerbot.calibrate import load_prior
 from pokerbot.cli import (
-    add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label,
-)
+    add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label)
 from pokerbot.match import play_match, run_parallel
 from pokerbot.mislead import HABITS, Attack
 from pokerbot.opponents import OPPONENTS, GtoBot
@@ -26,8 +25,7 @@ from pokerbot.stacks import AnyStack
 from pokerbot.table import BIG_BLIND, STACK, STREETS, Hand, PlayerActed
 
 # "original" is the strategy exactly as published, with random play in its gaps.
-# "default-bot" is the bot with default options, to compare other options or a strategy we
-# trained ourselves with.
+# "default-bot" is the bot with default options, to compare other strategies with.
 OPPONENT_NAMES = [*OPPONENTS, "itself", "default-bot", "original"]
 
 
@@ -72,7 +70,7 @@ def make_opponent(name: str, strategy):
 
 
 def make_prior(args, strategy):
-    return load_prior(strategy, prior_path(strategy_label(args)))
+    return load_prior(strategy, strategy_label(args, solve=False))
 
 
 def session_count(args) -> int:
@@ -226,8 +224,8 @@ def main():
     if args.function is not watch:
         if not 1 <= args.stack <= STACK // BIG_BLIND:
             parser.error(f"--stack must be from 1 to {STACK // BIG_BLIND}")
-        if args.adapt and args.stack * BIG_BLIND != STACK:
-            parser.error("--adapt cannot be combined with --stack")
+        if (args.adapt or args.solve) and args.stack * BIG_BLIND != STACK:
+            parser.error("--stack cannot be combined with --adapt or --solve")
     if args.function is attack and args.mislead and not args.adapt:
         parser.error("--mislead needs --adapt")
     if args.function is attack and args.adapt and not 0 < args.mislead_hands < args.session:

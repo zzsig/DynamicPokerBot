@@ -21,6 +21,8 @@ from pokerbot.depths import DepthStrategy
 from pokerbot.match import run_parallel
 from pokerbot.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
 from pokerbot.public import KIND, HandRecord, walk
+from pokerbot.search import SearchStrategy
+from pokerbot.stacks import AnyStack
 from pokerbot.table import BIG_BLIND, STACK, Hand, PlayerActed
 from pokerbot.trained import TrainedStrategy
 
@@ -81,17 +83,30 @@ def measure_prior(strategy, hands: int, seed: int = 1, workers: int = 1) -> Prio
     return Prior(rates, style - style.max(), fingerprint(strategy))
 
 
-def prior_path(name: str = "nearest") -> Path:
-    """Where the habits of a strategy are kept, by its `strategy_label`."""
-    return baseline.data_dir() / f"habits-{name}.json"
+def stored(strategy):
+    """The strategy that is looked up, without what `AnyStack` and the solving add to it.
+
+    Opponent models start from its habits even when the bot solves. Measuring the habits of a
+    solving bot would take hours, and solving itself takes the opponent to play like this.
+    """
+    while isinstance(strategy, (AnyStack, SearchStrategy)):
+        strategy = strategy.base
+    return strategy
 
 
-def load_prior(strategy, path: Path) -> Prior:
+def prior_path(label: str = "nearest") -> Path:
+    """Where the habits are kept of the strategy that `cli.strategy_label` calls `label`."""
+    return baseline.data_dir() / f"habits-{label}.json"
+
+
+def load_prior(strategy, label: str = "nearest") -> Prior:
+    """The habits of `strategy`, or of the stored one below it if it solves while playing."""
+    strategy, path = stored(strategy), prior_path(label)
     check_sizes(strategy)
-    played = getattr(strategy, "base", strategy)  # without the wrapper for short stacks
-    choice = (f"--trained {shlex.quote(str(played.folder))}"
-              if isinstance(played, (TrainedStrategy, DepthStrategy)) else f"--gaps {played.gaps}")
-    command = f"python -m pokerbot.calibrate {choice}"
+    chosen = (f"--trained {shlex.quote(str(strategy.folder))}"
+              if isinstance(strategy, (TrainedStrategy, DepthStrategy))
+              else f"--gaps {strategy.gaps}")
+    command = f"python -m pokerbot.calibrate {chosen}"
     if sys.platform == "darwin":  # macOS does not reliably support the way workers are started
         command += " --workers 1"
     if not path.exists():
@@ -106,7 +121,7 @@ def main():
     parser = argparse.ArgumentParser(description="Measure the baseline's own habits.")
     parser.add_argument("--hands", type=int, default=40_000)
     parser.add_argument("--seed", type=int, default=1)
-    add_strategy_options(parser)
+    add_strategy_options(parser, solve=False)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     args = parser.parse_args()
     path = prior_path(strategy_label(args))

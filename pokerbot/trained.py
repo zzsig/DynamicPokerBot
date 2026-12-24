@@ -16,8 +16,9 @@ The trained game is smaller than the real one in two ways:
   and stay with it for the hand. Here every decision averages over both, so the probabilities
   that `decide_for` returns are exactly the ones played.
 
-`python -m pokerbot.trained FOLDER` prepares a training folder. It needs the trainer's large
-file of river groups once, and writes the small table that replaces it.
+`python -m pokerbot.trained FOLDER` prepares a folder that slumbot2019 trained. It needs the
+trainer's large file of river groups once, and writes the small table that replaces it. Folders
+trained with `pokerbot.train` need no such step.
 """
 
 import argparse

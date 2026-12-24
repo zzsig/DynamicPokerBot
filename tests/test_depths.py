@@ -23,7 +23,7 @@ SIZES = (10, 20, 100)  # in big blinds
 
 @pytest.fixture(scope="module")
 def trainings(tmp_path_factory):
-    return {size: write_training(Trainer(2 * size), tmp_path_factory.mktemp(f"trained-{size}"))
+    return {size: write_training(Trainer(stack=2 * size), tmp_path_factory.mktemp(f"trained-{size}"))
             for size in SIZES}
 
 
@@ -244,6 +244,12 @@ def test_the_trained_option_takes_one_size_or_several(folder, trainings):
     assert isinstance(one, AnyStack) and isinstance(one.base, TrainedStrategy)
 
 
+def test_solving_is_refused_with_several_sizes(folder):
+    """The solver takes both players to have 100 big blinds."""
+    with pytest.raises(SystemExit, match="--solve needs"):
+        cli.make_strategy(Namespace(trained=folder, solve=True))
+
+
 def test_one_size_that_is_not_100_blinds_must_be_packed(trainings):
     """Alone, it would be played as if it had been made for 100 big blinds."""
     with pytest.raises(SystemExit, match="trained for 20 big blinds each. Pack it"):
@@ -259,19 +265,19 @@ def test_whole_games_with_several_sizes(folder, monkeypatch, tmp_path, capsys):
     assert json.loads((tmp_path / "out").read_text())["trained"] == str(folder)
 
 
-def test_habits_are_kept_for_a_folder_with_several_sizes(folder, strategy, tmp_path):
-    path = tmp_path / "habits.json"
+def test_habits_are_kept_for_a_folder_with_several_sizes(folder, strategy, tmp_path, monkeypatch):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
     for played in (strategy, AnyStack(strategy.sizes[10_000])):
         with pytest.raises(FileNotFoundError, match="calibrate --trained"):
-            calibrate.load_prior(played, path)
-    calibrate.measure_prior(strategy, 20).save(path)
-    assert calibrate.load_prior(strategy, path).table
+            calibrate.load_prior(played, "trained-ours")
+    calibrate.measure_prior(strategy, 20).save(calibrate.prior_path("trained-ours"))
+    assert calibrate.load_prior(strategy, "trained-ours").table
 
 
 def test_habits_need_the_size_they_are_measured_at(trainings, tmp_path):
     small = DepthStrategy(pack(trainings[20], tmp_path).parent)
     for measure in (lambda: calibrate.measure_prior(small, 20),
-                    lambda: calibrate.load_prior(small, tmp_path / "habits.json")):
+                    lambda: calibrate.load_prior(small, "trained-ours")):
         with pytest.raises(SystemExit, match="no size for 100 big blinds"):
             measure()
 

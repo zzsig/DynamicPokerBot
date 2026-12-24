@@ -24,7 +24,7 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, prior_path
+from pokerbot.calibrate import load_prior
 from pokerbot.cards import DECK
 from pokerbot.cli import (
     add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label,
@@ -252,7 +252,7 @@ def main():
     parser.add_argument("--sessions", type=int, default=40)
     parser.add_argument("--hands", type=int, default=1000, help="deals in each session")
     parser.add_argument("--seed", type=int, default=1)
-    add_strategy_options(parser)
+    add_strategy_options(parser, solve=False)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FILE", help="save every session as JSON")
     parser.add_argument("--report", type=Path, metavar="FILE",
@@ -267,7 +267,7 @@ def main():
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
-    setup = Setup(strategy, load_prior(strategy, prior_path(strategy_label(args))),
+    setup = Setup(strategy, load_prior(strategy, strategy_label(args)),
                   hands=args.hands, seed=args.seed)
     if "average-model" in args.players:
         setup.train_average_model()

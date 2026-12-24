@@ -8,6 +8,8 @@ it play the fixed strategy unless you add `--adapt`.
 ## Set up
 
 You need Python 3.11 or newer, about 10 GB of free disk space and 3 GB of free memory.
+Solving the turn and river while playing, exact scoring and training also need a C compiler.
+Everything else works without one.
 
 ```sh
 python -m venv .venv
@@ -107,6 +109,29 @@ python -m pokerbot.trained FOLDER
 python -m pokerbot match --trained FOLDER
 ```
 
+A trained strategy can also be scored without playing hands, which is far quicker and leaves out the
+luck of the cards. The first line below gives what it wins against another one with the same bet
+sizes, the second what a perfect opponent wins from the turn on:
+
+```sh
+python -m pokerbot.exact FOLDER --against OTHER_FOLDER
+python -m pokerbot.exact FOLDER --worst-case turn
+```
+
+This cannot score the adapting bot or `--solve`, because they do not play a stored strategy, or a
+player with other bet sizes.
+
+You can also train here instead of with slumbot2019's own `run_tcfr`. It follows the same rules, uses
+the same files and is several times faster. The folder needs the betting tree and the card groups up to
+the turn, which slumbot2019 prepares. Each run goes on from the last stage in the folder:
+
+```sh
+python -m pokerbot.train FOLDER --deals 500 --stages 3   # millions of deals in each stage
+```
+
+Scoring and training have C parts, built by `pip install`. If there was no compiler then, install one
+(on a Mac, `xcode-select --install`) and run `pip install -e .` again.
+
 `--help` after any command lists its options. The same `--seed` always gives the same result.
 
 ## The game
@@ -129,12 +154,16 @@ blinds unless you add `--stack`.
 | --- | --- |
 | `pokerbot/table.py` | Runs a hand and enforces the rules. Bots only see a `View` of it. |
 | `pokerbot/strategy.py` | Turns a `View` into a probability for each action. |
+| `pokerbot/search.py` | Works out the turn and river while playing, on top of a stored strategy. |
+| `pokerbot/solver.py`, `_solver.c` | Finds a near-equilibrium strategy for one exact turn or river. |
 | `pokerbot/stacks.py` | Lets the strategy play stacks below 100 big blinds. |
 | `pokerbot/pushfold.py`, `allin.npy` | Solves all in or fold for very short stacks. |
 | `pokerbot/games.py` | Plays whole games, in which chips carry over. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
 | `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
 | `pokerbot/depths.py` | Plays strategies trained for other stack sizes, each hand with the nearest size. |
+| `pokerbot/exact.py`, `_exact.c` | Scores a trained strategy over all starting hands at once, without playing. |
+| `pokerbot/train.py`, `_train.c` | Trains such a strategy, with slumbot2019's rules and files. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
@@ -158,6 +187,24 @@ bet it faces on the turn and river. Two repairs were tried and removed, because 
 test. `ADAPTIVE.md` explains the adapting bot.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
+
+## Solving while playing
+
+`--solve` makes the bot work out the turn and river during the hand, with the real board, pot and
+bets, instead of looking them up. It still uses the stored strategy before the turn. It is off by
+default because it takes seconds per hand, and the page for playing does not use it yet. It works
+with `match`, `attack` and `watch`, and together with `--trained`, but not with `--stack`, because it
+takes both players to have 100 big blinds:
+
+```sh
+python -m pokerbot watch --solve --opponent maniac
+```
+
+On a Mac, add `--workers 1` to `match` and `attack`, because macOS does not start the workers reliably.
+
+Its C part is built by `pip install`. If there was no compiler then, install one (on a Mac,
+`xcode-select --install`) and run `pip install -e .` again. [SOLVING.md](SOLVING.md) has the limits
+and the measurements.
 
 ## Tests
 
