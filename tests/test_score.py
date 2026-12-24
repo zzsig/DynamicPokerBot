@@ -1,12 +1,15 @@
 import json
 import sys
+from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import calibrate, cli, score
-from pokerbot.adaptive import AdaptiveBot
+from pokerbot import calibrate, cli, score, weak
+from pokerbot.adaptive import AdaptiveBot, AdaptSettings
+from pokerbot.opponent_model import LearningSettings
 from pokerbot.opponents import GtoBot
 from pokerbot.score import BLOCK, play, report, versions, windows
 from pokerbot.sessions import play_session
@@ -64,6 +67,25 @@ def test_report_gives_the_gain_and_the_average():
     assert "300 hands" not in report({"a": {"baseline": flat[:, :2]}})
 
 
+def test_report_shows_whether_one_player_brings_the_gain():
+    # "big" gains the most, and "late" differs so much at first that its gain only shows later.
+    noise = np.array([[-1.0], [0.0], [1.0]])
+    gains = {"big": 90 + noise * np.ones(6), "small": 5 + noise * np.ones(6),
+             "late": [-20, 60, 60, 60, 60, 60] + noise * [20, 0, 0, 0, 0, 0],
+             "worse": -20 + noise * np.ones(6)}
+    results = {name: {"baseline": np.zeros((3, 6)), "adapting": gain}
+               for name, gain in gains.items()}
+    lines = report(results).splitlines()
+    rest = lines[lines.index("average without big") + 1]
+    assert rest.split()[3::3] == ["-11.7", "+1.7", "+10.6"]
+    more, less = lines[-2:]
+    assert lines[-3] == "players of 4 that adapting wins"
+    assert more.split()[-3:] == ["2", "2", "3"] and less.split()[-3:] == ["1", "1", "1"]
+    del results["late"], results["worse"]
+    assert "without" not in report(results)
+    assert "without" not in report({name: {"baseline": np.zeros((3, 6))} for name in gains})
+
+
 def test_the_average_keeps_sessions_as_the_unit():
     # Both players do equally well on a session's cards, so two of them say no more than one.
     chips = np.array([[1.0] * 6, [3.0] * 6, [8.0] * 6])
@@ -103,7 +125,7 @@ def run(monkeypatch, capsys, tmp_path):
     prior.save(calibrate.prior_path())
 
     def run(*args):
-        monkeypatch.setattr(sys, "argv", ["score", *map(str, args)])
+        monkeypatch.setattr(sys, "argv", ["score", "--gaps", "nearest", *map(str, args)])
         score.main()
         return capsys.readouterr().out
 
@@ -121,6 +143,8 @@ def test_scores_can_be_saved_and_compared(run, tmp_path):
     saved = json.loads(old.read_text())
     assert (saved["set"], saved["seed"], saved["deals"], saved["sessions"]) == (
         "practice", 1, 50, 2)
+    assert saved["adapt_settings"] == asdict(AdaptSettings())
+    assert saved["learning_settings"] == asdict(LearningSettings())
     rows = saved["chips_per_hand_by_session_and_block"]
     rows["nit"]["adapting"] = [[value + 10 for value in row] for row in rows["nit"]["adapting"]]
     new.write_text(json.dumps(saved))
@@ -153,8 +177,16 @@ def test_different_players_are_not_compared(tmp_path):
         versions(new, old)
 
 
-def test_people_version_follows_the_set():
-    assert score.people_version("practice") != score.people_version("final")
+def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_path):
+    before = score.people_version("practice")
+    assert before == score.people_version("practice") != score.people_version("final")
+    code, copy = Path(weak.__file__).read_text(), tmp_path / "weak.py"
+    monkeypatch.setattr(weak, "__file__", str(copy))
+    for text, same in ((code + "\n# a comment\n", True), (code.replace("  # ", "  # So: "), True),
+                       (code.replace("traps=0.75", "traps=0.76"), False)):
+        assert text != code
+        copy.write_text(text)
+        assert (score.people_version("practice") == before) == same
 
 
 @pytest.mark.parametrize("args", [
