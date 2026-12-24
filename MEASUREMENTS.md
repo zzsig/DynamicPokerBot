@@ -188,9 +188,10 @@ stack. Each hand uses the nearest size. The tests ran on commit 0c2c633 with see
 were not used while the training was set up. The strategies, raw results and scripts are in the
 project's shared folder `stack-sizes`.
 
-**The trained sizes beat the stopgap at every tested stack from 6 to 87 big blinds, and the attack from
-the turn wins much less from them.** At 5 big blinds or less there is no difference, and at 100 it is
-not clear. Against scripted opponents they are not clearly better on average.
+**The trained sizes beat the stopgap at every tested stack from 6 to 87 big blinds, and from 20 big
+blinds on the attack from the turn wins much less from them.** At 5 big blinds or less there is no
+difference, and at 100 it is not clear. Against scripted opponents they are not clearly better on
+average.
 
 Head to head, in bb/100 over 40,000 hands for each stack:
 
@@ -252,6 +253,34 @@ clearly less from `always-calls`, and at 75 big blinds also from `random` and `m
 At most 0.9% of the flop decisions in the head to head matches found no trained row and used the simple
 rule (0.9% at 5 big blinds, at most 0.3% elsewhere).
 
+### Against our long-trained strategy
+
+PR 20 proposes a different default: our own strategy for 100 big blinds, trained on 11.7 billion deals,
+fitted to shorter stacks and with the turn and river solved during play. These tests play the trained sizes
+against that strategy, over 60,000 hands without solving. The next column is what solving for both adds, over
+2,500 deals played in both positions, and the last is the sum. Seeds are 4500 to 4503, and the code is PR 20's
+(1029814) with `depths.py`, `trained.py` and `stacks.py` from here.
+
+| Stack | Trained sizes win, no solving | Change from solving | With solving |
+| --- | --- | --- | --- |
+| 20 bb | +21.2 ± 2.8 | -4.2 ± 5.2 | +17.0 ± 6.0 |
+| 50 bb | +18.7 ± 5.1 | +7.0 ± 9.4 | +25.6 ± 10.7 |
+| 75 bb | +12.3 ± 6.4 | -3.2 ± 12.6 | +9.1 ± 14.2 |
+| 100 bb | +17.1 ± 7.5 | +1.7 ± 14.7 | +18.7 ± 16.5 |
+
+So they win at every tested stack without solving. With solving they win at 20, 50 and 100 big blinds, and
+at 75 it is not clear.
+
+An attacker from before the flop that knows the strategy wins this much when the bot solves, over 6,000 hands
+against each, dealt from the same seeds:
+
+| Stack | From the long-trained strategy | From the trained sizes | Difference |
+| --- | --- | --- | --- |
+| 20 bb | +14.3 ± 8.2 | -24.9 ± 9.4 | -39.2 ± 9.9 |
+| 50 bb | +45.6 ± 17.7 | -6.4 ± 22.4 | -51.9 ± 20.8 |
+| 75 bb | -2.2 ± 25.4 | -12.8 ± 28.3 | -10.6 ± 27.1 |
+| 100 bb | -4.9 ± 28.9 | -19.3 ± 33.7 | -14.4 ± 33.6 |
+
 ### How the sizes were trained
 
 The method is that of slumbot2019, with 0.3 to 1.9 billion deals for each size. A first set treated every
@@ -269,6 +298,14 @@ the same 8 flops:
 | 20 bb | 41 | 43 | -1.5 ± 5.5 |
 | 75 bb | 145 | 119 | +26.7 ± 4.3 |
 | 100 bb | 182 | 146 | +35.5 ± 8.2 |
+
+The flop is where it loses this. When the opponent plays perfectly only from the flop on:
+
+| Stack | New set | First set | Difference |
+| --- | --- | --- | --- |
+| 20 bb | 27 | 15 | +11.2 ± 1.6 |
+| 75 bb | 91 | 47 | +44.6 ± 4.0 |
+| 100 bb | 106 | 48 | +57.4 ± 7.4 |
 
 The new set was kept because it wins more head to head.
 
