@@ -42,8 +42,9 @@
 enum { FOLDS = 1, SHOWS = 2, GOES_ON = 4, NEXT_STREET = 8 };
 enum { PREFLOP, FLOP, TURN, RIVER, STREETS };
 
-typedef float Lanes __attribute__((vector_size(4 * LANES)));
-typedef int32_t Places __attribute__((vector_size(4 * LANES)));
+/* Clang would align them to 16 bytes, unlike GCC and all_hands.py. */
+typedef float Lanes __attribute__((vector_size(4 * LANES), aligned(4 * LANES)));
+typedef int32_t Places __attribute__((vector_size(4 * LANES), aligned(4 * LANES)));
 
 /* The betting tree. These must match SPOT, ACT, LINK, BATCH, EARLY and `_Job` in all_hands.py. */
 typedef struct {
@@ -69,6 +70,7 @@ typedef struct {
     int32_t root;     /* the first spot, or one of these two */
     int32_t kids, kid_count, links, link_count, pad[11];
 } Batch;
+_Static_assert(sizeof(Act) == 192 && sizeof(Link) == 320 && sizeof(Batch) == 192, "all_hands.py");
 enum { ALL_IN = -1, FOLDED = -2 };
 /* A situation before the flop, or an end of that street. */
 typedef struct {
