@@ -102,6 +102,7 @@ typedef struct {
     const uint8_t *flop_steps;    /* the step of a hand on a flop */
     double fade;  /* what is left of the correction's memory after each round */
     double least; /* how much hands count for a group that never get to it */
+    double below; /* what is left of a regret below zero after each update */
 } Job;
 
 typedef struct { Lanes all, by_card[52]; } Totals;
@@ -161,7 +162,7 @@ typedef struct {
     const Job *job;
     Luck *luck; /* two for each batch of the flop and turn */
     int learner;
-    float regret_weight[STREETS], played_weight[STREETS];
+    float weight[STREETS]; /* how much this board counts in the averages */
     Board board;
     Kinds kinds;
     Place *places;
@@ -223,7 +224,7 @@ INLINE void write_row(float *p, int width, Lanes x) {
 #endif
 }
 
-/* How often each group takes each action: in proportion to its regrets. */
+/* How often each group takes each action: in proportion to its regrets above zero. */
 static void set_shares(const Work *w, int s, const Spot *spot, Lanes *shares) {
     const Act *acts = w->job->street[s].acts + spot->act;
     const int count = spot->count, groups = w->board.count[s];
@@ -235,7 +236,7 @@ static void set_shares(const Work *w, int s, const Spot *spot, Lanes *shares) {
         for (int a = 0; a < count; a++) {
             const int64_t width = acts[a].width;
             __builtin_prefetch(rows[a] + group[g + SOON] * width);
-            shares[a] = read_row(rows[a] + group[g] * width, width);
+            shares[a] = above_zero(read_row(rows[a] + group[g] * width, width));
             sum += shares[a];
         }
         const Places some = sum > 0;
@@ -244,15 +245,15 @@ static void set_shares(const Work *w, int s, const Spot *spot, Lanes *shares) {
     }
 }
 
-/* Learning. An action's regret grows by how much better it was than what was played, and is never
-   below zero. `worth` is what each action won, and `own` the reach of each group. */
+/* Learning. An action's regret grows by how much better it was than what was played. Below zero it
+   fades. `worth` is what each action won, and `own` the reach of each group. */
 static void learn(const Work *w, int s, const Spot *spot, const Lanes *shares, const Lanes *worth,
                   const Lanes *own) {
     const Street *street = &w->job->street[s];
     const Act *acts = street->acts + spot->act;
     const int count = spot->count, groups = w->board.count[s];
     const int32_t *group = w->board.groups[s];
-    const float regret_weight = w->regret_weight[s], played_weight = w->played_weight[s];
+    const float weight = w->weight[s], below = w->job->below;
     float *rows[MOST_ACTIONS], *played[MOST_ACTIONS];
     for (int a = 0; a < count; a++) {
         rows[a] = rows_of(w, street->regrets, s, &acts[a]);
@@ -265,15 +266,15 @@ static void learn(const Work *w, int s, const Spot *spot, const Lanes *shares, c
             const int64_t width = acts[a].width;
             __builtin_prefetch(rows[a] + group[g + SOON] * width, 1);
             float *p = rows[a] + group[g] * width;
-            write_row(p, width, above_zero(read_row(p, width) + regret_weight * (worth[a] - mean)));
+            const Lanes regret = read_row(p, width) + (worth[a] - mean);
+            write_row(p, width, choose(regret > 0, regret, regret * below));
         }
-        if (played_weight > 0)
-            for (int a = 0; a < count; a++) {
-                const int64_t width = acts[a].width;
-                __builtin_prefetch(played[a] + group[g + SOON] * width, 1);
-                float *p = played[a] + group[g] * width;
-                write_row(p, width, read_row(p, width) + played_weight * own[g] * shares[a]);
-            }
+        for (int a = 0; a < count; a++) {
+            const int64_t width = acts[a].width;
+            __builtin_prefetch(played[a] + group[g + SOON] * width, 1);
+            float *p = played[a] + group[g] * width;
+            write_row(p, width, read_row(p, width) + weight * own[g] * shares[a]);
+        }
     }
 }
 
@@ -811,11 +812,14 @@ static void down_early(Work *w) {
         const int me = e->player;
         const float *regrets = job->street[PREFLOP].regrets + e->first * CLASSES;
         for (int c = 0; c < CLASSES; c++) {
-            float sum = 0;
-            for (int a = 0; a < e->count; a++) sum += regrets[a * CLASSES + c];
+            float above[MOST_ACTIONS], sum = 0;
+            for (int a = 0; a < e->count; a++) {
+                const float regret = regrets[a * CLASSES + c];
+                sum += above[a] = regret > 0 ? regret : 0;
+            }
             for (int a = 0; a < e->count; a++) {
                 Place *next = &w->places[e->child + a];
-                here->shares[c][a] = sum > 0 ? regrets[a * CLASSES + c] / sum : 1.f / e->count;
+                here->shares[c][a] = sum > 0 ? above[a] / sum : 1.f / e->count;
                 next->reach[me][c] = here->reach[me][c] * here->shares[c][a];
                 next->reach[!me][c] = here->reach[!me][c];
             }
@@ -852,10 +856,9 @@ static void up_early(Work *w) {
             float mean = 0;
             for (int a = 0; a < e->count; a++) mean += here->shares[c][a] * worth[c][a];
             for (int a = 0; a < e->count; a++) {
-                const float change = w->regret_weight[PREFLOP] * (worth[c][a] - mean);
-                const float regret = regrets[a * CLASSES + c] + change;
-                regrets[a * CLASSES + c] = regret > 0 ? regret : 0;
-                played[a * CLASSES + c] += w->played_weight[PREFLOP] * own[c] * here->shares[c][a];
+                const float regret = regrets[a * CLASSES + c] + (worth[c][a] - mean);
+                regrets[a * CLASSES + c] = regret > 0 ? regret : regret * (float)job->below;
+                played[a * CLASSES + c] += w->weight[PREFLOP] * own[c] * here->shares[c][a];
             }
         }
     }
@@ -1074,11 +1077,10 @@ static Work *set_up(const Job *job, Luck *luck, void *space) {
 }
 
 /* Works on boards until all are done, together with other threads that share `next`. A board is a
-   flop's number, two cards and the learner, and its weights have a number for each street. Each
+   flop's number, two cards and the learner, and it has a weight for each street's averages. Each
    thread has its own `luck` and `space`. `won` gets what each player won while learning. */
-EXPORT void all_hands_run(const Job *job, const int32_t *boards, const float *regret_weights,
-                          const float *played_weights, int64_t count, int64_t *next, Luck *luck,
-                          void *space, double *won) {
+EXPORT void all_hands_run(const Job *job, const int32_t *boards, const float *weights,
+                          int64_t count, int64_t *next, Luck *luck, void *space, double *won) {
 #ifdef __x86_64__
     /* Numbers that are almost zero count as zero, because they are slow. */
     const unsigned int before = _mm_getcsr();
@@ -1090,8 +1092,7 @@ EXPORT void all_hands_run(const Job *job, const int32_t *boards, const float *re
         set_board(w, board[0], board[1], board[2]);
         w->learner = board[3];
         find_kinds(w);
-        memcpy(w->regret_weight, regret_weights + STREETS * i, sizeof w->regret_weight);
-        memcpy(w->played_weight, played_weights + STREETS * i, sizeof w->played_weight);
+        memcpy(w->weight, weights + STREETS * i, sizeof w->weight);
         play_board(w, won);
     }
 #ifdef __x86_64__

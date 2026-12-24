@@ -182,57 +182,87 @@ were not tested.
 
 ## Two ways of training
 
-These ran on commits 953cb58 and e929c61, which train and play the same, on a cloud computer with 4 cores
-(Intel Xeon, 2.3 GHz), at 100 big blinds with the small betting tree. The card groups keep all flop hands
-apart and have 1,927 groups on the turn and 1,950 on the river. The scores, matches and scripts are in the
-project's shared folder `fast-training`.
+These ran on a cloud computer with 4 cores (Intel Xeon, 2.3 GHz), at 100 big blinds with the small betting
+tree. The card groups have 1,927 groups on the turn and 1,950 on the river. "Old" is `pokerbot.train` and
+"new" is `pokerbot.all_hands`, in the version of the commit that added this text. The plan, scores,
+matches and scripts are in the project's shared folder `fast-training`. All results are in bb/100.
 
-**The new way of training is stronger after 43 seconds than the old one after about 15 minutes.** A
-perfect opponent wins half as much from its strategy, and it wins the match. More of the money goes
-in after the flop, though, and there a perfect opponent wins more from it than from the old strategy.
+**When the bot solves the turn and river while it plays, 4 minutes of the new training are as good as 20
+minutes of the old one.** This is with 30 groups for the hands on each flop, the best strategy so far.
 
-| Training | Time | A perfect opponent wins | From the flop on | Match against the old way's 2.7 billion deals |
+The perfect opponent knows the strategy and plays perfectly from the first decision on, with the same bet
+sizes. Lower is better. It is measured on 12 random flops (seed 7) with all turns and rivers. What it does
+before the flop is chosen on the other 11 flops, so it cannot fit its choices to the luck of one.
+
+### With 30 groups for the hands on each flop
+
+| Training | Time | Perfect opponent, solving | Match, solving | Perfect opponent | Match |
+| --- | --- | --- | --- | --- | --- |
+| Old, 2.7 billion deals | 20 min | 9.8 ± 7.2 | | 206.1 ± 20.7 | |
+| Old, 540 million deals | 5.2 min | | | | -15.5 ± 0.2 |
+| New, 25,000 boards | 63 s | | | | -2.8 ± 0.2 |
+| New, 50,000 boards | 2.1 min | | | | -0.4 ± 0.2 |
+| New, 100,000 boards | 4.1 min | 6.3 ± 4.9 | +2.1 ± 2.1 | 148.0 ± 15.6 | +2.6 ± 0.2 |
+
+The matches are against the first row. "Solving" means on the turn and river, by both sides, calculated on
+the same 12 flops. The matches without solving are from `pokerbot.exact --against` with two rounds. The
+last row is a run with training seed 1. A second run with seed 2 took the times shown and gave the same
+matches without solving to 0.1.
+
+### With all flop hands apart
+
+| Training | Time | Perfect opponent | From the flop on | Match |
 | --- | --- | --- | --- | --- |
-| `pokerbot.train`, 675 million deals | 4 min | 284.0 ± 33.4 | 54.2 ± 4.4 | |
-| `pokerbot.train`, 1.35 billion deals | 8 min | 246.2 ± 34.4 | 45.3 ± 4.4 | |
-| `pokerbot.train`, 2.7 billion deals | 14 to 16 min | 212.8 ± 31.1 | 41.7 ± 4.4 | |
-| `pokerbot.all_hands`, 12,500 boards | 43 s | 103.4 ± 7.6 | 66.9 ± 5.7 | +10.5 ± 0.4 |
-| `pokerbot.all_hands`, 25,000 boards | 88 s | 95.6 ± 9.7 | 69.4 ± 6.9 | +16.9 ± 0.4 |
-| `pokerbot.all_hands`, 100,000 boards | 5.3 min | 95.8 ± 10.0 | 76.8 ± 7.1 | +25.6 ± 0.4 |
+| Old, 675 million deals | 4 min | 284.0 ± 33.4 | 54.2 ± 4.4 | |
+| Old, 1.35 billion deals | 8 min | 246.2 ± 34.4 | 45.3 ± 4.4 | |
+| Old, 2.7 billion deals | 14 to 16 min | 212.8 ± 31.1 | 41.7 ± 4.4 | |
+| New, 25,000 boards | 72 s | 136.3 ± 14.8 | 110.7 ± 9.0 | +31.8 ± 0.5 |
+| New, 100,000 boards | 4.8 min | 139.2 ± 16.2 | 111.7 ± 10.4 | +31.7 ± 0.5 |
 
-The results are in bb/100. The perfect opponent knows the strategy and plays perfectly from the first
-decision on, with the same bet sizes. Lower is better. This is measured on 12 random flops (seed 7) with
-all turns and rivers. What the opponent does before the flop is chosen on the other 11 flops, so it
-cannot fit its choices to the luck of one. The next column counts only what it wins by playing better
-from the flop on. The matches are from `pokerbot.exact --against` with two rounds.
+Nobody solves here. The matches are against the 2.7 billion deals. "From the flop on" counts only what the
+perfect opponent wins by playing better from there. That is more than with the old way, partly because
+more money gets to the flop. With fewer than 15,000 boards, most flops are not trained yet: after 12,500,
+a perfect opponent wins 341.3 ± 91.0.
 
-The row with 100,000 boards is a run with training seed 1, the other two are one run with seed 2. With
-seed 1, 25,000 boards took 77 seconds and gave 95.9 ± 8.0. On 24 other flops (seed 8), a perfect opponent
-wins 104.5 ± 5.8 from the run with 88 seconds and 213.6 ± 25.8 from the old way's 2.7 billion deals. The
-difference on the same flops is 109.1 ± 21.4.
+### How the settings were chosen
 
-- **After the flop:** a perfect opponent wins more there because more money gets there. On the flop,
-  the pot is 4.2 big blinds on average over all hands with the new way (25,000 boards), and 1.9 with
-  the old way. For each big blind in that pot, the opponent wins about the same: 17% and 22% of it.
-- **Longer training:** after 88 seconds it no longer helps against a perfect opponent, but it still
-  does in matches. The strategy of 88 seconds loses 17.2 ± 0.2 to one with 350,000 boards, and the one of
-  5.3 minutes loses 5.0 ± 0.1. That one is from commit 2d67d40, before the first boards came from a few
-  flops only.
-- **The first boards:** without that start, 25,000 boards give 174.8 ± 43.0 and 100,000 give 108.3 ± 20.0.
-  With 5,000 instead of 10,000 first boards, 25,000 boards give 109.8 ± 12.0.
-- **Not tested:** other stack sizes, fewer card groups on the flop, and live solving with the result.
+The first version (commit 82b8d42) set every regret below zero to zero, counted later boards more in the
+regrets, and had 10,000 first boards. Now a regret below zero keeps 90% at each update, all boards count
+the same in the regrets, later boards count much more in the averages, and there are 15,000 first boards.
+These settings were chosen by matches with 30 groups after 25,000 boards, without solving. The first
+version loses those by 19.3 ± 0.2, and this one by 2.8 ± 0.2. Then they were scored with solving.
+
+| 30 groups, 100,000 boards | Perfect opponent, solving | Match, solving | Perfect opponent |
+| --- | --- | --- | --- |
+| First version | 8.5 ± 5.4 | -2.7 ± 1.7 | 96.2 ± 10.7 |
+| This version | 6.3 ± 4.9 | +2.1 ± 2.1 | 148.0 ± 15.6 |
+
+**So the settings have a price.** Without solving, a perfect opponent wins more from this version than from
+the first one. It is the same with all flop hands apart, where the first version had 95.9 ± 8.0 after
+25,000 boards. They fit a bot that solves while it plays, and there, a perfect opponent before the flop
+wins no more from it.
+
+Two things were seen with the first version only:
+
+- **The first boards:** if all flops come up from the start, 25,000 boards give 174.8 ± 43.0 against the
+  perfect opponent instead of 95.9 ± 8.0, with all flop hands apart.
+- **After the flop:** with all flop hands apart, the pot on the flop is 4.2 big blinds on average over all
+  hands after 25,000 boards, and 1.9 with the old way.
+
+**Not tested:** other stack sizes, and the attack in real play that knows how the bot solves.
 
 ### With a larger betting tree
 
-The reviewer of this change trained on the tree and card groups of the strategy that took 7.5 hours (11.7
-billion deals, with bets of 0.33, 0.75 and 1.5 pots after the flop). These runs are from commit b709045 with training seed
-77. The perfect opponent is measured on 12 other flops (seed 31), and nobody solves during play.
+The reviewer of the first version trained it on the tree and card groups of the strategy that took 7.5
+hours (11.7 billion deals, with bets of 0.33, 0.75 and 1.5 pots after the flop). These runs are from commit
+b709045 with training seed 77. The perfect opponent is measured on 12 other flops (seed 31), and nobody
+solves during play.
 
-| Training | A perfect opponent wins | From the flop on | Match against the 7.5 hours |
+| Training | Perfect opponent | From the flop on | Match against the 7.5 hours |
 | --- | --- | --- | --- |
-| 11.7 billion deals, 7.5 hours | 236.1 ± 37.9 | 53.4 ± 7.0 | |
-| `pokerbot.all_hands`, 25,000 boards, 96 s | 115.7 ± 24.0 | 79.4 ± 10.2 | -0.2 ± 0.3 |
-| `pokerbot.all_hands`, 100,000 boards | 126.8 ± 28.8 | 86.7 ± 11.6 | +8.9 ± 0.3 |
+| Old, 11.7 billion deals, 7.5 hours | 236.1 ± 37.9 | 53.4 ± 7.0 | |
+| New, 25,000 boards, 96 s | 115.7 ± 24.0 | 79.4 ± 10.2 | -0.2 ± 0.3 |
+| New, 100,000 boards | 126.8 ± 28.8 | 86.7 ± 11.6 | +8.9 ± 0.3 |
 
 On the same flops, a perfect opponent wins 120.4 ± 17.8 less from the strategy of 96 seconds than from
 the one of 7.5 hours. From the flop on, it wins 26.0 ± 4.6 more. The files are in `fast-training/reviewer`.

@@ -61,19 +61,16 @@ def copy(folder, tmp_path):
     return shutil.copytree(folder, tmp_path / "game")
 
 
-def run(training, boards, weights=None, luck=None, played=None):
-    """Train on these boards with one thread. `weights` are for regrets, and also for averages if
-    there are no others. Returns what each player won."""
+def run(training, boards, weights=None, luck=None):
+    """Train on these boards with one thread. Returns what each player won."""
     boards = np.array(boards, dtype=np.int32)
     weights = np.ones((len(boards), 4)) if weights is None else weights
     weights = np.ascontiguousarray(weights, dtype=np.float32)
-    played = weights if played is None else np.ascontiguousarray(played, dtype=np.float32)
     won, done = np.zeros(2), ctypes.c_int64(0)
     space = training._space[0].ctypes.data
     luck = training.luck[0] if luck is None else luck
-    all_hands._library.all_hands_run(ctypes.byref(training.job), boards, weights, played,
-                                     len(boards), ctypes.byref(done), luck.ctypes.data,
-                                     space + -space % 64, won)
+    all_hands._library.all_hands_run(ctypes.byref(training.job), boards, weights, len(boards),
+                                     ctypes.byref(done), luck.ctypes.data, space + -space % 64, won)
     return won
 
 
@@ -234,8 +231,9 @@ class SlowTraining:
         groups, key = self.group[street], (street, me, int(node["first"]))
         regrets = self.regrets.setdefault(key, np.zeros((self.groups[street], count)))
         played = self.played.setdefault(key, np.zeros((self.groups[street], count)))
-        total = regrets.sum(axis=1, keepdims=True)
-        shares = np.divide(regrets, total, out=np.full_like(regrets, 1 / count), where=total > 0)
+        above = np.maximum(regrets, 0)
+        total = above.sum(axis=1, keepdims=True)
+        shares = np.divide(above, total, out=np.full_like(regrets, 1 / count), where=total > 0)
         if street == 0:
             groups = self.arrays["preflop_groups"]  # also for the hands that the board rules out
         elif street == 1:
@@ -251,11 +249,12 @@ class SlowTraining:
             won[1 - me] += result[1 - me]
         for action in range(count if me == self.learner else 0):
             better = (values[action] - won[me]) * part[me]
-            regrets[:, action] += self.weights[street] * np.bincount(
-                groups[alive], better[alive], len(regrets))
+            regrets[:, action] += np.bincount(groups[alive], better[alive], len(regrets))
             played[:, action] += self.weights[street] * np.bincount(
                 groups[alive], (reach[me] * shares[:, action])[alive], len(regrets))
-        np.maximum(regrets, 0, out=regrets)
+        if me == self.learner:
+            learned = np.unique(groups[alive])
+            regrets[learned] *= np.where(regrets[learned] < 0, self.job.below, 1)
         return won
 
     def other_groups(self):
@@ -398,19 +397,19 @@ def test_taking_out_luck_changes_nothing_on_average(tmp_path):
     training = Training(folder)
     rng = np.random.default_rng(8)
     for table in training.regrets:
-        table[:] = rng.exponential(1, 1 << 16)[np.arange(len(table)) % 65_521]
+        # So large that these boards change nothing in them.
+        table[:] = rng.exponential(1e20, 1 << 16)[np.arange(len(table)) % 65_521]
     left = [card for card in range(52) if card not in _flops()[number][0]]
     boards = [(number, turn, river, 0) for turn, river in combinations(left, 2)]
     won = []
     for size in (0, 1e4):
-        # So much weight that these boards change nothing in what was learned.
+        # The same here.
         luck = np.full_like(training.luck[0], 1e25)
         flop = 2 * training.job.street[1].batch_count
         luck[:, 0] *= size * rng.normal(size=luck[:, 0].shape)
         luck[:flop, 0] = 0  # before the flop, only the average over all flops stays
         training.job.fade = 1
-        won.append([run(training, [board], np.zeros((1, 4)), all_hands._aligned(luck))[0]
-                    for board in boards])
+        won.append([run(training, [board], luck=all_hands._aligned(luck))[0] for board in boards])
     without, with_luck = np.array(won)
     changes = with_luck - without
     assert changes.std() > without.std() / 10
@@ -551,20 +550,18 @@ def test_later_boards_count_more(folder):
     first = training._rows(training.played[0], 0, 1)
     learners = training.draw(0, 400)[0][:, 3]
     assert sum(rows.sum() for number, rows in first if number == 0) == pytest.approx(
-        HANDS * learners @ np.arange(1, 401) / 1000, rel=0.02)  # threads lose a little
+        HANDS * learners @ (np.arange(1, 401) / 1000) ** 3, rel=0.02)  # threads lose a little
 
 
 def test_how_much_each_board_counts(folder):
-    """On the flop, regrets count the same on every board, and averages by the visits so far."""
+    """In the averages: on the flop by the visits so far, and elsewhere by all boards so far."""
     start, count = 3 * FIRST_FLOPS - 3, 6
     training, expected = Training(folder), Training(folder)
     training.boards = start
     training.run(count)
     numbers = np.arange(start + 1, start + count + 1) / 1000
-    weights = np.stack([numbers, np.ones(count), numbers, numbers], axis=1)
-    visits = weights.copy()
-    visits[:, 1] = [3, 3, 3, 4, 4, 4]
-    run(expected, expected.draw(start, count)[0], weights, played=visits)
+    weights = np.stack([numbers, [3, 3, 3, 4, 4, 4], numbers, numbers], axis=1) ** 3
+    run(expected, expected.draw(start, count)[0], weights)
     for table, other in zip(tables_of(training), tables_of(expected)):
         assert table.any() and (table == other).all()
 

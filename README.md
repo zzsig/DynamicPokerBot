@@ -136,10 +136,12 @@ draws one board at a time and lets every hand learn on it, in every betting situ
 python -m pokerbot.all_hands FOLDER --boards 25 --stages 2   # thousands of boards in each stage
 ```
 
-The first 25 thousand boards take about 90 seconds on 4 cores. Below 10 thousand, only 175 of the 1,755
-flops have been trained.
+25 thousand boards take about a minute on 4 cores. Below 15 thousand, only 175 of the 1,755 flops have been
+trained. Its strategies are made for a bot that solves the turn and river while it plays, and then 100
+thousand boards with 30 card groups on each flop are the best so far (`MEASUREMENTS.md`).
+
 It needs card groups that keep the flops apart, and a folder of its own, because the two ways of
-training cannot go on from each other's work. `MEASUREMENTS.md` compares them.
+training cannot go on from each other's work.
 
 Scoring and training have C parts, built by `pip install`. If there was no compiler then, install one
 (on a Mac, `xcode-select --install`) and run `pip install -e .` again.

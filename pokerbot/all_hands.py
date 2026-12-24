@@ -11,7 +11,7 @@ The folder, the betting tree, the card groups and the strategy files are the one
   are shared, 16 situations are worked on side by side, and on the turn and river many hands are
   of the same kind.
 - The players learn in turns, so each one answers what the other has just learned.
-- Regrets never go below zero ("CFR+"), so an action that turns out well is used again at once.
+- A regret below zero fades, so an action that turns out well is soon used again.
 - How a hand ends on this turn and river is luck. Rounds before show how much a strong or weak end
   is worth, so most of this luck is taken out of what the flop and the play before it learn. The
   average stays exactly right, because the same amount is added back for all turns and rivers.
@@ -21,7 +21,7 @@ The folder, the betting tree, the card groups and the strategy files are the one
   is good early, and then each of the other 1,580 flops begins with what a similar one has learned.
 
 Each flop needs its own card groups. Threads share the tables without waiting for each other, so
-the result differs a little from run to run. Below 10,000 boards, the other flops play at random.
+the result differs a little from run to run. Below 15,000 boards, the other flops play at random.
 """
 
 import argparse
@@ -65,12 +65,13 @@ EARLY = np.dtype([("player", "<i4"), ("count", "<i4"), ("first", "<i4"), ("child
 
 ROUND = 22_100       # boards until each flop came up as often as it does in real play
 FIRST_FLOPS = 175
-FIRST_BOARDS = 10_000
+FIRST_BOARDS = 15_000
 KEPT = 0.05  # how much the averages from these boards count on the flop, where play still changes
 ENDS = "flop_ends.npy"
 STATE = "all_hands.state"  # what is needed to go on
 FADE = 0.99
 LEAST = 0.05
+BELOW = 0.9
 
 _pointer, _whole = ctypes.c_void_p, ctypes.c_int64
 
@@ -88,7 +89,7 @@ class _Job(ctypes.Structure):
     _fields_ += [(name, _pointer) for name in (
         "preflop_groups", "flop_groups", "flop_starts", "turn_groups", "river_groups", "turns",
         "suits", "flops", "ends", "flop_chances", "flop_steps")]
-    _fields_ += [("fade", ctypes.c_double), ("least", ctypes.c_double)]
+    _fields_ += [(name, ctypes.c_double) for name in ("fade", "least", "below")]
 
 
 def load_library(path: str | None) -> ctypes.CDLL | None:
@@ -100,9 +101,8 @@ def load_library(path: str | None) -> ctypes.CDLL | None:
     weights = np.ctypeslib.ndpointer(np.float32, flags="C")
     library.all_hands_room.argtypes = [job]
     library.all_hands_room.restype = _whole
-    library.all_hands_run.argtypes = [job, numbers, weights, weights, _whole,
-                                      ctypes.POINTER(_whole), _pointer, _pointer,
-                                      np.ctypeslib.ndpointer(np.float64)]
+    library.all_hands_run.argtypes = [job, numbers, weights, _whole, ctypes.POINTER(_whole),
+                                      _pointer, _pointer, np.ctypeslib.ndpointer(np.float64)]
     library.all_hands_run.restype = None
     library.all_hands_ends.argtypes = [np.ctypeslib.ndpointer(np.uint8), _pointer]
     library.all_hands_ends.restype = None
@@ -404,7 +404,7 @@ class Training:
             "flops": flops, "ends": ends,
             "flop_steps": steps, "flop_chances": chances,
         }
-        self.job = _Job(early_count=len(self.layout.early), fade=FADE, least=LEAST,
+        self.job = _Job(early_count=len(self.layout.early), fade=FADE, least=LEAST, below=BELOW,
                         **{name: array.ctypes.data for name, array in self._arrays.items()})
         self.regrets, self.played = [], []  # by street
         for number, (street, groups) in enumerate(zip(self.job.street, self.groups)):
@@ -501,17 +501,16 @@ class Training:
 
     def _run(self, count: int) -> None:
         boards, visits = self.draw(self.boards, count)
-        # Later boards count more, because the strategy was better by then. On the flop, only what
-        # is played gets such weights, and by the visits of that flop.
+        # In the averages, later boards count much more, because the strategy was better by then. On
+        # the flop, that goes by the visits of each flop.
         numbers = np.arange(self.boards + 1, self.boards + count + 1) / 1000
-        regret_weights = np.stack([numbers, np.ones(count), numbers, numbers], 1).astype("<f4")
-        played_weights = np.stack([numbers, visits, numbers, numbers], 1).astype("<f4")
+        weights = (np.stack([numbers, visits, numbers, numbers], 1) ** 3).astype("<f4")
         done = ctypes.c_int64(0)
 
         def work(number: int) -> None:
             space = self._space[number].ctypes.data
-            _library.all_hands_run(ctypes.byref(self.job), boards, regret_weights, played_weights,
-                                   count, ctypes.byref(done), self.luck[number].ctypes.data,
+            _library.all_hands_run(ctypes.byref(self.job), boards, weights, count,
+                                   ctypes.byref(done), self.luck[number].ctypes.data,
                                    space + -space % 64, np.zeros(2))
 
         with ThreadPoolExecutor(self.workers) as pool:
