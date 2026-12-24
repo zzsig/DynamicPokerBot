@@ -8,6 +8,7 @@ python -m pokerbot.score --sessions 10                 # a quick look
 python -m pokerbot.score --seed 7 --save new.json      # the score, kept for comparing
 python -m pokerbot.score --report new.json --over old.json   # two versions, same cards and people
 python -m pokerbot.score --reachable 3000              # how much there is to win from each player
+python -m pokerbot.score --set casual --sessions 100   # the usual casual player
 python -m pokerbot.score --set final --seed 7          # only for the last test of a change
 ```
 
@@ -32,6 +33,10 @@ do. So recognizing a kind helps, but knowing it by heart does not.
 | `cheapskate` | Calls small bets with nearly anything and folds to big ones |
 | `slow-player` | Checks great hands and bets poor ones |
 
+Few real people make one mistake that clearly. So the score also has the usual casual player, with
+`--set casual`: the middle of the counted people, varied like the others. It stays out of the average of
+the eight, but it says more about whom the bot will mostly meet.
+
 The code is in `pokerbot/weak.py`. `Person.decide(view)` gives the exact chance of every action, so a
 measurement can take luck out by knowing the opponent's play.
 
@@ -43,7 +48,8 @@ sites in 2009, with big blinds of up to $2 and 60 to 160 big blinds each. The ha
 of this repository; only the counts below are.
 
 - "Casual" is everyone who played 100 to 499 of these hands: 3,228 people and 706,051 hands. They lost
-  6 ± 3 bb/100. It is the average player that every kind starts from.
+  6 ± 3 bb/100 after the site's fee, which took about 7 from each player in these games. This is the
+  average player that every kind starts from.
 - For each mistake, the people who make it most were picked by one half of their hands, and counted in
   the other half. Counting the same hands would mistake luck for habit.
 - Those groups still mix people who make the mistake clearly with others who hardly do. So the kinds
@@ -53,7 +59,9 @@ of this repository; only the counts below are.
 - `chaser` and `slow-player` are the casual player with that one mistake put in by hand, because folded
   hands are not shown and so these mistakes cannot be counted.
 
-Real people first, then ours, in % of the times that they could:
+Real people first, then ours, in % of the times that they could. The counts for each person, without
+names, and the scripts are in `/mnt/project-files/weak-players/population/` in the project's shared
+folder; `groups_table.py` there prints the real numbers from them.
 
 | | casual | station | nit | maniac | fit-or-fold | one-shot | cheapskate |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -73,14 +81,16 @@ Real people first, then ours, in % of the times that they could:
 
 ## Rules for the final set
 
-`pokerbot/weak_final.py` holds eight other kinds. They only prove something while nobody tunes the bot
-to them, so:
+`pokerbot/weak_final.py` holds eight other players, each drawn at random from the counted people. They only
+prove something while nobody tunes the bot to them, so:
 
-- Whoever works on how the bot plays or adapts does not read that file, and tunes on the practice set.
+- Whoever works on how the bot plays or adapts does not read that file or `tests/test_weak_final.py`, and
+  tunes on the practice set.
 - Write the settings and the pass marks down first. Then run the final set once, with a seed that
   nobody has used on it.
-- The players are called final-1 to final-8. Results may be shared, but not how they play.
-- After a final test has been used to change the bot, the next one needs new kinds.
+- The players are called final-9 to final-16. Results may be shared, but not how they play.
+- After a final test has been used to change the bot, the next one needs new players. final-1 to final-8
+  were used by run G in pull request 23 on 2026-12-24 and are gone.
 
 ## How the score is worked out
 
@@ -109,10 +119,13 @@ The default bot for each stack size, without solving, 40 sessions, seed 7, in bb
 | cheapskate | +21.1 ± 12.7 | +46.4 ± 41.4 | +31.6 ± 23.2 | +45.7 ± 16.8 | +206.6 ± 46.4 |
 | slow-player | +25.0 ± 13.0 | +34.4 ± 43.7 | +33.8 ± 24.8 | +27.1 ± 17.4 | +210.2 ± 43.5 |
 | **average** | **+24.7 ± 7.3** | **+40.1 ± 27.4** | **+34.1 ± 13.2** | **+43.1 ± 7.5** | **+188.1 ± 27.3** |
+| casual (100 sessions) | +20.6 ± 8.0 | +47.9 ± 23.2 | +45.4 ± 15.6 | +43.0 ± 9.4 | +175.3 ± 48.2 |
 
 - **The bot wins from every kind**, 43.1 ± 7.5 on average over 300 hands.
 - **Adapting adds little so far:** 14.8 ± 11.2 over the first 50 hands, 15.0 ± 7.9 over the first 100 and
   18.4 ± 6.5 over 300. Over 300 hands it clearly wins more from five of the eight, and from none less.
+- **The usual casual player is no harder to beat.** There adapting gains 22.3 ± 7.9 over 300 hands, and
+  11.4 ± 10.3 over the first 50.
 - **Much is left.** "Reachable" is what someone wins who knows each person's exact habits from the first
   hand (seed 7, 3,000 hands for each player, other cards than the score). That is not perfect play, so
   more may be possible, but no bot that has to learn first can be expected to get there. The bot wins
