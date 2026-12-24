@@ -66,6 +66,12 @@ def turns_decision(chances):
     return weak.Decision(tuple(chances), tuple(chances.values()), "test")
 
 
+class BetsTheRiver(Always):
+    def decide(self, view):
+        bets = view.street == "river" and view.can_raise and not view.to_call
+        return turns_decision({view.raise_to(500) if bets else view.passive: 1.0})
+
+
 class Passive(weak.Person):
     """Never bets, and calls or folds everything."""
 
@@ -149,6 +155,78 @@ def test_all_in_on_the_turn_counts_every_river():
     assert values[0] == pytest.approx(values[1]) and values[0] == pytest.approx(values[2])
 
 
+def count_showdowns(spot):
+    """What each pair of hands wins on average over the rivers it can see, worked out plainly."""
+    total = np.zeros((len(spot.holes), len(COMBOS)))
+    for card in DECK:
+        if card in TURN:
+            continue
+        live = [i for i, hole in enumerate(COMBOS) if not set(hole) & {*TURN, card}]
+        values = dict(zip(live, turns.hand_values((*TURN, card), live)))
+        for row, hole in enumerate(spot.holes):
+            if card not in hole:
+                mine = values[COMBOS.index(hole)]
+                total[row, live] += [np.sign(mine - values[i]) for i in live]
+    for row, hole in enumerate(spot.holes):
+        total[row, [bool(set(hole) & set(other)) for other in COMBOS]] = 0
+    return total / 44
+
+
+def test_showdowns_over_all_rivers_match_a_plain_count():
+    spot = make_spot(person=Passive(calls=True))
+    share = spot.ours @ count_showdowns(spot) @ spot.theirs
+    assert spot.value(Always(bets=99_999).decide) == pytest.approx(10_000 * share)
+    checked, folded = [], []
+    for card in DECK:
+        if card not in TURN:
+            again = make_spot(person=Passive(calls=True))
+            spare = [other for other in DECK if other not in (*TURN, card)][:4]
+            again.hand = Hand([*spare, *TURN, card], 0)
+            for action in TO_TURN:
+                again.hand.act(action)
+            checked.append(again.value(Always().decide))
+            again.person = turns.KnownPlayer(weak.KnownPerson(Passive(calls=False)))
+            folded.append(again.value(BetsTheRiver().decide))
+    # A fold on the river also needs the hands that hold the river card to be gone.
+    assert np.std(folded) > 1 and np.mean(folded) == pytest.approx(300)
+    assert np.std(checked) > 5
+    assert np.mean(checked) == pytest.approx(300 * share)
+
+
+def test_one_size_stands_for_all_in_the_long_run():
+    spot = make_spot()
+    hand = to_turn()
+    table = spot.person.table(hand.view(), spot.theirs)
+    raises = [action for action in table if action.kind == "raise"]
+    assert len(raises) == 3
+    total, chosen = {action: 0 for action in table}, set()
+    for i in range(4000):
+        spot.name = str(i)
+        kept = spot._one_size(table, spot.theirs, ())
+        assert len(kept) == len(table) - 2
+        for action, chances in kept.items():
+            total[action] = total[action] + chances / 4000
+        chosen |= set(kept)
+    assert chosen == set(table)
+    for action, chances in table.items():
+        assert total[action] @ spot.theirs == pytest.approx(chances @ spot.theirs, rel=0.1)
+
+
+def test_the_two_draws_for_a_line_differ(monkeypatch):
+    """With the same number for both, a bet that is seldom followed would always get one size."""
+    texts = []
+
+    class Watched(Random):
+        def __init__(self, text):
+            texts.append(text)
+            super().__init__(text)
+
+    spot = make_spot()
+    monkeypatch.setattr(turns, "Random", Watched)
+    spot.value(StubStrategy().decide)
+    assert len(set(texts)) == len(texts) > 10
+
+
 def test_the_value_is_the_average_of_hands_that_are_played_out():
     """Many spots with their own river cards, against as many hands with real cards."""
     bot, names = StubStrategy(), range(150)
@@ -230,8 +308,9 @@ def test_a_spot_meets_a_bot_that_has_learned_some_hands(prior, monkeypatch):
         return make(strategy, model, solving)
 
     class Quick:
-        def __init__(self, *args):
-            pass
+        def __init__(self, hand, bot, known, rng):
+            # The hands up to the turn were played by the bot that adapts without solving.
+            assert type(bot) is AdaptiveBot and type(bot.strategy) is StubStrategy
 
         def value(self, decide):
             return 1.0

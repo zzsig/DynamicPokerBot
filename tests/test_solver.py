@@ -127,6 +127,15 @@ def test_only_the_bot_gets_its_own_sizes():
     assert after.children[0].moves == (CALL_MOVE, 4000)
 
 
+@pytest.mark.parametrize("all_in_from, raised_to", [(0.67, 5000), (0.5, 9000)])
+def test_the_bots_other_limits_are_its_own_too(all_in_from, raised_to):
+    few = Sizes((0.5,), (), 1, all_in_until=1)
+    more = Sizes((), (1.0,), 2, all_in_from=all_in_from, all_in_until=1)
+    root = build(1000, 1, few, few, bot=BotSizes(0, more, BotSizes(0, few)))
+    raised = root.children[root.moves.index(1000)]  # the one bet that `few` allows
+    assert raised.moves == (FOLD_MOVE, CALL_MOVE, raised_to)
+
+
 def test_extra_bets_are_added_only_where_asked():
     root = build(1000, 0, ONE_BET, extra={(CALL_MOVE,): (700,)})
     assert root.moves == (CALL_MOVE, 2000, 9000)

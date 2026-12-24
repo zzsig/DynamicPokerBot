@@ -169,17 +169,17 @@ class Spot:
             size = mine @ self.apart @ their * sum(after.contributed) / sum(self.hand.contributed)
             kept = min(1.0, size / LEAST)
             # Every way to play draws the same number for the same line.
-            if kept and Random(f"{self.name}-{step}").random() < kept:
+            if kept and Random(f"{self.name}-keep-{step}").random() < kept:
                 total += self._follow(after, decide, mine, their, step) / kept
         return total
 
     def _one_size(self, table: dict, theirs, path) -> dict:
-        """Lets one of the person's bet sizes stand for all of them, each as often as it is chosen."""
+        """One of the person's bet sizes stands for all of them, each as often as it is chosen."""
         raises = [action for action in table if action.kind == "raise"]
         shares = [table[action] @ theirs for action in raises]
         if len(raises) < 2 or not sum(shares):
             return table
-        chosen = Random(f"{self.name}-{path}").choices(range(len(raises)), shares)[0]
+        chosen = Random(f"{self.name}-size-{path}").choices(range(len(raises)), shares)[0]
         kept = {action: row for action, row in table.items() if action.kind != "raise"}
         kept[raises[chosen]] = table[raises[chosen]] * sum(shares) / shares[chosen]
         return kept
@@ -214,7 +214,7 @@ class Spot:
 
 def play_spot(strategy, prior, person, players, hands: int, name: str,
               solving: Settings = Settings()) -> np.ndarray:
-    """Chips won per hand dealt from the turn on, for each of `players`, after 0 to `hands` hands."""
+    """Chips won from the turn on per hand dealt, by each of `players`, after 0 to `hands` hands."""
     model, rng = OpponentModel(prior), Random(f"turns-{name}")
     learner = AdaptiveBot(strategy, model)
     for number in range(rng.randrange(hands + 1)):
