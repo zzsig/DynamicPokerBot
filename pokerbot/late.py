@@ -11,9 +11,13 @@ adapting bot first learns about the opponent. It then plays on, and each time a 
 turn with chips left to bet, every player finishes that same hand several times, with what has
 been learned so far. All play alike before the turn, so other hands add no difference.
 
-We know how these opponents play, so luck can be taken out without changing the average: each
-time the hand is played on, the opponent gets new cards that fit their betting so far, and a
-showdown counts as its average result against every hand they could hold.
+`--players` also knows "adapting-solved", which adapts one action ahead on top of solving, as the play
+page does, and "small-bets", which is "both" without the bigger bets of `ExploitStrategy`.
+`--set practice` plays the people in `weak` instead of near-GTO opponents.
+
+We know how all of them play, so luck can be taken out without changing the average: each time the
+hand is played on, both players get new cards that fit their betting so far, and a showdown counts
+as its average result against every hand the opponent could hold.
 
 `python -m pokerbot.late --attack` measures the worst case instead. A player shows a big false
 habit while the bot learns. Then an attacker who knows exactly how the bot plays the turn and
@@ -25,6 +29,7 @@ import argparse
 import copy
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from random import Random
 
@@ -32,7 +37,7 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.attack import Attacker, attack_hand
-from pokerbot.boards import warm_up
+from pokerbot.boards import HOLDS, warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cards import COMBOS, DECK
 from pokerbot.cli import (
@@ -44,11 +49,14 @@ from pokerbot.mislead import HABITS
 from pokerbot.opponent_model import OpponentModel
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import PRACTICE, LeakyBot, PickyLeakyBot
-from pokerbot.search import SOLVED_STREETS, SearchStrategy, Settings
+from pokerbot.score import SETS
+from pokerbot.search import SOLVED_STREETS, SearchStrategy, Settings, views
 from pokerbot.sessions import record_hand, summary, train
 from pokerbot.table import Hand
+from pokerbot.weak import KnownPerson, Person
 
 PLAYERS = ("adapting", "solving", "both")
+ALL_PLAYERS = (*PLAYERS, "adapting-solved", "small-bets")
 
 
 class KnownStrategy:
@@ -72,27 +80,44 @@ class KnownStrategy:
 
 
 class Observer(Attacker):
-    """Knows how likely the opponent is to hold each hand. The bot is in seat 0."""
+    """Knows how likely each player is to hold each hand. The bot is in seat 0."""
 
-    def watch(self, hand: Hand) -> None:
+    def watch(self, hand: Hand, bot: AdaptiveBot) -> None:
+        """Take in a hand that `bot` played up to here."""
         self.new_hand()
+        self.weights = np.ones(len(COMBOS))  # the bot's own cards are drawn again too
         self._update(0, hand.button, hand.holes[0], tuple(hand.history), hand.stack)
+        self.theirs = self.weights
+        self.ours = np.ones(len(COMBOS))
+        for card in hand.board:
+            self.ours[HOLDS[card]] = 0
+        for view, action in views(hand.button, hand.stack, tuple(hand.history)):
+            if view.seat == 0:
+                for i in np.flatnonzero(self.ours):
+                    self.ours[i] *= bot.decide(replace(view, hole=COMBOS[i])).probability(action)
 
     def another_deal(self, hand: Hand, rng: Random) -> Hand:
-        """The same hand so far, with new cards for the opponent and a new river."""
-        theirs = COMBOS[rng.choices(range(len(COMBOS)), self.weights)[0]]
-        known = (*hand.holes[0], *theirs, *hand.board)
+        """The same hand so far, with new cards for both players and a new river."""
+        while True:
+            ours, theirs = (COMBOS[rng.choices(range(len(COMBOS)), weights)[0]]
+                            for weights in (self.ours, self.theirs))
+            if not set(ours) & set(theirs):
+                break
+        known = (*ours, *theirs, *hand.board)
         rest = rng.sample([card for card in DECK if card not in known], 5 - len(hand.board))
         new = Hand([*known, *rest], hand.button, hand.stack)
         for event in hand.history:
             if hasattr(event, "action"):
                 new.act(event.action)
+        self.weights = self.theirs.copy()
+        self._remove(ours)
         return new
 
     def finish(self, hand: Hand, bot, opponent, rngs) -> float:
-        """Play `hand` to its end and return the bot's average result in chips."""
+        """Play the latest deal to its end and return the bot's average result in chips."""
         observer = copy.copy(self)  # each ending narrows the opponent's hands in its own way
-        observer._groups, observer._outcomes = dict(self._groups), dict(self._outcomes)
+        observer.weights = self.weights.copy()
+        observer._groups, observer._outcomes = dict(self._groups), {}
         while not hand.finished:
             board, seat = hand.board, hand.actor
             hand.act((bot, opponent)[seat].act(hand.view(), rngs[seat]))
@@ -101,33 +126,50 @@ class Observer(Attacker):
         return observer.expected_showdown(hand, 0, board, rngs[0])
 
 
+def make_players(strategy, model: OpponentModel, settings: AdaptSettings,
+                 solving: Settings) -> dict:
+    """Every way to play the turn and river, all with what `model` has learned."""
+    return {
+        "adapting": AdaptiveBot(strategy, model, settings),
+        "solving": GtoBot(SearchStrategy(strategy, solving)),
+        "adapting-solved": AdaptiveBot(SearchStrategy(strategy, solving), model, settings),
+        "small-bets": GtoBot(ExploitStrategy(strategy, model, solving, settings, False)),
+        "both": GtoBot(ExploitStrategy(strategy, model, solving, settings)),
+    }
+
+
 def play_session(strategy, prior, make_opponent, learn: int, deals: int, repeats: int, seed: int,
                  index: int, players=PLAYERS, settings: AdaptSettings = AdaptSettings(),
-                 solving: Settings = Settings()) -> np.ndarray:
-    """Average chips won in each deal (columns) by each player (rows). See the top of the file."""
+                 solving: Settings = Settings(), every: int = 1) -> np.ndarray:
+    """Average chips won in each measured deal (columns) by each player (rows).
+
+    After `learn` deals, one in `every` of the next `deals` is measured. See the top of the file.
+    """
     opponent, model = make_opponent(), OpponentModel(prior)
-    adapting = AdaptiveBot(strategy, model, settings)
-    both = ExploitStrategy(strategy, model, solving, settings)
-    bots = {"adapting": adapting, "solving": GtoBot(SearchStrategy(strategy, solving)),
-            "both": GtoBot(both)}
-    observer = Observer(KnownStrategy(opponent))
-    results = np.zeros((len(players), deals))
-    for number in range(learn + deals):
+    bots = make_players(strategy, model, settings, solving)
+    adapting, bots = bots["adapting"], [bots[player] for player in players]
+    observer = Observer(KnownPerson(opponent) if isinstance(opponent, Person)
+                        else KnownStrategy(opponent))
+    results = np.zeros((len(players), deals // every))
+    for number in range(learn + deals // every * every):
         name = f"late-{seed}-{index}-{number}"
         rng = Random(name)
-        hand = Hand.deal(rng, number % 2)
+        hand = Hand.deal(rng, number // every % 2 if every % 2 == 0 else number % 2)
         opponent.new_hand()
         while not hand.finished and hand.street not in SOLVED_STREETS:
             hand.act((adapting, opponent)[hand.actor].act(hand.view(), rng))
-        if number >= learn and not hand.finished:
-            both.forget()
-            observer.watch(hand)
+        place, left = divmod(number - learn, every)
+        if number >= learn and not left and not hand.finished:
+            for bot in bots:
+                if isinstance(bot.strategy, ExploitStrategy):
+                    bot.strategy.forget()
+            observer.watch(hand, adapting)
             for repeat in range(repeats):
                 deal = observer.another_deal(hand, Random(f"{name}-{repeat}"))
-                for row, player in enumerate(players):
+                for row, bot in enumerate(bots):
                     rngs = [Random(f"{name}-{repeat}-{who}") for who in ("bot", "opponent")]
-                    results[row, number - learn] += observer.finish(
-                        copy.deepcopy(deal), bots[player], opponent, rngs) / repeats
+                    results[row, place] += observer.finish(
+                        copy.deepcopy(deal), bot, opponent, rngs) / repeats
         while not hand.finished:
             hand.act((adapting, opponent)[hand.actor].act(hand.view(), rng))
         adapting.hand_over(record_hand(hand, 0))
@@ -159,7 +201,8 @@ def attack_report(results: dict) -> str:
 
 def differences(results: dict) -> dict[tuple[str, str], np.ndarray]:
     """{(player, over): the difference in chips, one row per session and column per deal}."""
-    pairs = [("both", "adapting"), ("both", "solving"), ("solving", "adapting")]
+    pairs = [("both", other) for other in ALL_PLAYERS if other != "both"] + [
+        ("solving", "adapting")]
     return {(a, b): results[a] - results[b] for a, b in pairs if a in results and b in results}
 
 
@@ -190,12 +233,15 @@ def main():
     parser.add_argument("--attack", action="store_true", help="measure the worst case instead")
     changing = "leaky-switches", "leaky-tightens-up"  # `KnownStrategy` cannot follow these
     known = [name for name in PRACTICE if name.startswith("leaky-") and name not in changing]
-    parser.add_argument("--opponent", choices=[*known, "itself"], action="append",
-                        help="may be repeated")
-    parser.add_argument("--players", choices=PLAYERS, nargs="+", default=PLAYERS)
+    parser.add_argument("--opponent", choices=[*known, "itself", *SETS["practice"]],
+                        action="append", help="may be repeated")
+    parser.add_argument("--set", choices=SETS, help="play a whole set of weak players")
+    parser.add_argument("--players", choices=ALL_PLAYERS, nargs="+", default=PLAYERS)
     parser.add_argument("--sessions", type=int, default=8)
     parser.add_argument("--learn", type=int, default=300, help="deals before measuring starts")
-    parser.add_argument("--deals", type=int, default=100, help="deals measured in each session")
+    parser.add_argument("--deals", type=int, default=100, help="deals after that, in each session")
+    parser.add_argument("--every", type=int, default=1, metavar="N",
+                        help="measure only one in N of those")
     parser.add_argument("--repeats", type=int, default=6, help="how often each is played on")
     parser.add_argument("--seed", type=int, default=1)
     add_strategy_options(parser, solve=False)
@@ -204,14 +250,18 @@ def main():
     args = parser.parse_args()
     if args.sessions < 2 or args.deals < 1 or args.repeats < 1 or args.learn < 0:
         parser.error("needs at least 2 sessions, 1 deal and 1 repeat")
-    if bool(args.opponent) == args.attack:
-        parser.error("choose --opponent or --attack")
+    if args.every < 1 or args.deals < args.every:
+        parser.error("--every must be from 1 to the number of deals")
+    if bool(args.opponent) + bool(args.set) + args.attack != 1:
+        parser.error("choose one of --opponent, --set and --attack")
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
     prior = load_prior(strategy, strategy_label(args))
     warm_up()
-    names = [habit for habit in HABITS if HABITS[habit]] if args.attack else args.opponent
+    names = [habit for habit in HABITS if HABITS[habit]] if args.attack else (
+        args.opponent or list(SETS[args.set]))
+    people = SETS[args.set or "practice"]
     players = ("solving", "both") if args.attack else args.players
     jobs = [(name, i) for i in range(args.sessions) for name in names]
 
@@ -219,8 +269,10 @@ def main():
         name, index = jobs[number]
         if args.attack:
             return attack_session(strategy, prior, name, args.learn, args.deals, args.seed, index)
-        return play_session(strategy, prior, lambda: PRACTICE[name](strategy, 0), args.learn,
-                            args.deals, args.repeats, args.seed, index, players)
+        return play_session(
+            strategy, prior, lambda: (people[name].meet(f"{name}-{args.seed}-{index}")
+                                      if name in people else PRACTICE[name](strategy, 0)),
+            args.learn, args.deals, args.repeats, args.seed, index, players, every=args.every)
 
     played = dict(zip(jobs, run_parallel(job, len(jobs), args.workers)))
     results = {name: {player: np.array([played[name, i][row] for i in range(args.sessions)])
@@ -230,7 +282,7 @@ def main():
         args.save.write_text(json.dumps({
             "commit": commit(), "strategy_sha256": strategy.checksums(), "seed": args.seed,
             **strategy_details(args), "attack": args.attack, "learn": args.learn,
-            "repeats": args.repeats, "chips_by_session_and_deal": {
+            "every": args.every, "repeats": args.repeats, "chips_by_session_and_deal": {
                 name: {player: rows.round(3).tolist() for player, rows in chosen.items()}
                 for name, chosen in results.items()}}) + "\n")
 
