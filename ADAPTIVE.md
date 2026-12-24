@@ -40,7 +40,7 @@ fades, and a run of bad predictions wipes most of it.
 **Deciding.** For each action the bot estimates the winnings against the opponent as learned, and
 against a player with the baseline's habits. It moves toward the action that gains most from
 the difference, if that action also looks better in itself.
-The move grows with the evidence and the expected gain, and never passes 80% of the way.
+The move grows with the evidence and the expected gain, and never passes 95% of the way.
 It never raises more often than the baseline when there are chips to call. That includes the button's
 first raise before the flop.
 
@@ -49,6 +49,31 @@ not search the rest of the hand. A player who knows the strategy wins a lot from
 baseline, and run E rules out only a large extra loss from being misled. The strength model's
 rules look like the scripted opponents' own rules, which makes those easier to read than a real player. The leaky opponents play the baseline with one planted
 fault, so they are the fairer test.
+
+## Running it on another strategy
+
+```sh
+python -m pokerbot.calibrate --trained FOLDER     # once for each strategy and training stage
+python -m pokerbot match --adapt --trained FOLDER
+python -m pokerbot match --adapt --trained FOLDER --solve
+python -m pokerbot.sessions --trained FOLDER --opponents-from published
+python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed settings
+```
+
+- Every stored strategy has its own file of habits. The bot refuses to start if the strategy has
+  changed since they were measured.
+- With `--solve`, opponent models start from the habits of the stored strategy below the solving.
+  Measuring a bot that solves would take hours. On the turn and river those habits are therefore
+  not quite the solving bot's own.
+- The solver takes both players to have reached the turn by playing the stored strategy. It knows
+  neither the bot's own shift nor what the bot has learned about the opponent. So once the bot has
+  shifted its play, the solved turn and river balance hands that it no longer holds in those shares.
+- Opponents with a planted fault play the bot's own stored strategy, without solving. They change
+  with the strategy, so results on two strategies are not comparable unless both use
+  `--opponents-from published`.
+- Every strategy uses the same settings, the bold ones that run F found on the strategy we trained
+  ourselves. To play the cautious ones from before in `pokerbot.sessions`, add
+  `--try cap=0.8 evidence_needed=20`. Runs A to E used the cautious ones.
 
 ## How it is measured
 
@@ -404,3 +429,272 @@ were met. Commit c8af394, seed 2034, in bb/100. Lower is better for the bot in e
   but a more patient attacker could still gain.
 - **The real weakness is the baseline.** An attacker who knows the strategy wins over 200 bb/100 from both
   bots. Adapting does not repair that.
+
+## Practice on the trial strategy
+
+Only a check that the pieces work, with known opponents, 12 sessions of 250 deals each (seed 98) and
+the settings chosen for the published strategy. All opponents with a fault play the
+published strategy, so both bots met the same ones, on the same cards. Commit 2362095, bb/100.
+
+| Average over | Published: fixed, adapting | Trial: fixed, adapting | Adapting on trial less adapting on published |
+| --- | --- | --- | --- |
+| 5 near-GTO | +83.1, +97.4 | +28.5, +79.7 | -17.7 ± 27.6 |
+| 4 of those, without `leaky-calls` | +66.6, +62.5 | -3.7, +1.4 | -61.1 ± 27.4 |
+| 3 simple (`calls-too-much`, `maniac`, `solid`) | +46.1, +121.8 | +44.5, +174.3 | +52.6 ± 39.2 |
+| all 8 | +69.2, +106.6 | +34.5, +115.2 | +8.6 ± 19.5 |
+
+Adapting gains more on the trial strategy (+80.7 ± 14.3 over not adapting, against +37.3 ± 7.8 on
+published), but that is mostly the simple players and `leaky-calls`. On the other four near-GTO
+players no gain shows: +5.1 ± 12.0 on trial and -4.1 ± 11.4 on published. The trial bot also starts lower, so the two adapting bots end up about even overall. The
+trial strategy is harder to attack, and yet wins much less from players who are near the published
+strategy.
+
+## Plan for run F: settings for the strongest strategy
+
+Written before any tuning, and changed once after the reviewer's comments, also before any tuning.
+Nothing here changes the default strategy, which is Zachary's decision.
+
+**Which strategy.** The candidates are published and our own trained strategy, each with and without
+live solving. The strongest is the one that loses least to its best attack, using the results of the
+plans for training and for solving, where the attacker must have the same bet sizes against each. The
+trained strategy is the last stage of the long run of 23 December 2026, once that has ended. Its stage
+is named here before tuning starts. If two cannot be told apart, both are tuned.
+
+Named on 24 December 2026, before tuning: batch 12 of that run, 11.7 billion deals. With the same bet
+sizes, the best attack wins 102 ± 38 bb/100 from it and at least 371 ± 62 from published. Solving was
+only tested on the trial strategy, where it made the attack from the turn much weaker (SOLVING.md). So
+the strongest is taken to be batch 12 with solving, and tuning uses batch 12 without it.
+
+**Opponents.** Those with a fault, and `itself`, play the bot's own stored strategy
+(`--opponents-from own`) in every part of run F.
+
+**Tuning.** Solving takes about a second of one core per hand, so tuning uses the stored strategy
+without it. Each of these changes is tried alone with `--try`, against the opponents of the sets
+tuning, held-out, confirm and openings, without `random`, `always-calls` and `itself`:
+
+| Setting | Now | Tried |
+| --- | --- | --- |
+| cap | 0.8 | 0.6, 0.95 |
+| evidence_needed | 20 | 10, 40 |
+| worthwhile | 200 | 100, 400 |
+| behind_costs | 1.5 | 1.0, 2.0 |
+| trust_needed | 3 | 1.5, 6 |
+
+12 sessions of 300 deals each, seed 3001. The present settings play once, each change is played by
+itself, and `--report` compares the two files. A change is kept if its gain over the present settings,
+averaged with equal weight over the near-GTO group and the simple group, is above zero with 95%
+confidence, and the near-GTO group's own best estimate is not below zero. Of two values for one setting,
+the better is kept. With ten tries one could pass by luck, so the kept changes are played together on
+seed 3002 and dropped if the same rule fails. If nothing is kept, the settings stay and the run below
+tests them as they are.
+
+**Test.** The ten opponents of `--set retuned` have never been played. They and `itself` meet the
+baseline, adapting and candidate players, 40 sessions of 500 deals each, seed 2035. Pass marks for
+the settings that would be used:
+
+1. The average gain over the baseline, over the six leaky opponents, is above zero with 95% confidence.
+2. The same for the four with rules of their own.
+3. Against no opponent is the whole 95% range of the gain below -5 bb/100.
+4. Against `itself`, the range of the gain does not lie wholly below -1 bb/100.
+5. New settings also need an average gain over the present ones, over all ten, that is above zero with
+   95% confidence. Otherwise the present settings stay.
+
+Run D found no gain on near-GTO players with the present settings, so mark 1 may well be missed. If it
+is, the result is reported as "no gain shown on near-GTO players" and goes to Zachary. Nothing is
+then tuned further on these ten opponents.
+
+**With solving.** If the strongest strategy uses solving, the final settings then play the same
+opponents with `--solve`, 10 sessions of 50 deals each, seed 2036. Before each session the bot learns
+from 250 deals on the stored strategy (`--learn-first 250`), so that it does adapt. That is too few
+hands to show a small gain. It checks for a large loss: no group's whole 95% range may be below zero.
+
+**Misleading.** The attacks of run E are repeated on the final settings, with run E's marks, on the
+stored strategy without solving. With solving they would be far too slow, so that stays unmeasured.
+
+**Repeat of the missed mark.** Written after the misleading run missed mark 3, and before the repeat.
+The attack on every street without a false habit won 53.2 ± 50.2 more from the adapting bot than from
+the baseline. It was the worst of eight attacks, so luck may have made it look worse than it is. The run
+also cannot tell whether the new settings cause the loss or adapting itself. So this attack plays 20 new
+sessions of 300 deals, seed 2037, against the baseline, the old settings and the new ones, on the same deals.
+
+- The new settings are easier to attack if the attacker wins more from them than from the old ones, with
+  the whole 95% range above zero. The advice is then to go back to the old settings.
+- Adapting itself makes the bot easier to attack if the same holds for the old settings against the
+  baseline.
+- Otherwise the result is "not settled", with the largest loss the ranges leave possible. The missed
+  mark stays missed either way.
+
+## Results of run F
+
+Raw results, scripts and reports: `retune-measurements/run-f` in the project's files. Commit 458c5ee,
+bb/100, on batch 12 without solving unless it says otherwise.
+
+**Tuning.** Two of the ten changes met the rule, and both let the bot shift more. The average is over
+the near-GTO and the simple group with equal weight, as gain over the settings before.
+
+| Change | Average | Near-GTO | Simple | |
+| --- | --- | --- | --- | --- |
+| cap 0.6 | -8.1 ± 1.9 | -4.6 ± 2.5 | -11.6 ± 3.8 | |
+| cap 0.95 | +4.7 ± 2.6 | +0.2 ± 3.1 | +9.3 ± 4.5 | kept |
+| evidence_needed 10 | +6.4 ± 3.3 | +2.2 ± 4.0 | +10.7 ± 4.6 | kept |
+| evidence_needed 40 | -8.5 ± 2.0 | -5.3 ± 3.4 | -11.6 ± 3.3 | |
+| worthwhile 100 | +1.6 ± 1.9 | +0.5 ± 2.6 | +2.7 ± 2.5 | |
+| worthwhile 400 | -3.5 ± 1.2 | -1.6 ± 2.4 | -5.3 ± 2.1 | |
+| behind_costs 1.0 | +0.1 ± 0.8 | -0.2 ± 0.8 | +0.4 ± 1.6 | |
+| behind_costs 2.0 | -0.4 ± 0.7 | -0.6 ± 0.6 | -0.2 ± 1.1 | |
+| trust_needed 1.5 | -0.0 ± 0.8 | -0.4 ± 1.5 | +0.4 ± 0.5 | |
+| trust_needed 6 | -0.3 ± 1.1 | -0.5 ± 1.9 | -0.1 ± 0.5 | |
+| **both kept, seed 3002** | **+12.0 ± 2.9** | +5.5 ± 4.1 | +18.6 ± 4.8 | kept |
+
+**Test on new opponents: all five marks were met.** Each cell compares the same 40,000 hands.
+
+| Opponent | Baseline | New settings | Old settings over baseline | New settings over baseline | New over old |
+| --- | --- | --- | --- | --- | --- |
+| leaky-calls-flop | +9.0 | +9.8 | +1.1 ± 2.1 | +0.8 ± 2.4 | -0.2 ± 1.3 |
+| leaky-folds-river | +1.0 | +0.7 | -0.3 ± 1.6 | -0.3 ± 1.5 | +0.0 ± 1.2 |
+| leaky-raises-river | -0.4 | -2.2 | -0.9 ± 1.6 | -1.8 ± 2.0 | -0.9 ± 1.4 |
+| leaky-passive-late | +0.6 | +0.7 | +0.6 ± 1.9 | +0.1 ± 2.2 | -0.5 ± 1.2 |
+| leaky-bluffs-early | +6.7 | +5.6 | +1.1 ± 3.1 | -1.1 ± 3.3 | -2.2 ± 2.7 |
+| leaky-tightens-up | +38.7 | +89.3 | +34.6 ± 8.3 | +50.5 ± 12.1 | +15.9 ± 8.3 |
+| loose-passive | +31.1 | +473.6 | +384.4 ± 27.0 | +442.5 ± 28.0 | +58.1 ± 13.7 |
+| loose-aggressive | +29.5 | +85.1 | +42.8 ± 9.3 | +55.7 ± 9.6 | +12.8 ± 6.5 |
+| overbettor | +15.5 | +47.3 | +23.6 ± 6.2 | +31.8 ± 7.1 | +8.2 ± 3.8 |
+| steady-bettor | +36.9 | +137.3 | +81.7 ± 13.9 | +100.4 ± 15.5 | +18.7 ± 9.9 |
+| itself | -2.9 | -3.6 | -0.1 ± 1.5 | -0.7 ± 1.4 | -0.6 ± 1.1 |
+| **6 leaky** | | | +6.0 ± 1.7 | +8.0 ± 2.2 | +2.0 ± 1.4 |
+| **4 with rules of their own** | | | +133.2 ± 10.7 | +157.6 ± 11.4 | +24.4 ± 5.2 |
+| **all 10** | | | +56.9 ± 4.3 | +67.9 ± 4.6 | +11.0 ± 2.2 |
+
+- **Mark 1 does not show a gain on near-GTO players in general.** One opponent, `leaky-tightens-up`,
+  carries it, and only in the first half, when it calls too much: +104.8 ± 22.8, then -3.7 ± 4.9.
+  The other five average -0.5 ± 1.2 with the new settings and +0.3 ± 1.1 with the old ones. For those
+  five the new settings are 0.8 ± 0.8 worse than the old ones, just short of a clear loss. The +2.0 for
+  all six comes only from `leaky-tightens-up`.
+- The near-GTO gain in tuning (+5.5 with both changes) has the same source. It comes mostly from
+  `leaky-calls`, at +73.8 ± 23.4.
+- So adapting still earns from players who call too much and from simple players. Against a player close
+  to GTO whose fault is on one or two streets, it earns nothing and loses little.
+- `loose-passive` carries much of the average over the simple players.
+
+**With solving: no sign of a large loss.** The new settings with `--solve`, 1,000 hands for each
+opponent after learning from 250 deals, gain over the same solving bot without adapting:
+
+| Average over | Gain |
+| --- | --- |
+| 6 leaky | +0.3 ± 2.1 |
+| 4 with rules of their own | +115.6 ± 57.4 |
+| `itself` | -4.4 ± 9.9 |
+
+So adapting also works on top of solving against simple players. Near-GTO players again show no gain.
+`leaky-tightens-up` had already stopped calling too much when these hands began.
+
+**Misleading: mark 3 was missed.** The eight attacks of run E on batch 12 without solving, with the new
+settings (cap 0.95, evidence_needed 10), commit 22d808b, seed 2034. The columns are those of run E.
+
+| Attack | False habit | From baseline | From adapting | Cost, whole session | Cost, while attacking |
+| --- | --- | --- | --- | --- | --- |
+| Every street | folds | +22.0 | +36.9 | +14.9 ± 38.0 | +20.0 ± 50.9 |
+| Every street | calls | +4.3 | -72.2 | -76.4 ± 54.9 | +13.0 ± 66.6 |
+| Every street | raises | +35.8 | +49.7 | +13.9 ± 31.7 | +21.9 ± 41.6 |
+| Every street | none | +41.9 | +95.1 | +53.2 ± 50.2 | the same |
+| From the turn | folds | +9.5 | -649.8 | -659.3 ± 82.1 | -879.0 ± 109.0 |
+| From the turn | calls | -8.2 | -810.7 | -802.5 ± 109.1 | -955.0 ± 127.0 |
+| From the turn | raises | +23.3 | -645.8 | -669.0 ± 76.5 | -888.7 ± 102.4 |
+| From the turn | none | +12.0 | -874.7 | -886.7 ± 67.0 | the same |
+| **Average of the six that mislead** | | | | **-363.1 ± 54.4** | **-444.6 ± 67.1** |
+| **The three on every street** | | | | **-15.9 ± 36.7** | **+18.3 ± 50.0** |
+
+- **Mark 3 is missed.** The best attack wins 95.1 from the adapting bot and 41.9 from the baseline, which
+  is 53.2 more. The limit was 20.
+- **Marks 1 and 2 are met, but only because of the attacks from the turn, which are no real test
+  here.** Those attackers call every bet before the turn. The bot learns that and goes all in or
+  nearly all in before the turn with good hands. This was seen in two replayed sessions of 150 deals for
+  each settings, and the old settings do it too.
+- **The three misleading attacks on every street settle little.** On average they cost 18.3 ± 50.0 while
+  attacking, so a loss of up to about 68 still fits. Without a false habit, up to about 103 fits.
+- The old settings did not play these attacks, so this run cannot tell whether the new settings or
+  adapting itself cause the loss.
+
+**Repeat: the new settings are easier to attack.** The attack on every street without a false habit,
+20 new sessions of 300 deals (12,000 hands each), seed 2037, played with the code of commit 22d808b.
+
+| The attacker wins from | bb/100 | More than from the baseline |
+| --- | --- | --- |
+| Baseline | +14.5 ± 25.2 | |
+| Old settings | +25.3 ± 32.7 | +10.8 ± 26.1 |
+| New settings | +47.2 ± 26.8 | +32.7 ± 25.7 |
+
+- The attacker wins 21.9 ± 17.4 more from the new settings than from the old ones. The whole range is
+  above zero, so by the plan the advice was to go back to the old settings.
+- For the old settings the loss is not settled. Up to about 37 more than from the baseline still fits.
+- The loss seems to grow during a session, though this was noticed afterwards and is only a hint. For
+  each 100 deals in turn, the new settings lose -14 ± 54, +40 ± 44 and +73 ± 47 more than the baseline,
+  and the old ones -7 ± 49, -3 ± 42 and +43 ± 55. So longer sessions could cost more.
+- This attacker knows exactly how the bot plays, which no real opponent does. The new settings do win
+  more from weak players: 11.0 ± 2.2 over the ten opponents of the test. The choice is between the two.
+- The runs with solving and the misleading run above used the new settings. The old ones were not
+  played there on this strategy.
+
+**Decision: the new settings are used.** The bot is meant to win from weak players, not to be safe against
+an expert who knows it. With that goal, Zachary chose the new settings on 24 December 2026, knowing
+that such an expert wins more from them. They are the normal settings for every strategy.
+
+### Check on the other strategies
+
+Written before the check. The new settings were tuned and tested only on batch 12, at 100 big blinds. The
+published strategy and the folder with one strategy for each stack size, which is to become the default,
+get the same test as batch 12: the ten opponents of `--set retuned`, 40 sessions of 500 deals, 100 big
+blinds, seed 2038. The settings are fixed, so nothing is tuned here. The leaky opponents play the
+strategy that is tested, so they are new, but the four simple ones are not.
+
+- The new settings suit a strategy if the average gain over the old ones, over all ten, is above zero
+  with the whole 95% range. If it is below zero with the whole range, that strategy needs the old ones.
+- Otherwise the result is "not settled", and the new settings stay.
+
+The stack-size strategies then also meet the eight practice players of `pokerbot.weak` (commit 05a10f9),
+who make human mistakes, with the old and the new settings: `python -m pokerbot.score --sessions 40
+--seed 4101`. Written before that run. The result is the gain in the first 50, 100 and 300 hands, over all
+eight. The new settings are worse here if a whole range is below zero. The final set stays unplayed.
+
+**The stack-size strategies: the new settings suit them.** Commit 61da1c3 joined with fb7be0c, without
+solving, in bb/100. Each opponent played 40,000 hands against each bot.
+
+| Opponent | Baseline | New settings | Old settings over baseline | New settings over baseline | New over old |
+| --- | --- | --- | --- | --- | --- |
+| leaky-calls-flop | +21.0 | +28.4 | +5.4 ± 4.4 | +7.4 ± 4.6 | +2.0 ± 2.8 |
+| leaky-folds-river | +8.6 | +6.9 | -0.5 ± 1.6 | -1.7 ± 2.6 | -1.2 ± 2.1 |
+| leaky-raises-river | +1.7 | -1.2 | -1.1 ± 2.4 | -2.9 ± 3.1 | -1.8 ± 2.4 |
+| leaky-passive-late | +11.7 | +9.1 | -0.9 ± 3.6 | -2.6 ± 4.7 | -1.7 ± 3.2 |
+| leaky-bluffs-early | +11.8 | +8.7 | -4.2 ± 3.3 | -3.1 ± 3.9 | +1.1 ± 3.3 |
+| leaky-tightens-up | +51.9 | +118.1 | +47.2 ± 10.3 | +66.2 ± 12.2 | +19.0 ± 10.0 |
+| loose-passive | +27.4 | +556.2 | +463.2 ± 25.0 | +528.9 ± 27.3 | +65.7 ± 13.4 |
+| loose-aggressive | +42.5 | +128.5 | +69.8 ± 13.6 | +85.9 ± 14.9 | +16.2 ± 7.8 |
+| overbettor | +25.8 | +66.8 | +30.1 ± 8.0 | +41.0 ± 9.1 | +10.9 ± 5.5 |
+| steady-bettor | +41.2 | +179.4 | +104.7 ± 13.3 | +138.2 ± 14.8 | +33.5 ± 10.4 |
+| itself | +2.1 | -0.5 | -1.3 ± 1.8 | -2.6 ± 3.0 | -1.4 ± 2.0 |
+| **6 leaky** | | | +7.7 ± 2.4 | +10.6 ± 3.1 | +2.9 ± 2.1 |
+| **4 with rules of their own** | | | +166.9 ± 9.8 | +198.5 ± 10.8 | +31.6 ± 5.2 |
+| **all 10** | | | +71.4 ± 4.1 | +85.7 ± 4.9 | +14.4 ± 2.6 |
+
+- As on batch 12, the gain comes from the simple players and from `leaky-tightens-up`, which calls too much
+  in the first half. The other five leaky ones show no clear difference between the settings. Nearly
+  half of the average over all ten comes from `loose-passive` alone.
+- The four leaky opponents who don't call too much, grouped after seeing the results, lose the bot a
+  little: -2.6 ± 2.4 against not adapting with the new settings, and -1.7 ± 1.6 with the old ones.
+- This was played without solving, but the play page solves. On these strategies the new settings are
+  untested with solving. On batch 12 they showed no sign of a large loss with it.
+
+**The weak practice players: the new settings win more in every part.** The players of commit 05a10f9, whose
+habits may still change, against the stack-size strategies without solving. 40 sessions of 300 deals each,
+seed 4101. The numbers are averages over all eight.
+
+| | First 50 hands | First 100 hands | First 300 hands |
+| --- | --- | --- | --- |
+| Baseline | +13.5 ± 20.9 | +13.6 ± 13.1 | +18.3 ± 7.0 |
+| Old settings | +58.8 ± 22.0 | +71.6 ± 15.1 | +99.6 ± 9.4 |
+| New settings | +71.9 ± 24.6 | +86.4 ± 15.2 | +118.3 ± 10.2 |
+| **New over old** | **+13.1 ± 10.0** | **+14.8 ± 8.1** | **+18.7 ± 4.5** |
+
+- Over 300 hands the new settings win more on average from each of the eight, clearly so from five. The
+  most comes from `station` (+65.9 ± 23.6), `chaser` (+31.8 ± 13.7) and `maniac` (+23.4 ± 10.9).
+- `nit`, `one-shot` and `slow-player` show no clear difference.
