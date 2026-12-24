@@ -315,13 +315,60 @@ def test_calls_a_third_raise_with_half_as_many_hands_again_as_it_would_raise():
 
 
 @pytest.mark.parametrize("bet, need", [
-    (150, 0.3 - 0.1), (300, 0.3), (600, 0.3 + 0.1), (1_200, 0.3 + 0.3), (2_400, 0.3 + 0.47)])
+    (150, 0.3 - 0.1), (300, 0.3), (600, 0.3 + 0.1), (1_200, 0.3 + 0.27), (2_400, 0.3 + 0.3),
+    (4_800, 0.3 + 0.3)])
 def test_what_a_bet_of_each_size_takes(bet, need):
-    # The pot is 600. No single bet takes more than two pair.
+    # The pot is 600.
     habits = replace(SOMEONE, calls_with=0.3, fears_size=0.1, bluff_raises=0.0)
     made = feel(cards("9h 3h"), cards("Kc 9d 4s")).made
     assert folding(habits, facing_flop_bet("9h 3h", "Kc 9d 4s", bet)) == pytest.approx(
         1 - chance(made - need))
+
+
+def test_no_single_bet_takes_more_than_two_pair():
+    habits = replace(SOMEONE, calls_with=0.6, fears_size=0.2, bluff_raises=0.0)
+    view = facing_flop_bet("Kh 9h", "Kc 9d 4s", 2_400)
+    assert folding(habits, view) == pytest.approx(1 - chance(0.82 - 0.77))
+
+
+@pytest.mark.parametrize("raised_to, need", [
+    (600, 0.5 - 0.05), (900, 0.5), (1_500, 0.5 + 0.05), (4_800, 0.5 + 0.05)])
+def test_what_a_raise_of_each_size_takes(raised_to, need):
+    # Seat 0 bets 300 into 600. To call a raise to 900 costs half the pot, and to 1,500 the pot.
+    habits = replace(SOMEONE, calls_with=0.3, fears_size=0.1, fears_reraise=0.2, bluff_raises=0.0)
+    board, made = "Kc 9d 4s", feel(cards("9h 3h"), cards("Kc 9d 4s")).made
+    raised = spot("9h 3h", board, [raise_to(300), CALL, Action("check"), raise_to(300),
+                                   raise_to(raised_to)])
+    price = raised.to_call / (raised.pot - raised.to_call)
+    assert price == pytest.approx({600: 0.25, 900: 0.5, 1_500: 1.0, 4_800: 3.75}[raised_to])
+    assert folding(habits, raised) == pytest.approx(1 - chance(made - need))
+
+
+def test_another_raise_scares_no_more_than_the_first():
+    # Seat 0 bets 300, is raised to 900, raises to 2,100, and is raised again to 4,500.
+    habits = replace(SOMEONE, fears_size=0.0, bluff_raises=0.0, calls_with=0.5, fears_reraise=0.1)
+    bets = [raise_to(amount) for amount in (300, 900, 2_100, 4_500)]
+    start = [raise_to(300), CALL, Action("check")]
+    first, second = (spot("Kh 3h", "Kc 9d 4s", [*start, *some]) for some in (bets[:2], bets))
+    assert folding(habits, first) == pytest.approx(folding(habits, second))
+
+
+def test_after_a_call_it_rarely_folds_to_a_raise():
+    def facing(size, hole="Jh 8d"):
+        return spot(hole, "", [CALL, raise_to(size)])
+
+    # It raises the best 20% of hands and calls with the next 40%, and "J8o" is among those.
+    habits = replace(SOMEONE, opens=0.2, limps=0.5, reraises=0.06, defends=AVERAGE.defends)
+    place = favourites(habits.likes_aces, habits.likes_suited)["J8o"]
+    assert 0.3 < place < 0.6
+    assert folding(habits, facing(200)) < 0.02
+    # A raise to 500 keeps this share of the hands that it called with.
+    kept = (180 / 500) ** (1.7 * habits.fears_raises)
+    still = chance(0.2 + 0.4 * kept - place, 0.04) / chance(0.6 - place, 0.04)
+    assert folding(habits, facing(500)) == pytest.approx(1 - max(still, 0.02))
+    assert raising(habits, facing(500)) == pytest.approx(0.02)
+    folds = [folding(replace(habits, defends=share), facing(500)) for share in (0.8, 0.6, 0.4)]
+    assert folds == sorted(folds) and folds[0] < 0.5 * folds[2]
 
 
 def test_a_draw_adds_nothing_to_a_good_pair():
@@ -504,16 +551,21 @@ def test_the_average_person_plays_like_real_ones():
                    if getattr(event, "street", "") == view.street and hasattr(event, "action")]
             if view.street == "preflop" and not now:
                 count("opens", action.kind == "raise")
+            elif now == ["call", "raise"] and view.street == "preflop":
+                count("folds after calling", action == FOLD)
             elif view.street == "preflop" and now == ["raise"]:
                 count("folds to it", action == FOLD)
                 count("reraises", action.kind == "raise")
             elif view.street != "preflop" and now.count("raise") == 1 and view.to_call:
                 count(f"folds on the {view.street}", action == FOLD)
+            elif view.street != "preflop" and now.count("raise") > 1:
+                count("folds to a raise", action == FOLD)
             hand.act(action)
     rates = {what: times / chances for what, (times, chances) in counts.items()}
     assert rates == pytest.approx({
         "opens": 0.56, "folds to it": 0.44, "reraises": 0.14, "folds on the flop": 0.45,
-        "folds on the turn": 0.42, "folds on the river": 0.52}, abs=0.05)
+        "folds on the turn": 0.42, "folds on the river": 0.52, "folds to a raise": 0.39,
+        "folds after calling": 0.33}, abs=0.05)
 
 
 def test_a_session_with_a_person(stub_strategy):
