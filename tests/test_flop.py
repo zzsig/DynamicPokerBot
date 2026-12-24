@@ -254,6 +254,14 @@ def test_more_rounds_leave_less_to_gain():
     assert many.value(0) == pytest.approx(-many.value(1), abs=0.02 * 4000)
 
 
+def test_many_bet_sizes_fit():
+    many = tuple(np.arange(1, 13) / 10)
+    root = build_flop(300, 0, Sizes(many, many, 2), Sizes(many, (), 1, 0.67, 0), ONE_BET)
+    solution = FlopSolution(FLOP, root, some_ranges(), 1, threads=2)
+    assert len(root.moves) == 14 and len(flop._in_order(root)) > 500
+    assert solution.strategy(())[number("AsAd")].sum() == pytest.approx(1)
+
+
 def test_the_strategy_repeats_exactly_with_any_number_of_threads():
     root = build_flop(2000, 0, ONE_BET, ONE_BET, ONE_BET)
     one, three = (FlopSolution(FLOP, root, some_ranges(), 10, threads=threads)

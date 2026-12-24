@@ -247,7 +247,7 @@ class FlopSolution(Solution):
     """The solved strategy for the flop. It is used like `solver.Solution`."""
 
     def __init__(self, board: tuple[str, ...], root: Node, ranges, rounds: int,
-                 turn_cards: int = 7, river_cards: int = 6, river_kinds: int = 6,
+                 turn_cards: int = 8, river_cards: int = 6, river_kinds: int = 6,
                  locks: dict[tuple[int, ...], np.ndarray] | None = None,
                  threads: int | None = None, keep_later: bool = False):
         """`root` comes from `build_flop`, and `ranges` and `locks` are as for `Solution`.
