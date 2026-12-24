@@ -203,8 +203,9 @@ does it by default. `pokerbot/flop.py` describes the method.
   different hands can gain from that.
 - As on the turn, each street is solved on its own terms ("unsafe" solving).
 
-- It makes the bot harder to beat, but once the bot has adapted to a weak player it wins less with it than
-  without ([The default strategies](#the-default-strategies)). So the play page does not do it.
+- It makes the bot harder to beat, but no gain is shown against weak players. Once the bot had adapted to the first,
+  exaggerated version of the weak test players, it won less with it than without
+  ([The default strategies](#the-default-strategies)). So the play page does not do it.
 
 ## How good its flop play is
 
@@ -355,9 +356,14 @@ of the pot on average, and the solved play 0.2 to 0.4%. As in measurement 1, the
 | `slow-player` | +9.8 ± 21.3 | +14.8 ± 17.7 | +5.0 ± 11.1 | +14.8 ± 42.3 | -2.5 ± 34.0 | -17.3 ± 16.1 |
 | **Average** | +26.8 ± 7.6 | +28.8 ± 6.5 | +2.0 ± 3.7 | +86.6 ± 15.5 | +49.9 ± 13.1 | -36.7 ± 8.4 |
 
-Once the bot has adapted, **solving the flop wins clearly less from weak players: 36.7 ± 8.4 less.** Most of
-that comes from the two kinds who call too much, `station` and `chaser`. The bot as it is wins 2.0 ± 3.7
-more, which is not clear.
+Once the bot has adapted, **solving the flop wins clearly less from this first, exaggerated version of the weak
+players: 36.7 ± 8.4 less.** Almost all of that comes from the two kinds who call too much, `station` and `chaser`.
+Over the other six the change is -5.9 ± 6.7, which is not clear. The bot as it is wins 2.0 ± 3.7 more, which is
+not clear either.
+
+These players came from poker guides. Real people fold far more often to very big bets than this `station`
+does, so a loss of this size should not be expected against them. Measurement 7 repeats this with players that
+were fitted to real hands.
 
 The likely reason is the all in. Adapting only moves toward bets that the strategy has, and the stored flop play has
 an all in, which it almost never uses by itself. When nobody has bet yet on the flop, the adapted bot goes all in
@@ -369,5 +375,17 @@ So `--solve flop` is for playing against strong opponents, and the play page kee
 Three things about this measurement. The turn and river cards came from the same deal as the hands that led to the
 flop, which makes cards that the players often hold a little too rare. The reviewer found this, and the numbers above are
 corrected for it by weighing each flop. Without that the changes are 2.1 and -36.6. The adapted bot was looked at with 40
-of its hands on each flop, which adds some luck but no bias. And the weak players are the first version of pull
-request 22, before they were fitted to real hands.
+of its hands on each flop, which adds some luck but no bias. And the reason given above is likely, not proven.
+
+### The same with players fitted to real hands
+
+Plan, written before the run, for the code of commit bf7f82b and the new seed 2074:
+
+7. As measurement 6, with the eight practice players of pull request 22 as they are at commit 381163c, fitted to
+   real hands, and its usual casual player. 162 flops, 18 for each. The turn and river cards are drawn without looking
+   at the hands, so no correction is needed. There is a third bot, "bigger bets": it solves from the
+   flop, but when nobody has bet yet the adapted bot may also bet 1.5 pots, 3 pots or all in there. The main result is
+   the difference between flop and turn solving for the adapted bot, as an average over the eight practice
+   players. The second is the same for the bot with bigger bets. If the 95% range of either is above zero, that way of
+   solving the flop is worth suggesting for the play page. Otherwise the page stays as it is. The casual player is
+   reported apart.
