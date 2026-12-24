@@ -1,27 +1,31 @@
 # DynamicPokerBot
 Creating a Poker Bot that changes play based on others' play. Plays heads-up no Limit Texas Hold'em.
 
-The bot starts from a fixed, near-GTO strategy and shifts its betting to the player it faces. You can
-play against it in your browser. It does not connect to any poker site. The commands for measuring
-it play the fixed strategy unless you add `--adapt`.
+The bot starts from a near-GTO strategy that we trained ourselves, works out the turn and river while
+it plays, and shifts its betting to the player it faces. You can play against it in your browser. It
+does not connect to any poker site. The commands for measuring it play the stored strategy alone unless
+you add `--solve` and `--adapt`.
 
 ## Set up
 
-You need Python 3.11 or newer, about 10 GB of free disk space and 3 GB of free memory.
-Solving the turn and river while playing, exact scoring and training also need a C compiler.
-Everything else works without one.
+You need Python 3.11.4 or newer, about 2 GB of free disk space, 1 GB of free memory and a C compiler.
+Without a compiler you can still play with `--no-solve`, but exact scoring and training do not work.
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[test]"
-python -m pokerbot.baseline
+python -m pokerbot.download
 ```
 
-The `baseline` command downloads the strategy (4.6 GB), checks it and converts it for fast lookups.
-Converting took about a minute on three processor cores. Files go in `data/`; set `POKERBOT_DATA` to
-another folder, for every command, to keep them somewhere else. Afterwards you can delete the three
-`.gz.part` files in `data/release-v0.5.3/`, but keep the card tables next to them.
+The `download` command fetches the strategy (252 MB), checks it and unpacks it to 1 GB. Files go in
+`data/`; set `POKERBOT_DATA` to another folder, for every command, to keep them somewhere else. If you
+already have the file `stack-sizes-v1.tar.xz`, put it in `data/` first, and it is not downloaded again.
+
+The bot used to play a strategy that others published. You only need that one to compare with it, or
+for `--published`: `python -m pokerbot.baseline` downloads 4.6 GB, checks it and converts it, which
+takes about 10 GB of disk space and 3 GB of memory. Afterwards you can delete the three `.gz.part`
+files in `data/release-v0.5.3/`, but keep the card tables next to them.
 
 The tests run on Linux. On Windows, which has not been tried, matches would run on one processor core,
 because Windows lacks a feature that sharing the work needs.
@@ -30,7 +34,7 @@ because Windows lacks a feature that sharing the work needs.
 
 Use Python 3.12. One of the libraries (`eval7`) has no ready-made version for newer Pythons on a Mac.
 8 GB of memory is enough. With [Homebrew](https://brew.sh) installed (or skip the first line if you
-have Git and Python 3.12 from python.org):
+have Git and Python 3.12 from python.org). Git and Homebrew both bring Apple's C compiler along:
 
 ```sh
 brew install python@3.12 git
@@ -39,17 +43,20 @@ cd DynamicPokerBot
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -e .
-python -m pokerbot.baseline
-python -m pokerbot.calibrate --workers 1
 python -m pokerbot.play
 ```
 
-`--workers 1` keeps the third step in one process, because macOS does not reliably support the way
-the others are started. Run the steps in this order, and wait for each to finish before the next.
+Run the steps in this order, and wait for each to finish before the next. The last one downloads the
+strategy the first time.
 
 From then on, open the `DynamicPokerBot` folder in Finder and double-click `Play Poker.command`. A
 Terminal window opens, and then the table in your browser. Keep that window open while you play, and
 close it to stop the bot. If you closed only the browser page, double-click the file again.
+
+To update the bot, run `git pull` in that folder and double-click the file again. It builds what is new
+and fetches a new strategy if there is one. Your saved hands stay. If you set the bot up before it had
+a strategy of its own, `data/strategy-v0.5.3` and `data/release-v0.5.3` are no longer needed, and
+deleting them frees several GB.
 
 The file has to stay in that folder. To start from your desktop, right-click it, choose **Make Alias**
 and move the alias there. If you downloaded the project as a ZIP file instead of with `git clone`,
@@ -62,16 +69,19 @@ that program, or start the bot on another port from the `DynamicPokerBot` folder
 
 If the download stops with a message about certificates, your Python is from python.org and has not
 been given any. Open `Python 3.12` in Applications, double-click `Install Certificates.command`, and
-run `python -m pokerbot.baseline` again.
+start the bot again.
 
 ## Play against it
 
 ```sh
-python -m pokerbot.calibrate   # once, a few minutes at most
 python -m pokerbot.play        # opens the table in your browser
 ```
 
-You and the bot both start every hand with 10,000 chips and take turns on the button. The page shows
+The bot plays before the flop and on the flop from its stored strategy. On the turn and river it works
+out its play for the exact cards, bets and stacks, which takes a few seconds on the turn. With
+`--no-solve` it looks those up as well, and `--published` plays the earlier strategy.
+
+You and the bot both start with 10,000 chips and take turns on the button. The page shows
 your result, how you play compared with the bot's standard strategy, and how far the bot has
 moved its play because of you. After a hand you can look at the bot's cards and at how it changed its play for you.
 
@@ -90,8 +100,8 @@ when a hand is over, because it uses the bot's cards. `pokerbot/luck.py` explain
 ```sh
 python -m pokerbot watch --opponent maniac   # print a few hands
 python -m pokerbot match                     # play every scripted opponent
+python -m pokerbot match --opponent published   # play the strategy that the bot used before
 python -m pokerbot attack                    # measure how much the bot can lose
-python -m pokerbot.calibrate                 # once, before using --adapt
 python -m pokerbot match --adapt             # play every opponent with the adapting bot
 python -m pokerbot attack --adapt            # try to mislead the adapting bot, then attack it
 python -m pokerbot attack --stack 20         # the same with 20 big blinds each
@@ -99,15 +109,19 @@ python -m pokerbot.games                     # play whole games until one player
 python -m pytest                             # run the tests
 ```
 
-To use a strategy you trained yourself with
-[slumbot2019](https://github.com/ericgjackson/slumbot2019) instead of the published one, prepare its
-folder once and add `--trained` to any of these commands except `pytest`. `pokerbot/trained.py`
-says which files the folder needs. This project does not include such a strategy yet.
+To use another strategy that you trained with
+[slumbot2019](https://github.com/ericgjackson/slumbot2019), prepare its folder once and add
+`--trained` to any of these commands except `pytest`. `pokerbot/trained.py` says which files the
+folder needs, and `pokerbot/download.py` how to make it the one the bot plays by default. Before you use
+`--adapt` with it, or with `--published`, run `python -m pokerbot.calibrate` once with the same option.
 
 ```sh
 python -m pokerbot.trained FOLDER
 python -m pokerbot match --trained FOLDER
 ```
+
+That strategy is for 100 big blinds, and the bot fits it to smaller stacks. Strategies trained for several
+stack sizes do better: `pokerbot/depths.py` says how to put them in one folder.
 
 A trained strategy can also be scored without playing hands, which is far quicker and leaves out the
 luck of the cards. The first line below gives what it wins against another one with the same bet
@@ -143,10 +157,10 @@ has them all. You choose what each player starts with, up to 200 big blinds toge
 hand at 100 big blinds or less, because only as many chips as the shorter stack can be lost in a hand,
 and the bot has no strategy for more than 100.
 
-The strategy was made for exactly 100 big blinds each. With less at stake the bot goes all in or folds
-when stacks are very short, and otherwise fits its usual play to the smaller stack. That is a stopgap:
-`MEASUREMENTS.md` says how good it is. The commands for measuring the bot start every hand with 100 big
-blinds unless you add `--stack`.
+The bot has a strategy for each of eleven stack sizes from 3 to 100 big blinds, and plays every hand with
+the one that fits its stack best. With 4 big blinds or less it goes all in or folds before the flop.
+Solving on the turn and river uses the real stack. The commands for measuring the bot start every hand
+with 100 big blinds unless you add `--stack`.
 
 ## How it works
 
@@ -159,8 +173,10 @@ blinds unless you add `--stack`.
 | `pokerbot/stacks.py` | Lets the strategy play stacks below 100 big blinds. |
 | `pokerbot/pushfold.py`, `allin.npy` | Solves all in or fold for very short stacks. |
 | `pokerbot/games.py` | Plays whole games, in which chips carry over. |
-| `pokerbot/baseline.py` | Downloads and converts the published strategy. |
-| `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
+| `pokerbot/download.py` | Downloads the strategy that the bot plays by default. |
+| `pokerbot/trained.py` | Plays a strategy we trained ourselves, such as that one. |
+| `pokerbot/baseline.py` | Downloads and converts the published strategy, for `--published`. |
+| `pokerbot/depths.py` | Plays strategies trained for several stack sizes, each hand with the nearest size. |
 | `pokerbot/exact.py`, `_exact.c` | Scores a trained strategy over all starting hands at once, without playing. |
 | `pokerbot/train.py`, `_train.c` | Trains such a strategy, with slumbot2019's rules and files. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
@@ -171,8 +187,11 @@ blinds unless you add `--stack`.
 | `Play Poker.command` | Starts that table with a double-click on a Mac. |
 | `pokerbot/attack.py` | An attacker that knows the strategy, to measure how much the bot can lose. |
 
-The strategy has a row for 97 million situations, but not for all of them. When a row is missing or
-was never learned, the bot tries these in order:
+A bet size that our strategy was not trained on is read as a mix of the two nearest ones
+(`pokerbot/trained.py`).
+
+The published strategy, which `--published` plays, has a row for 97 million situations, but not for all
+of them. When a row is missing or was never learned, the bot tries these in order:
 
 1. If the opponent used a bet size the strategy does not know, use the row for the most similar size.
 2. Use the row for the most similar hand strength with the same betting.
@@ -181,20 +200,20 @@ was never learned, the bot tries these in order:
 
 `--gaps uniform` switches 2 and 3 off and plays such situations at random, as the original does.
 
-The strategy raises too freely over bets where it was trained only a little, which is nearly every
-bet it faces on the turn and river. Two repairs were tried and removed, because neither passed its
-test. `ADAPTIVE.md` explains the adapting bot. `WEAK-PLAYERS.md` explains the main
-score: what the bot wins from weak players in the first 50, 100 and 300 hands.
+The published strategy raises too freely over bets where it was trained only a little, which is nearly
+every bet it faces on the turn and river. Two repairs were tried and removed, because neither passed its
+test. `ADAPTIVE.md` explains the adapting bot. `WEAK-PLAYERS.md` explains the main score: what the bot
+wins from weak players in the first 50, 100 and 300 hands.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
 
 ## Solving while playing
 
-`--solve` makes the bot work out the turn and river during the hand, with the real board, pot and
-bets, instead of looking them up. It still uses the stored strategy before the turn. It is off by
-default because it takes seconds per hand, and the page for playing does not use it yet. It works
-with `match`, `attack` and `watch`, and together with `--trained`, but not with `--stack`, because it
-takes both players to have 100 big blinds:
+The bot works out the turn and river during the hand, with the real board, pot, bets and stacks,
+instead of looking them up. It still uses the stored strategy before the turn. The page for playing
+does this by default. The commands for measuring only do it with `--solve`, because it takes seconds
+per hand and they play thousands. It works with `match`, `attack`, `watch` and `pokerbot.games`, with
+any strategy and any `--stack`:
 
 ```sh
 python -m pokerbot watch --solve --opponent maniac
@@ -216,7 +235,10 @@ full strategy are skipped until it is there, and `pytest -rs` lists what was ski
 
 This project has the MIT licence, in `LICENSE`.
 
-The strategy is release v0.5.3 of
+Our own strategy was trained with [slumbot2019](https://github.com/ericgjackson/slumbot2019) by Eric
+Jackson, which has the MIT licence. Nothing from it is copied into this repository.
+
+The published strategy is release v0.5.3 of
 [CFR-NLHE-6max](https://github.com/dberweger2017/deepcfr-texas-no-limit-holdem-6-players) by Davide
 Berweger Gaillard. Its code is MIT licensed. Nothing from it is copied into this repository. Its
 poker engine, `pokers`, has no confirmed licence, so this project does not install or use it.

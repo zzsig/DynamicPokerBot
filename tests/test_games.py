@@ -7,6 +7,7 @@ from conftest import StubStrategy
 from pokerbot import cli, games
 from pokerbot.games import Game, depths, play_game, play_session, summarize
 from pokerbot.opponents import AllInBot, GtoBot, StyleBot
+from pokerbot.search import SearchStrategy, Settings
 from pokerbot.table import CHECK, FOLD, STACK
 from test_opponent_model import make_prior
 
@@ -102,7 +103,8 @@ def test_depths_add_up():
 
 @pytest.fixture
 def run(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "GtoStrategy", lambda **options: StubStrategy())
+    monkeypatch.setattr(cli, "TrainedStrategy", lambda folder: StubStrategy())
+    monkeypatch.setattr(cli.download, "is_ready", lambda: True)
     monkeypatch.setattr(games, "load_prior", lambda strategy, path: make_prior())
     monkeypatch.setattr(games, "warm_up", lambda: None)
 
@@ -124,6 +126,21 @@ def test_the_command(run, tmp_path, options):
     assert saved["stacks"] == [5, 15] and saved["adapt"] == bool(options)
     shares = saved["opponents"]["maniac"]["share_by_game"]
     assert len(shares) == 3 and len(shares[0]) == (2 if options else 1)
+
+
+def test_whole_games_can_be_played_with_solving(run, monkeypatch, tmp_path):
+    quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
+    made = []
+    monkeypatch.setattr(cli, "SearchStrategy",
+                        lambda base: made.append(SearchStrategy(base, quick)) or made[0])
+    labels = []
+    monkeypatch.setattr(games, "load_prior",
+                        lambda strategy, label: labels.append(label) or make_prior())
+    file = tmp_path / "games.json"
+    run("--opponent", "always-calls", "--stacks", "60", "40", "--sessions", "2", "--solve",
+        "--adapt", "--save", str(file))
+    assert json.loads(file.read_text())["solve"] and made[0]._solutions._items
+    assert labels == [f"trained-{cli.download.NAME}"]  # the habits of the stored strategy
 
 
 @pytest.mark.parametrize("options", [["--stacks", "101", "100"], ["--stacks", "0", "5"],

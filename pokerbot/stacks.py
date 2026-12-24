@@ -69,8 +69,8 @@ class AnyStack:
             raise ValueError(f"No strategy for stacks above {STACK} chips")
         if view.stack == STACK:
             return self.base.spot(view)
-        if stay := self._all_in_or_fold(view):
-            return PushFoldSpot(view, (FOLD, stay))
+        if spot := self.push_fold_spot(view):
+            return spot
         full = self.base.spot(at_full_stack(view))
         fitted = [self._fit(view, action) for action in full.actions]
         actions = tuple(dict.fromkeys(fitted))
@@ -92,6 +92,11 @@ class AnyStack:
                 row[place] += probability
             return Decision(spot.actions, tuple(row), full.source)
         return self.base.decide_for(spot, group)
+
+    def push_fold_spot(self, view: View) -> PushFoldSpot | None:
+        """The solved decision, where all in and folding are the only choices."""
+        stay = self._all_in_or_fold(view)
+        return PushFoldSpot(view, (FOLD, stay)) if stay else None
 
     def _all_in_or_fold(self, view: View) -> Action | None:
         """How to put everything in, where the only other choice is to fold."""
