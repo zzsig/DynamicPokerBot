@@ -26,7 +26,7 @@ import numpy as np
 
 from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
 from pokerbot.cards import COMBOS
-from pokerbot.player_types import LEAKS, SAMPLES, SPOTS, STEPS, TYPES, player_types, spot_of
+from pokerbot.player_types import LEAKS, SAMPLES, SPOTS, STEPS, TYPES, player_types, size_step, spot_of
 from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price
 from pokerbot.table import STACK, BoardDealt
 
@@ -430,7 +430,8 @@ class TypeModel(Beliefs):
         self.settings = settings
         self.types = player_types(prior)
         near = settings.near_baseline
-        self._start = np.log([*[(1 - near) / len(TYPES)] * len(TYPES), near])
+        common = np.array(list(TYPES.values()))
+        self._start = np.log([*(1 - near) * common / common.sum(), near])
         self._logs = self._start.copy()  # log weights of the types, the baseline's last
         # Log weights of the habits in each spot, one row for each type.
         self._habits = {spot: np.zeros((len(TYPES), SAMPLES)) for spot in SPOTS}
@@ -486,7 +487,7 @@ class TypeModel(Beliefs):
 
     def _expected(self, situation, cost):
         """What each type does by step of strength, and how often the baseline type acts each way."""
-        key = situation, round(20 * cost)
+        key = situation, size_step(cost)
         if key not in self._cache:
             spot = spot_of(situation)
             habits = np.array([_softmax(row) for row in self._habits[spot]])

@@ -509,7 +509,8 @@ def test_the_read_names_the_type_you_look_like(game):
         game.next_hand(game.number)
         play_on(game, Random(1), (0, 1, 0))
     read, likely = game.state()["read"], game.bot.model.models["types"].likely()
-    assert read["type"] == "calls too much" and read["type_chance"] == likely["calls too much"]
+    name = "calls nearly everything before the flop"
+    assert read["type"] == name and read["type_chance"] == likely[name] > 0.3
 
 
 def test_habits_are_counted_from_your_actions_only(game):

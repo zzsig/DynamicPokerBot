@@ -1,16 +1,19 @@
-"""Common types of weak player, so that the bot can recognize one within a few hands.
+"""Common types of player, so that the bot can recognize one within a few hands.
 
-A type says how such players tend to act in each kind of spot: how good a hand they need to go on or to
-raise, and how often they bluff. Each type covers a range of players, so it stands for `SAMPLES`
-different sets of habits in every spot. One further type plays the baseline, perhaps with a leak.
+A type says how often such players bet, raise, call and fold in each kind of spot. Each type covers a
+range of players, so it stands for `SAMPLES` different sets of habits in every spot. One further type
+plays the baseline, perhaps with a leak.
 
 `opponent_model.TypeModel` learns which type an opponent is and, within it, which habits they have.
 
-The ranges come from what is generally known about weak players. They were not fitted to the test
-opponents in `opponents`, `practice` or `weak`.
+The types come from counts of real people: 3,228 who each played 100 to 499 two-player no-limit hands
+for up to $1 and $2 in 2009, 706,051 hands in all. They are the eight groups that explain those counts
+best. Source: Juho Kim, A Dataset of Poker Hand Histories, doi 10.5281/zenodo.24632964, CC BY 4.0. No
+test opponent of `opponents`, `practice` or `weak` was used.
 """
 
 from functools import lru_cache
+from statistics import NormalDist
 
 import numpy as np
 
@@ -25,51 +28,66 @@ BET, BET_AGAIN = "bet", "bet again"  # facing a bet, or a raise, after it
 SPOTS = (BLIND, LIMPED, RAISED, RERAISED, LEADS, KEEPS_ON, STABS, BET, BET_AGAIN)
 FREE = (LIMPED, LEADS, KEEPS_ON, STABS)
 
-# For each spot: the lowest and highest hand needed to go on (only when facing a bet), the same to
-# bet or raise, and the lowest and highest chance of raising with any other hand. Hands are given by
-# strength, the share of possible hands that they beat. Over 1 means never.
+# Each type and how many in 100 people are of it.
 TYPES = {
-    "calls too much": {
-        BLIND: ((0, 0.3), (0.8, 1.05), (0, 0.05)), LIMPED: ((0.85, 1.05), (0, 0.03)),
-        RAISED: ((0, 0.35), (0.92, 1.05), (0, 0.02)), RERAISED: ((0.2, 0.75), (0.95, 1.05), (0, 0.02)),
-        LEADS: ((0.7, 1), (0, 0.4)), KEEPS_ON: ((0.75, 1), (0, 0.15)), STABS: ((0.75, 1), (0, 0.12)),
-        BET: ((0.05, 0.4), (0.88, 1.05), (0, 0.03)), BET_AGAIN: ((0.3, 0.75), (0.93, 1.05), (0, 0.02))},
-    "folds too much": {
-        BLIND: ((0.3, 0.75), (0.65, 0.95), (0, 0.03)), LIMPED: ((0.8, 1.05), (0, 0.03)),
-        RAISED: ((0.5, 0.85), (0.93, 1.02), (0, 0.02)), RERAISED: ((0.8, 0.99), (0.96, 1.02), (0, 0.01)),
-        LEADS: ((0.65, 0.95), (0.1, 0.6)), KEEPS_ON: ((0.7, 0.97), (0, 0.2)), STABS: ((0.7, 0.97), (0, 0.1)),
-        BET: ((0.45, 0.75), (0.92, 1.02), (0, 0.02)), BET_AGAIN: ((0.75, 0.97), (0.95, 1.02), (0, 0.01))},
-    "plays many hands, then gives up": {
-        BLIND: ((0, 0.35), (0.5, 0.97), (0, 0.08)), LIMPED: ((0.75, 1.05), (0, 0.05)),
-        RAISED: ((0.1, 0.45), (0.9, 1.03), (0, 0.04)), RERAISED: ((0.5, 0.9), (0.95, 1.03), (0, 0.02)),
-        LEADS: ((0.6, 0.95), (0.1, 0.6)), KEEPS_ON: ((0.65, 0.97), (0, 0.2)), STABS: ((0.65, 0.97), (0, 0.15)),
-        BET: ((0.45, 0.75), (0.88, 1.02), (0, 0.05)), BET_AGAIN: ((0.7, 0.96), (0.93, 1.02), (0, 0.03))},
-    "bets once, then gives up": {
-        BLIND: ((0, 0.4), (0.2, 0.65), (0, 0.15)), LIMPED: ((0.5, 0.95), (0, 0.15)),
-        RAISED: ((0.2, 0.55), (0.8, 0.98), (0, 0.08)), RERAISED: ((0.55, 0.92), (0.93, 1.02), (0, 0.04)),
-        LEADS: ((0.45, 0.85), (0.6, 0.98)), KEEPS_ON: ((0.6, 0.95), (0, 0.25)), STABS: ((0.6, 0.92), (0.1, 0.45)),
-        BET: ((0.35, 0.65), (0.85, 1.02), (0, 0.08)), BET_AGAIN: ((0.65, 0.95), (0.93, 1.02), (0, 0.04))},
-    "bets and bluffs too much": {
-        BLIND: ((0, 0.3), (0.1, 0.55), (0, 0.5)), LIMPED: ((0.3, 0.8), (0.05, 0.5)),
-        RAISED: ((0.05, 0.45), (0.6, 0.93), (0.02, 0.2)), RERAISED: ((0.2, 0.75), (0.8, 0.98), (0, 0.12)),
-        LEADS: ((0.35, 0.75), (0.5, 0.95)), KEEPS_ON: ((0.4, 0.78), (0.3, 0.85)), STABS: ((0.4, 0.78), (0.2, 0.7)),
-        BET: ((0.15, 0.55), (0.65, 0.95), (0.04, 0.3)), BET_AGAIN: ((0.4, 0.8), (0.75, 0.98), (0.02, 0.2))},
-    "plays few hands, but bets them": {
-        BLIND: ((0.2, 0.55), (0.3, 0.7), (0, 0.1)), LIMPED: ((0.6, 0.92), (0, 0.12)),
-        RAISED: ((0.35, 0.7), (0.85, 0.98), (0, 0.06)), RERAISED: ((0.7, 0.95), (0.93, 1.01), (0, 0.04)),
-        LEADS: ((0.5, 0.85), (0.4, 0.85)), KEEPS_ON: ((0.55, 0.88), (0.15, 0.5)), STABS: ((0.55, 0.88), (0.1, 0.35)),
-        BET: ((0.35, 0.6), (0.82, 0.98), (0, 0.1)), BET_AGAIN: ((0.6, 0.92), (0.9, 1.01), (0, 0.05))},
-    "is hard to place": {
-        spot: ((0.3, 1.05), (0, 0.9)) if spot in FREE else ((0, 0.95), (0.3, 1.05), (0, 0.6))
-        for spot in SPOTS},
+    "raises often, but folds to raises": 20,
+    "folds too much": 18,
+    "raises often and rarely folds": 15,
+    "checks and calls, but rarely raises": 15,
+    "only calls at first, then bets": 15,
+    "calls too much": 8,
+    "calls nearly everything before the flop": 6,
+    "raises nearly every hand": 2,
 }
-ODD_ONE = "is hard to place"
+# How often people of each type, in the order above, do something when they can, in %. The first
+# column is how much people of one type differ, as a standard deviation in log odds.
+RAISES = {
+    (BLIND, "preflop"): (0.67, 70, 64, 67, 35, 47, 47, 12, 98),
+    (LIMPED, "preflop"): (0.60, 27, 22, 33, 21, 34, 38, 19, 35),
+    (RAISED, "preflop"): (0.55, 16, 12, 16, 7, 13, 16, 6, 21),
+    (RERAISED, "preflop"): (0.61, 7, 7, 7, 7, 7, 7, 7, 7),
+    (LEADS, "flop"): (0.64, 71, 62, 59, 52, 69, 57, 74, 72),
+    (KEEPS_ON, "turn"): (0.39, 48, 41, 45, 43, 62, 49, 73, 45),
+    (KEEPS_ON, "river"): (0.40, 43, 36, 45, 45, 58, 49, 69, 40),
+    (STABS, "flop"): (0.73, 10, 13, 8, 18, 30, 19, 28, 14),
+    (STABS, "turn"): (0.48, 31, 24, 25, 21, 38, 20, 27, 31),
+    (STABS, "river"): (0.51, 27, 22, 30, 29, 44, 30, 42, 28),
+    (BET, "flop"): (0.47, 20, 11, 15, 8, 15, 10, 8, 18),
+    (BET, "turn"): (0.45, 13, 7, 11, 6, 12, 8, 7, 11),
+    (BET, "river"): (0.40, 8, 5, 10, 9, 10, 9, 13, 8),
+    (BET_AGAIN, "flop"): (0.45, 12, 12, 12, 12, 12, 12, 12, 12),
+}
+FOLDS = {
+    (BLIND, "preflop"): (1.39, 100, 97, 96, 47, 50, 37, 18, 88),  # if they do not raise
+    (RAISED, "preflop"): (0.48, 57, 56, 40, 43, 38, 22, 29, 46),
+    (RERAISED, "preflop"): (0.71, 51, 48, 27, 37, 36, 13, 16, 55),
+    (BET, "flop"): (0.31, 42, 56, 40, 48, 44, 41, 41, 43),
+    (BET, "turn"): (0.31, 43, 54, 38, 44, 41, 36, 34, 49),
+    (BET, "river"): (0.31, 52, 60, 48, 53, 53, 51, 48, 55),
+    (BET_AGAIN, "flop"): (0.42, 42, 39, 35, 36, 41, 33, 39, 44),
+}
 SAMPLES = 120  # sets of habits for each type in each spot
-ODD_SHARE = 0.15  # the share of them that may lie anywhere, for players with one untypical habit
+ODD_SHARE = 0.15  # the share of them that differ `ODD_TIMES` as much, for one untypical habit
+ODD_TIMES = 3
 STEPS = 40  # strengths, from 0 to 1, are rounded to this many steps
 _MIDDLE = (np.arange(STEPS) + 0.5) / STEPS
-USUAL_PRICE = {BLIND: 0.25, RAISED: 0.33, RERAISED: 0.36, BET: 0.25, BET_AGAIN: 0.33}
+# People hold better hands than any two cards in some spots. A share of `x ** HELD` of theirs is weaker
+# than strength `x`.
+HELD = {BLIND: 1.0, LIMPED: 1.0, RAISED: 1.0, RERAISED: 1.4, LEADS: 1.4, KEEPS_ON: 1.6, STABS: 1.1,
+        BET: 1.1, BET_AGAIN: 1.6}
+# How people of all types react to the size of a bet or raise. Sizes are on a scale where 0 stands for the
+# price of a bet of the pot, and 1 more for twice the price. For each spot: the size that `RAISES` and
+# `FOLDS` hold for, how much the log odds of folding grow with each step, and the size from which they
+# hardly grow any more.
+SIZES = {RAISED: (-0.2, 0.45, 2.5), RERAISED: (-0.1, 1.0, 2.3), BET: (-0.8, 0.7, 1.5),
+         BET_AGAIN: (-1.1, 0.55, 0.3)}
+RAISES_FALL = 0.5  # how much the log odds of raising fall with each step
+# Someone who only called before the flop folds less and raises less when that is raised (in log odds).
+LIMPER_FOLDS, LIMPER_RAISES = -0.7, -1.2
 RARELY = 0.004  # nobody is certain to take or avoid a legal action
+# The highest share of bets and raises that are bluffs.
+MOST_BLUFFS = {BLIND: 0.3, LIMPED: 0.4, RAISED: 0.3, RERAISED: 0.3, LEADS: 0.8, KEEPS_ON: 0.7,
+               STABS: 0.8, BET: 0.4, BET_AGAIN: 0.3}
 LEAKS = 60  # sets of habits in each spot for players near the baseline
 
 
@@ -84,6 +102,14 @@ def spot_of(situation: str) -> str:
     return BET_AGAIN if rest.startswith("raised") else BET
 
 
+def size_step(cost: float) -> float:
+    """The size of the bet that makes calling cost `cost`, on the scale of `SIZES`, in quarter steps."""
+    if cost <= 0:
+        return 0.0
+    pots = cost / max(1 - 2 * cost, 1e-9)
+    return round(4 * min(max(np.log2(pots), -3.0), 2.5)) / 4
+
+
 class PlayerTypes:
     """The habits that each type may have. They never change, so all opponents share them."""
 
@@ -91,29 +117,22 @@ class PlayerTypes:
         self.prior = prior
         self.names = [*TYPES, NEAR_BASELINE]
         rng = np.random.default_rng(1)
-        odd = round(ODD_SHARE * SAMPLES)
+        grid = (np.arange(SAMPLES) + 0.5) / SAMPLES
+        normal = np.array([NormalDist().inv_cdf(share) for share in grid])
+        odd = np.where(np.arange(SAMPLES) < round(ODD_SHARE * SAMPLES), ODD_TIMES, 1)
 
-        def spread(low, high, count):
-            """Even steps in a random order, so that few samples cover the whole range."""
-            return low + (rng.permutation(count) + rng.random(count)) / count * (high - low)
+        def mixed(steps):
+            """Even steps in a random order for each type, so that few samples cover the range."""
+            return np.stack([rng.permutation(steps) for _ in TYPES])
 
-        def anyone(low, high):  # habits that say little about the type
-            return np.stack([spread(low, high, SAMPLES) for _ in TYPES])[:, :, None]
-
-        self._habits = {}
-        for spot in SPOTS:
-            limits = [np.stack([np.concatenate([spread(*own, SAMPLES - odd), spread(*wide, odd)])
-                                for own, wide in zip(ranges, TYPES[ODD_ONE][spot])])
-                      for ranges in (TYPES[name][spot] for name in TYPES)]
-            *go_on, raises, bluffs = np.stack(limits, axis=1)[..., None]
-            self._habits[spot] = {
-                "goes on": go_on[0] if go_on else None, "raises": raises, "bluffs": bluffs,
-                "dearer": anyone(0, 1),  # how much more they need for each step in price
-                "fades": anyone(-0.03, 0.08),  # and on the turn, and again on the river
-                "random": anyone(0, 0.25),  # how often folding or calling ignores the cards
-                "blur": anyone(0.015, 0.1),  # how blurred the limits are
-                "keen": anyone(0.5, 1),  # the chance of raising with a good enough hand
-            }
+        self._habits = {spot: {
+            "folds": mixed(normal) * odd, "raises": mixed(normal) * odd,  # against their type
+            "bluffs": mixed(grid * MOST_BLUFFS[spot]),  # the share of raises with worse hands
+            "scared": mixed(0.5 + grid),  # how much of that reaction to the size they show
+            "random": mixed(0.2 * grid)[:, :, None],  # how often folding ignores the cards
+            "blur": mixed(0.02 + 0.1 * grid)[:, :, None],  # how blurred the limits are
+            "keen": mixed(0.6 + 0.4 * grid),  # the chance of raising with a good enough hand
+        } for spot in SPOTS}
         # Leaks are factors on how often they fold and raise, compared with calling. In every spot
         # half of the samples have none.
         leaks = np.exp(rng.normal(0, 0.8, (len(SPOTS), LEAKS, 2)))
@@ -129,27 +148,47 @@ class PlayerTypes:
 
         `cost` is the price of calling, as in `public.price`. The baseline type is left out.
         """
-        key = situation, round(20 * cost) / 20
+        key = situation, size_step(cost)
         if key not in self._tables:
             self._tables[key] = self._rules(*key)
         return self._tables[key]
 
-    def _rules(self, situation, cost):
-        spot, street = spot_of(situation), STREETS.index(situation.split()[0])
+    def _rules(self, situation, size):
+        spot, street = spot_of(situation), situation.split()[0]
+        if spot == BET_AGAIN:
+            street = "flop"  # too rare to count for each street
         habits = self._habits[spot]
+        place = _MIDDLE ** HELD[spot]  # among the hands that people hold here
 
         def above(limit):
-            return 1 / (1 + np.exp(np.clip((limit - _MIDDLE) / habits["blur"], -50, 50)))
+            return 1 / (1 + np.exp(np.clip((limit[:, :, None] - place) / habits["blur"], -50, 50)))
 
+        def how_often(table, habit, more):
+            spread, *usual = table[spot, street]
+            usual = np.clip(np.array(usual) / 100, 0.005, 0.995)[:, None]
+            return 1 / (1 + (1 / usual - 1) * np.exp(-spread * habits[habit] - more))
+
+        dearer = scared = 0.0
+        if spot in SIZES:
+            usual, scared, most = SIZES[spot]
+            dearer, scared = size - usual, scared * habits["scared"] * (min(size, most) - usual)
+        limped = "limped" in situation
         up = np.zeros((len(TYPES), SAMPLES, STEPS))
+        raises = how_often(RAISES, "raises", LIMPER_RAISES * limped - RAISES_FALL * dearer)
         if "all-in" not in situation:
-            strong = above(habits["raises"])
-            up = np.clip(strong * habits["keen"] + (1 - strong) * habits["bluffs"],
+            good = np.minimum(raises * (1 - habits["bluffs"]) / habits["keen"], 0.98)
+            bluffs = np.minimum(raises * habits["bluffs"] / (1 - good), 0.98)[:, :, None]
+            strong = above(1 - good)
+            up = np.clip(strong * habits["keen"][:, :, None] + (1 - strong) * bluffs,
                          RARELY, 1 - RARELY)
         fold = np.zeros_like(up)
         if spot not in FREE:
-            needed = (habits["goes on"] + habits["dearer"] * (cost - USUAL_PRICE[spot])
-                      + habits["fades"] * max(0, street - 1))
+            folds = how_often(FOLDS, "folds", LIMPER_FOLDS * limped + scared)
+            if spot == BLIND:
+                folds = folds * (1 - raises)
+            # Hands that would fold are sometimes raised as a bluff instead.
+            random = habits["random"][:, :, 0]
+            needed = np.clip((folds / (1 - up[:, :, 0]) - random / 2) / (1 - random), 0, 1)
             folding = habits["random"] / 2 + (1 - habits["random"]) * (1 - above(needed))
             fold = np.clip(folding, RARELY, 1 - RARELY) * (1 - up)
         table = np.empty((3, *up.shape), dtype=np.float32)
