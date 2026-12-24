@@ -8,7 +8,8 @@ it play the fixed strategy unless you add `--adapt`.
 ## Set up
 
 You need Python 3.11 or newer, about 10 GB of free disk space and 3 GB of free memory.
-Exact scoring and training also need a C compiler. Everything else works without one.
+Solving the turn and river while playing, exact scoring and training also need a C compiler.
+Everything else works without one.
 
 ```sh
 python -m venv .venv
@@ -115,7 +116,8 @@ python -m pokerbot.exact FOLDER --against OTHER_FOLDER
 python -m pokerbot.exact FOLDER --worst-case turn
 ```
 
-This cannot score the adapting bot, because its play changes, or a player with other bet sizes.
+This cannot score the adapting bot or `--solve`, because they do not play a stored strategy, or a
+player with other bet sizes.
 
 You can also train here instead of with slumbot2019's own `run_tcfr`. It follows the same rules, uses
 the same files and is several times faster. The folder needs the betting tree and the card groups up to
@@ -141,6 +143,8 @@ Two players, blinds of 50 and 100, no ante and no rake. Both start every hand wi
 | --- | --- |
 | `pokerbot/table.py` | Runs a hand and enforces the rules. Bots only see a `View` of it. |
 | `pokerbot/strategy.py` | Turns a `View` into a probability for each action. |
+| `pokerbot/search.py` | Works out the turn and river while playing, on top of a stored strategy. |
+| `pokerbot/solver.py`, `_solver.c` | Finds a near-equilibrium strategy for one exact turn or river. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
 | `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
 | `pokerbot/exact.py`, `_exact.c` | Scores a trained strategy over all starting hands at once, without playing. |
@@ -168,6 +172,23 @@ bet it faces on the turn and river. Two repairs were tried and removed, because 
 test. `ADAPTIVE.md` explains the adapting bot.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
+
+## Solving while playing
+
+`--solve` makes the bot work out the turn and river during the hand, with the real board, pot and
+bets, instead of looking them up. It still uses the stored strategy before the turn. It is off by
+default because it takes seconds per hand, and the page for playing does not use it yet. It works
+with `match`, `attack` and `watch`, and together with `--trained`:
+
+```sh
+python -m pokerbot watch --solve --opponent maniac
+```
+
+On a Mac, add `--workers 1` to `match` and `attack`, because macOS does not start the workers reliably.
+
+Its C part is built by `pip install`. If there was no compiler then, install one (on a Mac,
+`xcode-select --install`) and run `pip install -e .` again. [SOLVING.md](SOLVING.md) has the limits
+and the measurements.
 
 ## Tests
 

@@ -491,7 +491,7 @@ def start(monkeypatch, stub_strategy, tmp_path):
     opened = []
     monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
     monkeypatch.setattr(play, "GtoStrategy", lambda: stub_strategy)
-    monkeypatch.setattr(play, "load_prior", lambda strategy, path: make_prior())
+    monkeypatch.setattr(play, "load_prior", lambda strategy: make_prior())
     monkeypatch.setattr(play, "warm_up", lambda: None)
     monkeypatch.setattr(play.webbrowser, "open", opened.append)
 

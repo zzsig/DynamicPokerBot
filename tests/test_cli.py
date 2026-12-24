@@ -10,6 +10,7 @@ from pokerbot import baseline, calibrate
 from pokerbot import cli as shared
 from pokerbot.match import Result
 from pokerbot.mislead import HABITS
+from pokerbot.search import SearchStrategy, Settings
 
 
 options = []
@@ -126,6 +127,18 @@ def test_attack_says_who_won(run, monkeypatch, rate, words):
     assert words in run("attack", "--hands", "4")
 
 
+def test_solve_option(run, tmp_path, monkeypatch):
+    quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
+    monkeypatch.setattr(shared, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+    common = ["match", "--hands", "4", "--opponent", "always-calls", "--workers", "1",
+              "--save", str(tmp_path)]
+    assert "solved" not in run(*common)
+    assert "river: solved 100.0%" in run(*common, "--solve")
+    names = {file.stem: json.loads(file.read_text())["solve"] for file in tmp_path.iterdir()}
+    assert names == {"match-always-calls-nearest-seed-1": False,
+                     "match-always-calls-nearest-solve-seed-1": True}
+
+
 def test_attack(run):
     assert "over 4 hands" in run("attack", "--hands", "4", "--workers", "1")
 
@@ -169,6 +182,15 @@ def test_match_with_the_adapting_bot(run, habits, tmp_path):
     rows = saved["chips_per_hand_by_session"]
     assert len(rows) == 3 and sum(rows) / 3 == pytest.approx(saved["big_blinds_per_100"])
     assert saved["adapt"] and saved["session"] == 20 and saved["sources"]["preflop exact"] > 60
+
+
+def test_adapting_on_solving_uses_the_stored_habits(run, habits, monkeypatch, tmp_path):
+    quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
+    monkeypatch.setattr(shared, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+    output = run("match", "--adapt", "--solve", "--opponent", "always-calls", "--session", "4",
+                 "--hands", "16", "--workers", "1", "--save", str(tmp_path / "new"))
+    assert "river: solved 100.0%" in output
+    assert (tmp_path / "new" / "match-always-calls-nearest-solve-adapt-seed-1.json").exists()
 
 
 def test_the_adapting_match_learns_and_starts_fresh_in_each_session(run, habits, monkeypatch):

@@ -21,7 +21,7 @@ import numpy as np
 from pokerbot import baseline
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, prior_path
+from pokerbot.calibrate import load_prior
 from pokerbot.cards import hand_value
 from pokerbot.luck import board_luck
 from pokerbot.match import summarize
@@ -408,7 +408,7 @@ def main():
     print("Loading the bot...", flush=True)
     try:
         strategy = GtoStrategy()
-        prior = load_prior(strategy, prior_path())
+        prior = load_prior(strategy)
         warm_up()
         game = Game(strategy, prior, baseline.data_dir() / "play" / "hands.jsonl")
     except (FileNotFoundError, ValueError) as error:

@@ -8,6 +8,7 @@ from pokerbot.attack import Attacker
 from pokerbot.mislead import HABITS, Attack, KnownBot
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import LeakyBot
+from pokerbot.search import SearchStrategy, Settings
 from pokerbot.table import CALL, CHECK, FOLD, Hand
 from test_adaptive import play_against
 from test_opponent_model import Fixed, make_prior
@@ -138,3 +139,13 @@ def test_options_reach_the_attacker(stub_strategy, monkeypatch):
     monkeypatch.setattr(mislead, "Attacker", lambda *args: made.append(args) or GtoBot(stub_strategy))
     attack(stub_strategy, "none", deals=1, first_street="turn", unknown_sizes=True).session(False, 0)
     assert made == [(stub_strategy, "turn", True)] * 2
+
+
+def test_the_false_habit_is_played_without_solving(stub_strategy, monkeypatch):
+    planted = []
+    monkeypatch.setattr(mislead, "LeakyBot",
+                        lambda strategy, *habit: planted.append(strategy) or GtoBot(stub_strategy))
+    quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
+    plan = Attack(SearchStrategy(stub_strategy, quick), make_prior(), "folds", 2, 1)
+    plan.session(False, 0)
+    assert planted == [stub_strategy] * 2
