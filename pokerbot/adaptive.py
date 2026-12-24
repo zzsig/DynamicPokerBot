@@ -13,8 +13,7 @@ from random import Random
 import numpy as np
 
 from pokerbot.boards import board_table
-from pokerbot.opponent_model import (
-    Beliefs, LearningSettings, OpponentModel, Prior, follow)
+from pokerbot.opponent_model import Beliefs, LearningSettings, OpponentModel, Prior
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, HandRecord, PublicState
 from pokerbot.strategy import Decision
 from pokerbot.table import BIG_BLIND, Action, View
@@ -54,9 +53,8 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
     state = PublicState(view.button, view.stack)
     for event in view.history:
         state.apply(event)
-    weights, decisions = follow(beliefs, view.history, view.button, seat, view.hole,
-                                view.stack)
-    past = [before.situation(other) for before, *_ in decisions]
+    reader = beliefs.read(view.history, view.button, seat, view.hole, view.stack)
+    past = [before.situation(other) for before, *_ in reader.decisions]
     table = board_table(view.board)
 
     def played_on(result, total):
@@ -69,7 +67,7 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
         return max(-1.0, result * (1 + settings.behind_costs))
 
     outcomes = table.outcomes(view.hole)
-    ahead = float(weights @ outcomes)
+    ahead = float(reader.weights @ outcomes)
     mine, theirs = view.contributed[seat], view.contributed[other]
     chips, situations = [], []
     for action in actions:
@@ -80,7 +78,7 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
             after = state.after_raise(seat, action.raise_to)
             reply = after.situation(other)
             consulted.append(reply)
-            answers = weights[:, None] * beliefs.chances(after, other, weights, table)
+            answers = reader.answers(after, table)
             total = after.paid[seat]
             called = float(answers[:, PASSIVE_].sum())
             reraised = float(answers[:, RAISE_].sum())

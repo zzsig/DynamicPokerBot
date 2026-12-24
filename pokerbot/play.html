@@ -326,10 +326,12 @@ function drawPanels() {
   $("verdict").textContent = verdictText(hands, state.verdict, state.adjusted_rate);
   drawChart();
 
-  const {trust, model, hands: seen, resets, smallest_stack, moved, decisions} = state.read;
+  const {trust, model, type, type_chance, hands: seen, resets, smallest_stack, moved, decisions} = state.read;
   $("moved").style.width = percent(trust > 0 ? moved : 0);
   $("read").textContent = trust <= 0 ? "It is playing its standard strategy, because it has found nothing in your play that it can use."
-    : (model === "habits" ? "It has a read on how often you fold, call and raise in each spot. " : "It has a read on how strong your hand is when you fold, call or raise. ") +
+    : ({types: `You look like a player who ${type} (${percent(type_chance)} likely). `,
+        habits: "It has a read on how often you fold, call and raise in each spot. ",
+        strength: "It has a read on how strong your hand is when you fold, call or raise. "})[model] +
       (decisions ? `That changed ${moved < .01 ? "less than 1%" : percent(moved)} of its play over its last ${decisions === 1 ? "decision" : decisions + " decisions"}. It changes more as it sees more hands.`
         : "It has made no decisions since you started it.");
   $("read-note").textContent = `Learned from ${seen} ${seen === 1 ? "hand" : "hands"}. ` +

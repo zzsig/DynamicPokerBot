@@ -264,7 +264,9 @@ class Game:
 
     def _read(self) -> dict:
         model = self.bot.model
+        likeliest, chance = next(iter(model.models["types"].likely().items()))
         return {"trust": model.trust, "model": model.best, "hands": model.hands,
+                "type": likeliest, "type_chance": chance,
                 "resets": model.resets, "smallest_stack": self.bot.settings.smallest_stack,
                 "decisions": len(self.moves),
                 "moved": sum(self.moves) / len(self.moves) if self.moves else 0.0}
