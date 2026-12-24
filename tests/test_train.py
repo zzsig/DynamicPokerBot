@@ -347,7 +347,7 @@ def test_training_makes_a_strategy_stronger(few_cards, tmp_path):  # noqa: F811
     train._library.train_run(ctypes.byref(training.job), 1, 3200)  # hardly anything
     weak = worst_case()
     training.run(640_000, workers=2)
-    assert worst_case() < weak / 2  # 24 runs gave 14 at most, against 54
+    assert worst_case() < weak / 2  # 65 runs gave 19 at most, against 54
 
 
 def test_wrong_files_are_refused(folder, tmp_path):
