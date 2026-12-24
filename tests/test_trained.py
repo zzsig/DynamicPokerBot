@@ -32,8 +32,8 @@ class Trainer:
     Every situation with a choice gets random totals.
     """
 
-    def __init__(self, most_raises=2):
-        self.most_raises = most_raises  # on each street
+    def __init__(self, most_raises=2, sizes=lambda level: {2 * level, 3 * level, 200}):
+        self.most_raises, self.sizes = most_raises, sizes  # on each street
         self.records, self.numbers = [], {}
         self.rows = {}  # {line of play: (street, player, totals)}, with lines like "cc/r4c/"
         self.sums = {(street, player): [] for street in range(4) for player in (0, 1)}
@@ -43,7 +43,7 @@ class Trainer:
     def add(self, line, street, player, level, raises, to_act):
         options = []
         if level < 200:
-            sizes = {level + level, level + 2 * level, 200} if raises < self.most_raises else set()
+            sizes = self.sizes(level) if raises < self.most_raises else set()
             options = sorted(size for size in sizes if size == 200 or size < 100)
         can_fold = raises > 0 or line == ""
         number = self.numbers.get((street, player), 0)

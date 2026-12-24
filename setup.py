@@ -10,7 +10,8 @@ if platform.machine() in ("x86_64", "AMD64"):
     # has. Other processors, such as Apple's, need no flag for this.
     FLAGS.append("-march=native")
 
-setup(ext_modules=[Extension("pokerbot._exact", ["pokerbot/_exact.c"],
+setup(ext_modules=[Extension(f"pokerbot.{name}", [f"pokerbot/{name}.c"],
                              depends=["pokerbot/_hand_value.h"],
                              extra_compile_args=FLAGS,
-                             optional=True)])  # without a compiler, the rest still works
+                             optional=True)  # without a compiler, the rest still works
+                   for name in ("_exact", "_train")])
