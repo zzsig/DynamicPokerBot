@@ -311,3 +311,14 @@ use commit bf7f82b and the new seed 2071:
 5. **Random flops**, as in measurement 1: 16 flops each with 20, 50 and 100 big blinds, from hands in which the
    default strategies play each other. Nothing about the method or the settings changes. Solving the flop counts as
    an improvement at a stack if it clearly loses less there than the stored flop play.
+6. **Weak players**, which is what the bot is for: the eight practice players with human mistakes from pull request 22,
+   160 flops with 100 big blinds, each against a new person, on seed 2072. The bot solves from the turn or from the
+   flop, and plays either as it is or adapted to this person after 300 hands, with the bolder settings that were chosen
+   for pull request 8. Everything from the flop on is added up over the hands that both can have,
+   for one turn and one river card. The result is the difference between flop and turn solving
+   in big blinds per 100 hands, as an average over the eight kinds. If its 95% range leaves out zero for the adapted
+   bot, solving the flop wins more, or less, from weak players. Otherwise it is not clear.
+
+The code for 6 was checked against hands that were really played, and three flops with solving were run on
+another seed to see how long it takes. In one of them, against a player who calls too much, the adapted bot won
+less with flop solving.
