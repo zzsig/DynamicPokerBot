@@ -1,13 +1,16 @@
 """What the command lines share: choosing the strategy and saving results."""
 
 import argparse
+import shlex
 import subprocess
 import tempfile
 from pathlib import Path
 
+from pokerbot.depths import DepthStrategy, has_sizes
 from pokerbot.search import SearchStrategy
 from pokerbot.stacks import AnyStack
 from pokerbot.strategy import GAPS, GtoStrategy
+from pokerbot.table import BIG_BLIND, STACK
 from pokerbot.trained import TrainedStrategy
 
 
@@ -16,19 +19,29 @@ def add_strategy_options(parser: argparse.ArgumentParser, solve: bool = True) ->
     choice.add_argument("--gaps", choices=GAPS, default="nearest",
                         help="what to do in situations the published strategy does not cover")
     choice.add_argument("--trained", type=Path, metavar="FOLDER",
-                        help="play a strategy we trained ourselves instead of the published one")
+                        help="play a strategy we trained ourselves instead: one for 100 big "
+                             "blinds (pokerbot/trained.py) or several sizes (pokerbot/depths.py)")
     if solve:
         parser.add_argument("--solve", action="store_true",
                             help="work out the turn and river while playing (seconds per hand)")
 
 
-def make_strategy(args) -> AnyStack:
+def make_strategy(args) -> AnyStack | DepthStrategy:
     """The chosen strategy, able to play any stack up to 100 big blinds.
 
     Solving takes both players to have 100 big blinds, so commands must not combine it with less.
     """
+    solve = getattr(args, "solve", False)
+    if args.trained and has_sizes(args.trained):
+        if solve:
+            raise SystemExit("--solve needs a strategy for 100 big blinds alone")
+        return DepthStrategy(args.trained)
     strategy = TrainedStrategy(args.trained) if args.trained else GtoStrategy(gaps=args.gaps)
-    return AnyStack(SearchStrategy(strategy) if getattr(args, "solve", False) else strategy)
+    if args.trained and strategy.stack != STACK:
+        raise SystemExit(f"{args.trained} was trained for {strategy.stack / BIG_BLIND:g} big blinds "
+                         "each. Pack it into a folder of sizes first: "
+                         f"python -m pokerbot.depths SIZES --add {shlex.quote(str(args.trained))}")
+    return AnyStack(SearchStrategy(strategy) if solve else strategy)
 
 
 def strategy_label(args, solve: bool = True) -> str:
