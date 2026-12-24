@@ -19,9 +19,11 @@ and the 95% ranges are worked out over sessions.
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import sys
+import tokenize
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -141,10 +143,16 @@ def reachable(kinds: dict, hands: int, seed: int, workers: int = 1) -> dict:
 
 
 def people_version(name: str) -> str:
-    """Changes when the players of a set do, because then results cannot be compared."""
+    """Changes when the code of a set's players does, because then results cannot be compared."""
     modules = (weak, weak_final) if name == "final" else (weak,)
-    code = b"".join(Path(module.__file__).read_bytes() for module in modules)
-    return hashlib.sha256(code).hexdigest()[:16]
+    text = "".join(without_comments(Path(module.__file__).read_text()) for module in modules)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def without_comments(code: str) -> str:
+    """Python code without its comments and the layout that means nothing."""
+    return "".join(token.string for token in tokenize.generate_tokens(io.StringIO(code).readline)
+                   if token.type not in (tokenize.COMMENT, tokenize.NL))
 
 
 def save(path: Path, results: dict, **details) -> None:

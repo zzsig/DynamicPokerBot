@@ -485,6 +485,37 @@ def test_kinds_have_the_habits_they_are_named_for():
     assert min(PRACTICE, key=lambda name: raising(PRACTICE[name].habits, great)) == "slow-player"
 
 
+def test_the_average_person_plays_like_real_ones():
+    """How often each thing happens, against the counts of real people in WEAK-PLAYERS.md."""
+    counts, rng, average = {}, Random(5), Kind(AVERAGE)
+
+    def count(what, happened):
+        times, chances = counts.get(what, (0, 0))
+        counts[what] = times + happened, chances + 1
+
+    for number in range(5_000):
+        if number % 25 == 0:
+            people = [average.meet(f"{number}-{seat}") for seat in (0, 1)]
+        hand = Hand.deal(rng, number % 2)
+        while not hand.finished:
+            view = hand.view()
+            action = people[hand.actor].act(view, rng)
+            now = [event.action.kind for event in view.history
+                   if getattr(event, "street", "") == view.street and hasattr(event, "action")]
+            if view.street == "preflop" and not now:
+                count("opens", action.kind == "raise")
+            elif view.street == "preflop" and now == ["raise"]:
+                count("folds to it", action == FOLD)
+                count("reraises", action.kind == "raise")
+            elif view.street != "preflop" and now.count("raise") == 1 and view.to_call:
+                count(f"folds on the {view.street}", action == FOLD)
+            hand.act(action)
+    rates = {what: times / chances for what, (times, chances) in counts.items()}
+    assert rates == pytest.approx({
+        "opens": 0.56, "folds to it": 0.44, "reraises": 0.14, "folds on the flop": 0.45,
+        "folds on the turn": 0.42, "folds on the river": 0.52}, abs=0.05)
+
+
 def test_a_session_with_a_person(stub_strategy):
     first, again = (play_session(lambda: GtoBot(stub_strategy),
                                  lambda: PRACTICE["station"].meet("a"), 10, 1, 0) for _ in range(2))

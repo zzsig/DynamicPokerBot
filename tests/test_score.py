@@ -1,12 +1,13 @@
 import json
 import sys
 from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import calibrate, cli, score
+from pokerbot import calibrate, cli, score, weak
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.opponent_model import LearningSettings
 from pokerbot.opponents import GtoBot
@@ -176,8 +177,16 @@ def test_different_players_are_not_compared(tmp_path):
         versions(new, old)
 
 
-def test_people_version_follows_the_set():
-    assert score.people_version("practice") != score.people_version("final")
+def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_path):
+    before = score.people_version("practice")
+    assert before == score.people_version("practice") != score.people_version("final")
+    code, copy = Path(weak.__file__).read_text(), tmp_path / "weak.py"
+    monkeypatch.setattr(weak, "__file__", str(copy))
+    for text, same in ((code + "\n# a comment\n", True), (code.replace("  # ", "  # So: "), True),
+                       (code.replace("traps=0.75", "traps=0.76"), False)):
+        assert text != code
+        copy.write_text(text)
+        assert (score.people_version("practice") == before) == same
 
 
 @pytest.mark.parametrize("args", [

@@ -39,7 +39,7 @@ def habit(varies: str, default: float):
 
 @dataclass(frozen=True, slots=True)
 class Habits:
-    """How one person plays. The defaults are a casual player, a little loose and passive."""
+    """How one person plays. The defaults are fitted to real casual players."""
 
     # Before the flop: the share of all starting hands with which they do something.
     opens: float = habit(SHARE, 0.56)  # raise first, from the button
@@ -357,7 +357,7 @@ class Kind:
 
 
 AVERAGE = Habits()
-# Fitted to real people with each mistake, except for the two that say otherwise: see WEAK-PLAYERS.md.
+# Fitted to real people with each mistake, except the two that say otherwise: see WEAK-PLAYERS.md.
 PRACTICE = {
     # Folds too little: calls with any pair, and often with less.
     "station": Kind(replace(AVERAGE, opens=0.5, limps=0.45, defends=0.71, reraises=0.13,
@@ -386,12 +386,12 @@ PRACTICE = {
                              bets_with=0.67, fears_size=0.17, fears_later=0.04,
                              fears_reraise=0.11, continues=0.79, barrels=0.15, stabs=0.12,
                              river_bluffs=1.0, bluff_raises=0.2, tell=0.7)),
-    # Overrates draws: calls at nearly any price with one. Its other habits are the average.
+    # Overrates draws: calls at nearly any price with one. Its other habits are the average ones.
     "chaser": Kind(replace(AVERAGE, defends=0.68, likes_suited=4.5, chases=0.7)),
     # Calls small bets with nearly anything and folds to big ones.
     "cheapskate": Kind(replace(AVERAGE, opens=0.61, limps=0.31, defends=0.6, stands=0.43,
                                calls_with=0.23, fears_size=0.23, fears_reraise=0.11,
                                continues=0.5, barrels=0.42, tell=0.9)),
-    # Checks and calls with great hands, and bets the poor ones. Its other habits are the average.
+    # Checks and calls with great hands, and bets poor ones. Its other habits are the average ones.
     "slow-player": Kind(replace(AVERAGE, traps=0.75, stabs=0.2, barrels=0.5)),
 }
