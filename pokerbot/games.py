@@ -16,13 +16,13 @@ from random import Random
 
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import warm_up
-from pokerbot.calibrate import load_prior, prior_path
+from pokerbot.calibrate import load_prior
 from pokerbot.cards import DECK
-from pokerbot.cli import add_strategy_options, check_file, commit, make_strategy
+from pokerbot.cli import (
+    add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
 from pokerbot.match import play_hand, run_parallel
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.sessions import record_hand
-from pokerbot.stacks import AnyStack
 from pokerbot.table import BIG_BLIND, STACK, Hand
 
 # Two players who never risk anything could go on for ever, so a game stops here.
@@ -92,7 +92,7 @@ def main():
     parser.add_argument("--adapt", action="store_true",
                         help="use the bot that adapts to its opponent")
     parser.add_argument("--seed", type=int, default=1)
-    add_strategy_options(parser)
+    add_strategy_options(parser, solve=False)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FILE", help="also save the results as JSON")
     args = parser.parse_args()
@@ -103,17 +103,16 @@ def main():
         parser.error("this needs at least two sessions of at least one game")
     if args.save:
         check_file(args.save)
-    base = make_strategy(args)
-    strategy = AnyStack(base)
-    prior = load_prior(strategy, prior_path(args.gaps)) if args.adapt else None
+    strategy = make_strategy(args)
+    prior = load_prior(strategy, strategy_label(args)) if args.adapt else None
     if args.adapt:
         warm_up()
 
     def make_bot():
         return AdaptiveBot.fresh(strategy, prior) if args.adapt else GtoBot(strategy)
 
-    record = {"seed": args.seed, "stacks": args.stacks, "adapt": args.adapt, "commit": commit(),
-              "opponents": {}}
+    record = {"seed": args.seed, "stacks": args.stacks, **strategy_details(args),
+              "adapt": args.adapt, "commit": commit(), "opponents": {}}
     print(f"An equally good player would win {chips[0] / sum(chips):.0%} of the games.")
     for name in [*OPPONENTS, "itself"] if args.opponent == "all" else [args.opponent]:
         def make_opponent():

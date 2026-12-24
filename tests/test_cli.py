@@ -9,7 +9,9 @@ from pokerbot import __main__ as cli
 from pokerbot import baseline, calibrate
 from pokerbot import cli as shared
 from pokerbot.attack import Attacker, measure
+from pokerbot.match import Result
 from pokerbot.mislead import HABITS
+from pokerbot.search import SearchStrategy, Settings
 from pokerbot.stacks import AnyStack
 
 
@@ -84,6 +86,61 @@ def test_options_reach_the_strategy(run, tmp_path, command):
         assert json.loads(file.read_text())["gaps"] == "uniform"
 
 
+@pytest.mark.parametrize("command", ["match", "attack", "watch"])
+def test_trained_option(run, monkeypatch, tmp_path, command):
+    folders = []
+    monkeypatch.setattr(shared, "TrainedStrategy",
+                        lambda folder: folders.append(folder) or StubStrategy())
+    options.clear()
+    folder, results = tmp_path / "ours", tmp_path / "results"
+    extra = ["--opponent", "default-bot"] if command != "attack" else []
+    extra += ["--save", str(results), "--workers", "1"] if command != "watch" else []
+    run(command, "--hands", "4", "--trained", str(folder), *extra)
+    assert folders == [folder]
+    # The opponent still plays the published strategy.
+    assert options == ([{}] if command != "attack" else [])
+    if command != "watch":
+        file, = results.iterdir()
+        assert "-trained-ours-seed-1" in file.name
+        saved = json.loads(file.read_text())
+        assert saved["trained"] == str(folder) and "gaps" not in saved
+
+
+def test_trained_refuses_the_option_it_would_ignore(run, capsys):
+    with pytest.raises(SystemExit):
+        run("watch", "--trained", "ours", "--gaps", "uniform")
+    assert "not allowed with" in capsys.readouterr().err
+
+
+def test_a_missing_opponent_strategy_is_noticed_before_playing(run, monkeypatch, capsys):
+    def missing(**_):
+        raise FileNotFoundError("get the strategy first")
+
+    monkeypatch.setattr(shared, "TrainedStrategy", lambda folder: StubStrategy())
+    monkeypatch.setattr(cli, "GtoStrategy", missing)
+    with pytest.raises(FileNotFoundError, match="get the strategy first"):
+        run("match", "--trained", "ours", "--hands", "4", "--workers", "1")
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rate, words", [(5.0, "can lose at least"), (-5.0, "found no way to win")])
+def test_attack_says_who_won(run, monkeypatch, rate, words):
+    monkeypatch.setattr(cli, "measure", lambda *_: (Result(rate, 1.0, 4), []))
+    assert words in run("attack", "--hands", "4")
+
+
+def test_solve_option(run, tmp_path, monkeypatch):
+    quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
+    monkeypatch.setattr(shared, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+    common = ["match", "--hands", "4", "--opponent", "always-calls", "--workers", "1",
+              "--save", str(tmp_path)]
+    assert "solved" not in run(*common)
+    assert "river: solved 100.0%" in run(*common, "--solve")
+    names = {file.stem: json.loads(file.read_text())["solve"] for file in tmp_path.iterdir()}
+    assert names == {"match-always-calls-nearest-seed-1": False,
+                     "match-always-calls-nearest-solve-seed-1": True}
+
+
 def test_attack(run):
     assert "over 4 hands" in run("attack", "--hands", "4", "--workers", "1")
 
@@ -127,6 +184,15 @@ def test_match_with_the_adapting_bot(run, habits, tmp_path):
     rows = saved["chips_per_hand_by_session"]
     assert len(rows) == 3 and sum(rows) / 3 == pytest.approx(saved["big_blinds_per_100"])
     assert saved["adapt"] and saved["session"] == 20 and saved["sources"]["preflop exact"] > 60
+
+
+def test_adapting_on_solving_uses_the_stored_habits(run, habits, monkeypatch, tmp_path):
+    quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
+    monkeypatch.setattr(shared, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+    output = run("match", "--adapt", "--solve", "--opponent", "always-calls", "--session", "4",
+                 "--hands", "16", "--workers", "1", "--save", str(tmp_path / "new"))
+    assert "river: solved 100.0%" in output
+    assert (tmp_path / "new" / "match-always-calls-nearest-solve-adapt-seed-1.json").exists()
 
 
 def test_the_adapting_match_learns_and_starts_fresh_in_each_session(run, habits, monkeypatch):
@@ -213,7 +279,8 @@ def test_shorter_stacks(run, tmp_path):
 
 
 @pytest.mark.parametrize("options", [["--stack", "0"], ["--stack", "101"],
-                                     ["--stack", "50", "--adapt"]])
+                                     ["--stack", "50", "--adapt"],
+                                     ["--stack", "50", "--solve"]])
 def test_stacks_that_cannot_be_measured_are_refused(run, options):
     for command in ("match", "attack"):
         with pytest.raises(SystemExit):

@@ -8,6 +8,7 @@ it play the fixed strategy unless you add `--adapt`.
 ## Set up
 
 You need Python 3.11 or newer, about 10 GB of free disk space and 3 GB of free memory.
+Solving the turn and river while playing also needs a C compiler. Everything else works without one.
 
 ```sh
 python -m venv .venv
@@ -97,6 +98,16 @@ python -m pokerbot.games                     # play whole games until one player
 python -m pytest                             # run the tests
 ```
 
+To use a strategy you trained yourself with
+[slumbot2019](https://github.com/ericgjackson/slumbot2019) instead of the published one, prepare its
+folder once and add `--trained` to any of these commands except `pytest`. `pokerbot/trained.py`
+says which files the folder needs. This project does not include such a strategy yet.
+
+```sh
+python -m pokerbot.trained FOLDER
+python -m pokerbot match --trained FOLDER
+```
+
 `--help` after any command lists its options. The same `--seed` always gives the same result.
 
 ## The game
@@ -119,10 +130,13 @@ blinds unless you add `--stack`.
 | --- | --- |
 | `pokerbot/table.py` | Runs a hand and enforces the rules. Bots only see a `View` of it. |
 | `pokerbot/strategy.py` | Turns a `View` into a probability for each action. |
+| `pokerbot/search.py` | Works out the turn and river while playing, on top of a stored strategy. |
+| `pokerbot/solver.py`, `_solver.c` | Finds a near-equilibrium strategy for one exact turn or river. |
 | `pokerbot/stacks.py` | Lets the strategy play stacks below 100 big blinds. |
 | `pokerbot/pushfold.py`, `allin.npy` | Solves all in or fold for very short stacks. |
 | `pokerbot/games.py` | Plays whole games, in which chips carry over. |
 | `pokerbot/baseline.py` | Downloads and converts the published strategy. |
+| `pokerbot/trained.py` | Plays a strategy we trained ourselves, only when asked with `--trained FOLDER`. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
@@ -146,6 +160,24 @@ bet it faces on the turn and river. Two repairs were tried and removed, because 
 test. `ADAPTIVE.md` explains the adapting bot.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
+
+## Solving while playing
+
+`--solve` makes the bot work out the turn and river during the hand, with the real board, pot and
+bets, instead of looking them up. It still uses the stored strategy before the turn. It is off by
+default because it takes seconds per hand, and the page for playing does not use it yet. It works
+with `match`, `attack` and `watch`, and together with `--trained`, but not with `--stack`, because it
+takes both players to have 100 big blinds:
+
+```sh
+python -m pokerbot watch --solve --opponent maniac
+```
+
+On a Mac, add `--workers 1` to `match` and `attack`, because macOS does not start the workers reliably.
+
+Its C part is built by `pip install`. If there was no compiler then, install one (on a Mac,
+`xcode-select --install`) and run `pip install -e .` again. [SOLVING.md](SOLVING.md) has the limits
+and the measurements.
 
 ## Tests
 

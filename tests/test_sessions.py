@@ -11,9 +11,11 @@ from pokerbot.opponent_model import Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.practice import (
     CONFIRM, HELD_OUT, OPENINGS, PRACTICE, TUNING, LeakyBot, SwitchingBot)
+from pokerbot.search import SearchStrategy
 from pokerbot.sessions import (
     Setup, average_gain, by_progress, compare, opponent_groups, play_session, report, summary,
     t_quantile)
+from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
 from test_opponent_model import make_prior
 
@@ -311,18 +313,42 @@ def test_both_seats_are_recorded(stub_strategy):
 
 
 def test_a_changed_baseline_needs_new_habits(tmp_path, stub_strategy, monkeypatch):
-    path = tmp_path / "habits.json"
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
     for gaps in ("nearest", "uniform"):  # the message must name the options in use
         stub_strategy.gaps = gaps
         with pytest.raises(FileNotFoundError, match=f"calibrate --gaps {gaps}"):
-            calibrate.load_prior(stub_strategy, path)
+            calibrate.load_prior(stub_strategy)
     prior = make_prior()
     prior.fingerprint = calibrate.fingerprint(stub_strategy)
-    prior.save(path)
-    assert isinstance(calibrate.load_prior(stub_strategy, path), Prior)
+    prior.save(calibrate.prior_path())
+    assert isinstance(calibrate.load_prior(stub_strategy), Prior)
     monkeypatch.setattr(sys, "platform", "darwin")
     with pytest.raises(ValueError, match="changed.*--gaps nearest --workers 1"):
-        calibrate.load_prior(StubStrategy(weak=(0.1, 0.8, 0.1)), path)
+        calibrate.load_prior(StubStrategy(weak=(0.1, 0.8, 0.1)))
+
+
+def test_each_strategy_has_its_own_habits(tmp_path, stub_strategy, monkeypatch):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+    prior = make_prior()
+    prior.fingerprint = calibrate.fingerprint(stub_strategy)
+    prior.save(calibrate.prior_path("trained-ours"))
+    assert isinstance(calibrate.load_prior(stub_strategy, "trained-ours"), Prior)
+    with pytest.raises(FileNotFoundError):
+        calibrate.load_prior(stub_strategy)
+
+
+def test_a_solving_bot_starts_from_the_habits_of_its_stored_strategy(
+        tmp_path, stub_strategy, monkeypatch):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+    prior = make_prior()
+    prior.fingerprint = calibrate.fingerprint(stub_strategy)
+    prior.save(calibrate.prior_path())
+    solving = SearchStrategy(stub_strategy)
+    monkeypatch.setattr(solving, "decide", None)  # nothing may be solved just to load them
+    assert isinstance(calibrate.load_prior(AnyStack(solving)), Prior)
+    assert calibrate.stored(AnyStack(solving)) is calibrate.stored(solving) is solving.base
+    assert isinstance(calibrate.load_prior(solving), Prior)
+    assert calibrate.stored(solving) is calibrate.stored(stub_strategy) is stub_strategy
 
 
 # Command lines
@@ -359,3 +385,24 @@ def test_commands(monkeypatch, capsys, tmp_path):
         run(sessions, "--opponent", "maniac")
     with pytest.raises(SystemExit):
         run(sessions, "--sessions", "1")
+
+
+@pytest.mark.parametrize("module", [calibrate, sessions])
+def test_measuring_habits_and_sessions_cannot_solve(module, monkeypatch, capsys):
+    # They play far too many hands for it.
+    monkeypatch.setattr(sys, "argv", ["pokerbot", "--solve"])
+    with pytest.raises(SystemExit):
+        module.main()
+    assert "unrecognized arguments: --solve" in capsys.readouterr().err
+
+
+def test_a_trained_strategys_habits_leave_the_published_ones_alone(monkeypatch, tmp_path):
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+    monkeypatch.setattr("pokerbot.cli.TrainedStrategy", lambda folder: StubStrategy())
+    published = calibrate.prior_path()
+    published.write_text("as it was")
+    monkeypatch.setattr(sys, "argv", ["calibrate", "--trained", "ours", "--hands", "20",
+                                      "--workers", "1"])
+    calibrate.main()
+    assert published.read_text() == "as it was"
+    assert calibrate.prior_path("trained-ours").exists()
