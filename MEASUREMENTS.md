@@ -402,7 +402,12 @@ The matches without solving are from `pokerbot.exact --against` with two rounds.
 
 Without solving, a perfect opponent wins 144.1 ± 25.6 from the strategy of 10.3 minutes and 185.8 ± 28.9
 from the default one, so 41.7 ± 10.1 less on the same flops. From the flop on there is no clear difference
-(+7.1 ± 7.6).
+(+7.1 ± 7.6). With the reviewer's training run it is 45.6 ± 9.4 less.
+
+**With solving, such an opponent wins 35.0 ± 6.4 from the new one and 40.2 ± 10.0 from the default one,
+which is no clear difference** (-5.3 ± 6.9). From the flop on it wins 8.5 ± 4.1 more from the new one. An
+opponent who is perfect only before the flop wins 9.3 ± 6.9 and 15.6 ± 9.1 (-6.4 ± 9.1). "Against a
+perfect opponent" below says what these scores can show.
 
 At 20 big blinds the gain is mostly in time. The default's part was trained with 1.6 billion deals in at
 most 23 minutes. The new training wins -1.1 ± 0.1 from it after 36 seconds, +0.1 ± 0.1 after 75 seconds

@@ -150,9 +150,10 @@ draws one board at a time and lets every hand learn on it, in every betting situ
 python -m pokerbot.all_hands FOLDER --boards 25 --stages 2   # thousands of boards in each stage
 ```
 
-25 thousand boards take about a minute on 4 cores. Below 15 thousand, only 175 of the 1,755 flops have been
-trained. Its strategies are made for a bot that solves the turn and river while it plays. With 100 thousand
-boards (10 minutes) they beat the default one at 100 big blinds (`MEASUREMENTS.md`).
+25 thousand boards take one to three minutes on 4 cores, depending on the bet sizes. Below 15 thousand,
+only 175 of the 1,755 flops have been trained. Its strategies are made for a bot that solves the turn and
+river while it plays. With 100 thousand boards (10 minutes) they beat the default one at 100 big blinds
+(`MEASUREMENTS.md`).
 
 It needs card groups that keep the flops apart, and a folder of its own, because the two ways of
 training cannot go on from each other's work.
