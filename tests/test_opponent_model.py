@@ -519,6 +519,15 @@ def test_the_two_parts_of_a_read_make_up_the_whole():
     assert abs(typical - usual).max() > 0.05
 
 
+def test_the_weak_types_can_be_asked_about_when_none_of_them_is_likely():
+    model = TypeModel(make_prior())
+    state, table = PublicState(1), board_table(())
+    before = model.by_strength(state, 1, table.strength)
+    model._logs[:-1] -= 2000  # about what a very long session against the baseline gives
+    assert model.shares[-1] == 1
+    assert model.by_strength(state, 1, table.strength) == pytest.approx(before)
+
+
 def test_types_are_given_up_when_another_model_predicts_better():
     model = OpponentModel(make_prior())
     model.gains = {"types": 0.5, "habits": 0.0, "strength": 3.0}

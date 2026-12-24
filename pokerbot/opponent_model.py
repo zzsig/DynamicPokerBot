@@ -476,8 +476,8 @@ class TypeModel(Beliefs):
         they act at `near_rates`. The last of `shares` is the chance of that.
         """
         rules = self._expected(state.situation(seat), price(state, seat))[0]
-        shares = self.shares[:-1]
-        return np.einsum("t,txa->xa", shares / shares.sum(), rules)[_steps(strength)]
+        # Not taken from `shares`, which can all be 0 for the weak types after a long session.
+        return np.einsum("t,txa->xa", _softmax(self._logs[:-1]), rules)[_steps(strength)]
 
     def near_rates(self, situation: str) -> np.ndarray:
         """How often the opponent folds, plays passively and raises if close to the baseline."""
