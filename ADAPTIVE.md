@@ -5,13 +5,17 @@ plays, and shifts its betting only as far as the evidence supports. With nothing
 the baseline exactly.
 
 ```sh
-python -m pokerbot.calibrate                 # once, and again whenever the baseline changes
 python -m pokerbot.sessions --set tuning     # compare it with the baseline over whole sessions
 python -m pokerbot.sessions --opponent maniac --sessions 8 --hands 300   # a quick look
 python -m pokerbot match --adapt             # play the scripted opponents
 python -m pokerbot watch --adapt --hands 20 --opponent maniac   # see what it does
 python -m pokerbot attack --adapt            # try to mislead it, then attack it
 ```
+
+The bot's own strategy comes with its habits already measured. For any other, such as `--published`,
+and whenever the code that plays the strategy changes, run `python -m pokerbot.calibrate` first with
+the same option. The published strategy was the bot's default until 24 December 2026, and the results
+below are for that one unless they say otherwise. Add `--published` to repeat them.
 
 ## How it works
 

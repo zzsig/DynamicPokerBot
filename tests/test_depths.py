@@ -12,6 +12,7 @@ from pokerbot import calibrate, cli, depths, games, pushfold, trained
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.cards import COMBOS, DECK, preflop_class
 from pokerbot.depths import DepthStrategy, nearest_stack, pack
+from pokerbot.search import SearchStrategy, Settings
 from pokerbot.sessions import record_hand
 from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, FOLD, Action, Hand
@@ -238,22 +239,38 @@ def test_a_situation_trained_very_often_is_packed(trainings, tmp_path):
 
 
 def test_the_trained_option_takes_one_size_or_several(folder, trainings):
-    several = cli.make_strategy(Namespace(trained=folder))
+    several = cli.make_strategy(Namespace(gaps=None, trained=folder))
     assert isinstance(several, DepthStrategy)
-    one = cli.make_strategy(Namespace(trained=trainings[100]))
+    one = cli.make_strategy(Namespace(gaps=None, trained=trainings[100]))
     assert isinstance(one, AnyStack) and isinstance(one.base, TrainedStrategy)
 
 
-def test_solving_is_refused_with_several_sizes(folder):
-    """The solver takes both players to have 100 big blinds."""
-    with pytest.raises(SystemExit, match="--solve needs"):
-        cli.make_strategy(Namespace(trained=folder, solve=True))
+@pytest.mark.parametrize("stack, size", [(900, 10), (2_600, 20), (10_000, 100)])
+def test_solving_works_with_several_sizes(folder, strategy, trainings, tmp_path, stack, size):
+    """Before the turn the bot plays the nearest size, and expects the same of the other player."""
+    bot = cli.make_strategy(Namespace(gaps=None, trained=folder, solve=True))
+    bot.settings = Settings(turn_rounds=2, turn_cards=1, river_rounds=2)
+    alone = SearchStrategy(DepthStrategy(pack(trainings[size], tmp_path).parent), bot.settings)
+    rng, solved = Random(stack), 0
+    for number in range(20):
+        game = Hand(rng.sample(DECK, 9), number % 2, stack)
+        while not game.finished:
+            view = game.view()
+            decision = bot.decide(view)
+            assert decision == alone.decide(view)
+            if view.street in ("preflop", "flop"):
+                assert decision == strategy.decide(view)
+            else:
+                assert decision.source == "solved"
+                solved += 1
+            game.act(rng.choice([a for a in decision.actions if a != FOLD]))
+    assert solved
 
 
 def test_one_size_that_is_not_100_blinds_must_be_packed(trainings):
     """Alone, it would be played as if it had been made for 100 big blinds."""
     with pytest.raises(SystemExit, match="trained for 20 big blinds each. Pack it"):
-        cli.make_strategy(Namespace(trained=trainings[20]))
+        cli.make_strategy(Namespace(gaps=None, trained=trainings[20]))
 
 
 def test_whole_games_with_several_sizes(folder, monkeypatch, tmp_path, capsys):

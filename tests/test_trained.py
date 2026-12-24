@@ -543,7 +543,7 @@ def test_the_command_lines_play_it(folder, monkeypatch, capsys, tmp_path):
 
 def test_the_current_folder_has_a_name_too(folder, monkeypatch):
     monkeypatch.chdir(folder)
-    assert cli.strategy_label(Namespace(trained=Path("."))) == f"trained-{folder.name}"
+    assert cli.strategy_label(Namespace(trained=Path("."), gaps=None)) == f"trained-{folder.name}"
 
 
 def test_the_command_to_run_first_can_be_pasted(folder, tmp_path):

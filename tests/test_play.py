@@ -8,10 +8,12 @@ from urllib.request import urlopen
 import numpy as np
 import pytest
 
-from pokerbot import play
+from pokerbot import cli, download, play
 from pokerbot.cards import DECK
 from pokerbot.play import BOT, YOU, Choice, Game, Refused
 from pokerbot.public import PublicState
+from pokerbot.search import SearchStrategy, Settings
+from pokerbot.solver import Sizes
 from pokerbot.strategy import Decision
 from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
@@ -133,6 +135,31 @@ def test_the_bot_plays_its_adapted_strategy(game, monkeypatch):
     for choice in game.choices:
         assert choice.action.kind in ("check", "call")
         assert choice.adapted != choice.base
+
+
+def test_a_game_with_solving_goes_on_after_a_restart(stub_strategy, file):
+    """Chips carry over, so nearly every hand is played for another stack."""
+    quick = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
+                     river=Sizes((1.0,), (), 1), turn_rounds=4, turn_cards=4, river_rounds=8)
+    game = Game(SearchStrategy(AnyStack(stub_strategy), quick), make_prior(), file, Random(3))
+    rng, solved, stacks = Random(4), 0, set()
+    for _ in range(25):
+        play_on(game, rng, (0, 6, 2))
+        solved += sum(choice.base.source == "solved" for choice in game.choices)
+        stacks.add(game.hand.stack)
+        game.next_hand(game.number)
+    assert solved > 10 and len(stacks) > 5
+    # The saved hands are read back without solving anything.
+    again = Game(SearchStrategy(AnyStack(stub_strategy), quick), make_prior(), file, Random(3))
+    assert again.results == game.results and not again.strategy._solutions._items
+    assert again.bot.model.hands == game.bot.model.hands
+
+
+def test_hands_saved_with_another_strategy_still_count(game):
+    play_hands(game, 12)
+    other = Game(AnyStack(type(game.strategy.base)(weak=(0.2, 0.6, 0.2))), make_prior(), game.file,
+                 Random(3))
+    assert other.results == game.results and other.bot.model.hands == game.bot.model.hands
 
 
 def test_stale_requests_change_nothing(game):
@@ -698,8 +725,11 @@ def start(monkeypatch, stub_strategy, tmp_path):
     """Run the command, and return the addresses it opened in the browser."""
     opened = []
     monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
-    monkeypatch.setattr(play, "GtoStrategy", lambda: stub_strategy)
-    monkeypatch.setattr(play, "load_prior", lambda strategy: make_prior())
+    monkeypatch.setattr(cli, "TrainedStrategy", lambda folder: stub_strategy)
+    monkeypatch.setattr(cli, "GtoStrategy", lambda gaps: stub_strategy)
+    monkeypatch.setattr(download, "get", lambda: None)
+    monkeypatch.setattr(download, "is_ready", lambda: True)
+    monkeypatch.setattr(play, "load_prior", lambda strategy, label: make_prior())
     monkeypatch.setattr(play, "warm_up", lambda: None)
     monkeypatch.setattr(play.webbrowser, "open", opened.append)
 
@@ -725,13 +755,75 @@ def test_starting_without_a_browser(start):
     assert start("--port", "0", "--no-browser") == []
 
 
-def test_a_missing_strategy_says_what_to_run(start, monkeypatch, capsys):
-    def missing():
-        raise FileNotFoundError("Run `python -m pokerbot.baseline` first to get the strategy")
+@pytest.fixture
+def started(start, monkeypatch):
+    """Run the command, and return the strategy it plays and the name of its habits."""
+    labels, strategies, make_game = [], [], play.Game
+    monkeypatch.setattr(play, "load_prior",
+                        lambda strategy, label: labels.append(label) or make_prior())
+    monkeypatch.setattr(play, "Game", lambda strategy, *rest: strategies.append(strategy)
+                        or make_game(strategy, *rest))
 
-    monkeypatch.setattr(play, "GtoStrategy", missing)
+    def started(*args):
+        start("--no-browser", "--port", "0", *args)
+        return strategies[-1], labels[-1]
+
+    return started
+
+
+def test_it_plays_our_strategy_and_solves_the_turn_and_river(started, stub_strategy):
+    strategy, habits = started()
+    assert isinstance(strategy, SearchStrategy) and strategy.settings == Settings()
+    assert strategy.base.base is stub_strategy
+    assert habits == f"trained-{download.NAME}"
+
+
+def test_other_ways_to_play_can_be_chosen(started, stub_strategy, monkeypatch):
+    strategy, habits = started("--no-solve")
+    assert isinstance(strategy, AnyStack) and habits == f"trained-{download.NAME}"
+    # These do not need our download.
+    monkeypatch.setattr(download, "get", None)
+    monkeypatch.setattr(download, "is_ready", lambda: False)
+    strategy, habits = started("--published")
+    assert isinstance(strategy, SearchStrategy) and habits == "nearest"
+    assert started("--trained", "folder/ours")[1] == "trained-ours"
+
+
+def test_the_strategy_is_fetched_before_the_start(started, monkeypatch):
+    ready = []
+    monkeypatch.setattr(download, "is_ready", lambda: bool(ready))
+    monkeypatch.setattr(download, "get", lambda: ready.append(True))
+    started()
+    assert ready == [True]
+
+
+def test_a_failed_download_says_what_to_do(start, monkeypatch, capsys):
+    def fail():
+        raise OSError("The download was cut off")
+
+    monkeypatch.setattr(download, "get", fail)
     with pytest.raises(SystemExit):
         start()
+    message = capsys.readouterr().err
+    assert "cut off" in message and "Run this command again" in message
+
+
+def test_without_the_c_part_it_says_what_to_do(start, monkeypatch, capsys):
+    monkeypatch.setattr("pokerbot.solver._library", None)
+    with pytest.raises(SystemExit):
+        start()
+    message = capsys.readouterr().err
+    assert "pip install" in message and "--no-solve" in message
+    assert start("--no-solve", "--no-browser", "--port", "0") == []
+
+
+def test_a_missing_strategy_says_what_to_run(start, monkeypatch, capsys):
+    def missing(gaps):
+        raise FileNotFoundError("Run `python -m pokerbot.baseline` first to get the strategy")
+
+    monkeypatch.setattr(cli, "GtoStrategy", missing)
+    with pytest.raises(SystemExit):
+        start("--published")
     assert "pokerbot.baseline" in capsys.readouterr().err
 
 
