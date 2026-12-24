@@ -143,6 +143,21 @@ the turn, which slumbot2019 prepares. Each run goes on from the last stage in th
 python -m pokerbot.train FOLDER --deals 500 --stages 3   # millions of deals in each stage
 ```
 
+`pokerbot.all_hands` trains the same kind of strategy in another way, which gets strong much sooner. It
+draws one board at a time and lets every hand learn on it, in every betting situation:
+
+```sh
+python -m pokerbot.all_hands FOLDER --boards 25 --stages 2   # thousands of boards in each stage
+```
+
+25 thousand boards take one to three minutes on 4 cores, depending on the bet sizes. Below 15 thousand,
+only 175 of the 1,755 flops have been trained. Its strategies are made for a bot that solves the turn and
+river while it plays. With 100 thousand boards (10 minutes) they beat the default one at 100 big blinds
+(`MEASUREMENTS.md`).
+
+It needs card groups that keep the flops apart, and a folder of its own, because the two ways of
+training cannot go on from each other's work.
+
 Scoring and training have C parts, built by `pip install`. If there was no compiler then, install one
 (on a Mac, `xcode-select --install`) and run `pip install -e .` again.
 
@@ -179,6 +194,7 @@ with 100 big blinds unless you add `--stack`.
 | `pokerbot/depths.py` | Plays strategies trained for several stack sizes, each hand with the nearest size. |
 | `pokerbot/exact.py`, `_exact.c` | Scores a trained strategy over all starting hands at once, without playing. |
 | `pokerbot/train.py`, `_train.c` | Trains such a strategy, with slumbot2019's rules and files. |
+| `pokerbot/all_hands.py`, `_all_hands.c` | Trains one much faster, with all hands at once on each board. |
 | `pokerbot/opponents.py` | The bot itself and the scripted opponents. |
 | `pokerbot/match.py` | Plays matches and works out the result and its 95% range. |
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
@@ -202,7 +218,8 @@ of them. When a row is missing or was never learned, the bot tries these in orde
 
 The published strategy raises too freely over bets where it was trained only a little, which is nearly
 every bet it faces on the turn and river. Two repairs were tried and removed, because neither passed its
-test. `ADAPTIVE.md` explains the adapting bot.
+test. `ADAPTIVE.md` explains the adapting bot. `WEAK-PLAYERS.md` explains the main score: what the bot
+wins from weak players in the first 50, 100 and 300 hands.
 
 `MEASUREMENTS.md` says how the bot is measured and what came out.
 

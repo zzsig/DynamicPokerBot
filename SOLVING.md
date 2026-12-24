@@ -180,3 +180,24 @@ By the rule of the plan, solving is an improvement at all three stacks: it makes
 from the turn on, but no gain shows against a player who does not attack. As above, this attacker only checks
 and calls before the turn, so a better one may still win. Attacks with shared sizes or from before the flop
 were not run at these stacks.
+
+**On the strategies for each stack size**, which the bot plays by default since PR 20. Before the turn, each
+hand uses the size nearest to its stack ([depths.py](pokerbot/depths.py)). The plan was written before these
+runs, with the same rule. The hands at 20, 50 and 75 big blinds are the same as above, 100 was added, and the
+code was commit ad80c70, which plays like PR 20. Everything is with the project's files, in
+`default-strategy/short-stacks-sizes`. What the attacker from the turn on wins, over 2,000 hands at each stack:
+
+| Stack | Without solving | Without, solver's sizes | With solving | Change against the stronger attack |
+| --- | --- | --- | --- | --- |
+| 20 | -10.7 ± 22.4 | +2.4 ± 23.6 | -35.3 ± 23.3 | **-37.7 ± 22.1** |
+| 50 | +38.1 ± 48.0 | +53.8 ± 49.0 | -50.0 ± 42.6 | **-103.7 ± 50.6** |
+| 75 | -6.1 ± 60.9 | +19.1 ± 59.7 | -92.2 ± 51.0 | **-111.3 ± 62.2** |
+| 100 | +95.4 ± 68.2 | +78.7 ± 70.3 | -31.4 ± 56.3 | **-126.7 ± 77.4** |
+
+Head to head against the same strategies without it, over 6,000 hands at each stack, solving changes the
+result by -3.4 ± 11.7 at 50 big blinds, which is not clear, and gains +24.6 ± 15.7 at 75. A time limit
+stopped the runs at 20 (392 of 6,000 hands) and at 100 (not started), so the gain there is not known.
+
+By the rule, solving is an improvement at 50 and 75 big blinds. At 20 and 100 only the first half of the rule
+was checked, and it is met. At 20, 50 and 75 the attacker wins about as much from these strategies with solving
+as from the long-trained one.
