@@ -503,6 +503,7 @@ def command(monkeypatch, capsys, tmp_path):
     return run
 
 
+PUBLISHED = ["--gaps", "nearest"]  # named, so that these tests don't depend on the default
 SHORT = ["--opponent", "leaky-folds", "--sessions", "2", "--hands", "4", "--workers", "1"]
 
 
@@ -533,8 +534,8 @@ def test_bad_options_are_refused_before_loading(command, capsys, args, message):
 
 
 def test_the_candidate_only_plays_when_asked(command):
-    command(calibrate, "--hands", "40", "--workers", "1")
-    assert "candidate" not in command(sessions, *SHORT)
+    command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
+    assert "candidate" not in command(sessions, *SHORT, *PUBLISHED)
 
 
 def test_calibrating_cannot_solve(command, capsys):
@@ -639,9 +640,10 @@ def test_learning_first_uses_other_cards_on_each_side_and_spares_fixed_models(
 
 
 def test_learn_first_option(command, tmp_path, capsys):
-    command(calibrate, "--hands", "40", "--workers", "1")
+    command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
     saved = tmp_path / "result.json"
-    command(sessions, *SHORT, "--players", "adapting", "--learn-first", "6", "--save", str(saved))
+    command(sessions, *SHORT, *PUBLISHED, "--players", "adapting", "--learn-first", "6",
+            "--save", str(saved))
     assert json.loads(saved.read_text())["learn_first"] == 6
     with pytest.raises(SystemExit):
         command(sessions, *SHORT, "--learn-first", "-1")
@@ -651,9 +653,10 @@ def test_learn_first_option(command, tmp_path, capsys):
 def test_solving_sessions_load_the_stored_habits(command, tmp_path, monkeypatch):
     quick = SearchSettings(turn_rounds=1, turn_cards=1, river_rounds=1)
     monkeypatch.setattr(cli, "SearchStrategy", lambda base: SearchStrategy(base, quick))
-    command(calibrate, "--hands", "40", "--workers", "1")
+    command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
     saved = tmp_path / "result.json"
-    command(sessions, *SHORT, "--players", "adapting", "--solve", "--save", str(saved))
+    command(sessions, *SHORT, *PUBLISHED, "--players", "adapting", "--solve",
+            "--save", str(saved))
     assert json.loads(saved.read_text())["solve"]
 
 
@@ -666,7 +669,7 @@ def test_calibrating_a_trained_strategy_refuses_gaps(command, capsys):
 def test_the_current_folder_has_a_name_too(tmp_path, monkeypatch):
     (tmp_path / "ours").mkdir()
     monkeypatch.chdir(tmp_path / "ours")
-    args = Namespace(trained=Path("."), gaps="nearest", solve=True)
+    args = Namespace(trained=Path("."), gaps=None, solve=True)
     assert cli.strategy_label(args) == "trained-ours-solve"
     assert cli.strategy_label(args, solve=False) == "trained-ours"
 
@@ -674,13 +677,13 @@ def test_the_current_folder_has_a_name_too(tmp_path, monkeypatch):
 def test_sessions_use_and_save_the_settings_of_the_strategy(command, tmp_path, monkeypatch):
     monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
     monkeypatch.setattr(StubStrategy, "folder", "ours", raising=False)
-    command(calibrate, "--hands", "40", "--workers", "1")
+    command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
     saved = tmp_path / "result.json"
     setups = []
     real = sessions.compare
     monkeypatch.setattr(sessions, "compare",
                         lambda setup, *args: setups.append(setup) or real(setup, *args))
-    command(sessions, *SHORT, "--players", "adapting", "--try", "worthwhile=100",
+    command(sessions, *SHORT, *PUBLISHED, "--players", "adapting", "--try", "worthwhile=100",
             "--save", str(saved))
     assert setups[0].adapt == TRAINED_SETTINGS
     kept = json.loads(saved.read_text())
