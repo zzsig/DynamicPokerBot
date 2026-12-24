@@ -61,15 +61,17 @@ def copy(folder, tmp_path):
     return shutil.copytree(folder, tmp_path / "game")
 
 
-def run(training, boards, weights=None, luck=None):
-    """Train on these boards with one thread. Returns what each player won."""
+def run(training, boards, weights=None, luck=None, played=None):
+    """Train on these boards with one thread. `weights` are for regrets, and also for averages if
+    there are no others. Returns what each player won."""
     boards = np.array(boards, dtype=np.int32)
     weights = np.ones((len(boards), 4)) if weights is None else weights
     weights = np.ascontiguousarray(weights, dtype=np.float32)
+    played = weights if played is None else np.ascontiguousarray(played, dtype=np.float32)
     won, done = np.zeros(2), ctypes.c_int64(0)
     space = training._space[0].ctypes.data
     luck = training.luck[0] if luck is None else luck
-    all_hands._library.all_hands_run(ctypes.byref(training.job), boards, weights, weights,
+    all_hands._library.all_hands_run(ctypes.byref(training.job), boards, weights, played,
                                      len(boards), ctypes.byref(done), luck.ctypes.data,
                                      space + -space % 64, won)
     return won
@@ -311,7 +313,7 @@ def test_training_follows_the_rules(tmp_path):
         weights = rng.uniform(0.5, 2, 4)
         won = np.zeros(2)
         won[board[3]] = slow.learn(*board, np.float32(weights))
-        assert run(training, [board], weights[None]) == pytest.approx(won, rel=2e-3)
+        assert run(training, [board], weights[None]) == pytest.approx(won, rel=2e-4)
     for street in range(4):
         for player in range(2):
             for name in ("regrets", "played"):
@@ -322,7 +324,7 @@ def test_training_follows_the_rules(tmp_path):
                 largest = max(table.max() for table in expected.values())
                 assert largest > 0
                 for first, table in expected.items():
-                    assert rows[first] == pytest.approx(table, abs=2e-3 * largest)
+                    assert rows[first] == pytest.approx(table, abs=2e-4 * largest)
 
 
 # Luck.
@@ -467,6 +469,26 @@ def test_each_flop_is_like_a_similar_one(folder):
     assert apart.mean() < 1
 
 
+def test_the_other_flops_begin_when_the_first_boards_are_done(folder, monkeypatch):
+    monkeypatch.setattr(all_hands, "FIRST_BOARDS", 4)
+    training = Training(folder)
+    drawn = training.draw(0, 5)[0][:, 0]
+    similar = all_hands.similar_flops(training.first_flops)
+    others = np.setdiff1d(np.flatnonzero(np.isin(similar, drawn[:4])), drawn)
+    assert len(others) > 10
+    groups = np.fromfile(folder / trained.GROUPS[1], dtype="<i4").reshape(1755, FLOP_HANDS)
+
+    def learned():
+        """How much each of these flops has, summed over the players."""
+        regrets = sum(table.sum(axis=1) for table in tables_of_flops(training)[:2])
+        return regrets[groups[others]].max(axis=1)
+
+    training.run(3)
+    assert not learned().any()
+    training.run(2)
+    assert learned().all()
+
+
 def test_other_flops_begin_with_what_a_similar_one_learned(folder, monkeypatch):
     training = Training(folder, workers=2)
     training.run(2 * FIRST_FLOPS)
@@ -509,6 +531,9 @@ def test_training_goes_on_where_it_stopped(copy, monkeypatch):
     first.run(10)
     first.save()
     assert not list(copy.glob("*.part"))
+    assert first.luck[0].any()
+    for luck in Training(copy, workers=2).luck:
+        assert (luck == first.luck[0]).all()
     second = Training(copy)
     assert (second.stage, second.boards) == (0, 10)
     second.run(14)
@@ -527,6 +552,21 @@ def test_later_boards_count_more(folder):
     learners = training.draw(0, 400)[0][:, 3]
     assert sum(rows.sum() for number, rows in first if number == 0) == pytest.approx(
         HANDS * learners @ np.arange(1, 401) / 1000, rel=0.02)  # threads lose a little
+
+
+def test_how_much_each_board_counts(folder):
+    """On the flop, regrets count the same on every board, and averages by the visits so far."""
+    start, count = 3 * FIRST_FLOPS - 3, 6
+    training, expected = Training(folder), Training(folder)
+    training.boards = start
+    training.run(count)
+    numbers = np.arange(start + 1, start + count + 1) / 1000
+    weights = np.stack([numbers, np.ones(count), numbers, numbers], axis=1)
+    visits = weights.copy()
+    visits[:, 1] = [3, 3, 3, 4, 4, 4]
+    run(expected, expected.draw(start, count)[0], weights, played=visits)
+    for table, other in zip(tables_of(training), tables_of(expected)):
+        assert table.any() and (table == other).all()
 
 
 def test_the_bot_plays_what_was_trained(copy):

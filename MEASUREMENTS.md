@@ -182,9 +182,10 @@ were not tested.
 
 ## Two ways of training
 
-These ran on commit 953cb58 on a cloud computer with 4 cores (Intel Xeon, 2.3 GHz), at 100 big blinds with
-the small betting tree. The card groups keep all flop hands apart and have 1,927 groups on the turn and
-1,950 on the river. The scores, matches and scripts are in the project's shared folder `fast-training`.
+These ran on commits 953cb58 and e929c61, which train and play the same, on a cloud computer with 4 cores
+(Intel Xeon, 2.3 GHz), at 100 big blinds with the small betting tree. The card groups keep all flop hands
+apart and have 1,927 groups on the turn and 1,950 on the river. The scores, matches and scripts are in the
+project's shared folder `fast-training`.
 
 **The new way of training is stronger after 43 seconds than the old one after about 15 minutes.** A
 perfect opponent wins half as much from its strategy, and it wins the match. More of the money goes

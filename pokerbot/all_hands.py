@@ -49,7 +49,6 @@ FLOP_HANDS = 1176
 HANDS = 1081
 RIVER_MARGINS = 1950  # different numbers of hands beaten minus hands lost to
 BINS = 16
-MOST_ACTIONS = 8
 FOLDS, SHOWS, GOES_ON, NEXT_STREET = 1, 2, 4, 8
 ALL_IN, ENDED = -1, -2
 SPOT = np.dtype([("player", "<i4"), ("count", "<i4"), ("act", "<i4"), ("batch", "<i4")])
