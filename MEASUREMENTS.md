@@ -15,8 +15,8 @@ before and which `--published` still plays.
 
 **The change is mostly about safety.** Looked up without solving, ours is about as good as the published
 one head to head, and much harder to attack from the turn on. With solving, that attacker found no way to
-win at all at 100 big blinds ([SOLVING.md](SOLVING.md)). The attacker who starts before the flop with
-shared sizes wins a lot from both, and no difference shows.
+win at 20, 50, 75 or 100 big blinds ([SOLVING.md](SOLVING.md)). The attacker who starts before the flop
+with shared sizes wins a lot from both, and no difference shows.
 
 | Measured without solving, bb/100 | Ours | Published |
 | --- | --- | --- |
