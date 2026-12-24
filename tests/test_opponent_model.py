@@ -5,6 +5,7 @@ from random import Random
 import numpy as np
 import pytest
 
+from pokerbot.adaptive import AdaptSettings
 from pokerbot.boards import HOLDS, board_table, combo_index
 from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
@@ -418,7 +419,7 @@ def test_a_weak_player_is_soon_told_from_the_baseline():
 def test_the_type_model_starts_with_no_opinion_and_no_trust():
     model = OpponentModel(make_prior())
     likely = model.models["types"].likely()
-    assert model.best == "types" and model.trust == 0 and model.evidence("flop bet small") == 0
+    assert model.best == "types" and model.trust == 0
     assert likely[NEAR_BASELINE] == pytest.approx(LearningSettings().near_baseline)
     assert sum(likely.values()) == pytest.approx(1) and set(likely) == {*TYPES, NEAR_BASELINE}
 
@@ -450,7 +451,7 @@ def test_a_type_says_something_about_spots_not_seen_yet():
         model.learn(record, None)
     after = weights @ model.chances(bet, 1, weights, table)
     assert after[0] > before[0] + 0.02
-    assert model.evidence("river bet medium") == 2 * 12
+    assert model.evidence("river bet medium") > 1000 * AdaptSettings().evidence_needed
 
 
 def test_reading_on_equals_reading_at_once():
@@ -579,7 +580,7 @@ def test_an_unusual_habit_is_learned_within_the_type():
 
 def test_the_two_parts_of_a_read_make_up_the_whole():
     """What the types and a player near the baseline would do, weighed by their chances."""
-    model = learned(OfType("raises often and rarely folds", 2), 6).models["types"]
+    model = learned(OfType("raises often and rarely folds", 2), 2).models["types"]
     near, table = float(model.shares[-1]), board_table(())
     assert 0.01 < near < 0.99
     state = PublicState(1).after_raise(1, 300)

@@ -34,6 +34,7 @@ GROUPS = ("free", "facing a bet")
 # The candidate shares of raises, and of calls, made without regard to the cards.
 LOOSENESS = (0.1, 0.35, 0.65, 0.95)
 SMALLEST_RATE = 0.005
+PLENTY = 1e6  # so many decisions that `evidence` holds nothing back
 BINS = 20  # hand strengths, from 0 to 1, are rounded to this many steps by `StrengthModel`
 
 
@@ -47,8 +48,7 @@ class LearningSettings:
     trust_memory: float = 100.0  # decisions over which predictions are judged
     trust_needed: float = 3.0  # predictive gain (in nats) for full trust
     surprise: float = 4.0  # predictive loss that means the opponent has changed
-    type_share: float = 2.0  # how much each decision adds to `evidence` for the type model
-    near_baseline: float = 0.5  # the starting chance of a player close to the baseline
+    near_baseline: float = 0.25  # the starting chance of a player close to the baseline
     type_head_start: float = 2.0  # predictive gain (in nats) that the type model starts with
 
 
@@ -450,8 +450,10 @@ class TypeModel(Beliefs):
         return dict(sorted(chances.items(), key=lambda item: -item[1]))
 
     def evidence(self, situation: str) -> float:
-        # A type says something about every situation, also about those not seen yet.
-        return self.settings.type_share * self.seen
+        # Before a habit is seen, the types say how people usually act, which was counted. So nothing
+        # speaks for holding back, apart from the chance that the opponent is near the baseline. That
+        # is in `OpponentModel.trust`.
+        return PLENTY
 
     def read(self, history, button, seat, hole, stack=STACK):
         return TypeReader(self, button, seat, hole, stack).read(history)
