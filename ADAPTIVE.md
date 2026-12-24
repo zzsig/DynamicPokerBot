@@ -67,7 +67,9 @@ python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed set
 - Opponents with a planted fault play the bot's own stored strategy, without solving. They change
   with the strategy, so results on two strategies are not comparable unless both use
   `--opponents-from published`.
-- The normal settings were chosen on the published strategy. They have not been tuned for another.
+- A strategy we trained ourselves uses its own settings (`TRAINED_SETTINGS`), which let the bot shift
+  further and sooner. Run F chose them. They were not tested on the published strategy, which keeps the
+  settings it was tuned with.
 
 ## How it is measured
 
@@ -454,6 +456,11 @@ plans for training and for solving, where the attacker must have the same bet si
 trained strategy is the last stage of the long run of 23 December 2026, once that has ended. Its stage
 is named here before tuning starts. If two cannot be told apart, both are tuned.
 
+Named on 24 December 2026, before tuning: batch 12 of that run, 11.7 billion deals. With the same bet
+sizes, the best attack wins 102 ± 38 bb/100 from it and at least 371 ± 62 from published. Solving was
+only tested on the trial strategy, where it made the attack from the turn much weaker (SOLVING.md). So
+the strongest is taken to be batch 12 with solving, and tuning uses batch 12 without it.
+
 **Opponents.** Those with a fault, and `itself`, play the bot's own stored strategy
 (`--opponents-from own`) in every part of run F.
 
@@ -499,3 +506,52 @@ hands to show a small gain. It checks for a large loss: no group's whole 95% ran
 
 **Misleading.** The attacks of run E are repeated on the final settings, with run E's marks, on the
 stored strategy without solving. With solving they would be far too slow, so that stays unmeasured.
+
+## Results of run F
+
+Raw results, scripts and reports: `retune-measurements/run-f` in the project's files. Commit 458c5ee,
+bb/100, on batch 12 without solving unless it says otherwise.
+
+**Tuning.** Two of the ten changes met the rule, and both let the bot shift more. The average is over
+the near-GTO and the simple group with equal weight, as gain over the settings before.
+
+| Change | Average | Near-GTO | Simple | |
+| --- | --- | --- | --- | --- |
+| cap 0.6 | -8.1 ± 1.9 | -4.6 ± 2.5 | -11.6 ± 3.8 | |
+| cap 0.95 | +4.7 ± 2.6 | +0.2 ± 3.1 | +9.3 ± 4.5 | kept |
+| evidence_needed 10 | +6.4 ± 3.3 | +2.2 ± 4.0 | +10.7 ± 4.6 | kept |
+| evidence_needed 40 | -8.5 ± 2.0 | -5.3 ± 3.4 | -11.6 ± 3.3 | |
+| worthwhile 100 | +1.6 ± 1.9 | +0.5 ± 2.6 | +2.7 ± 2.5 | |
+| worthwhile 400 | -3.5 ± 1.2 | -1.6 ± 2.4 | -5.3 ± 2.1 | |
+| behind_costs 1.0 | +0.1 ± 0.8 | -0.2 ± 0.8 | +0.4 ± 1.6 | |
+| behind_costs 2.0 | -0.4 ± 0.7 | -0.6 ± 0.6 | -0.2 ± 1.1 | |
+| trust_needed 1.5 | -0.0 ± 0.8 | -0.4 ± 1.5 | +0.4 ± 0.5 | |
+| trust_needed 6 | -0.3 ± 1.1 | -0.5 ± 1.9 | -0.1 ± 0.5 | |
+| **both kept, seed 3002** | **+12.0 ± 2.9** | +5.5 ± 4.1 | +18.6 ± 4.8 | kept |
+
+**Test on new opponents: all five marks were met**, so the new settings are used. Each cell compares the
+same 40,000 hands.
+
+| Opponent | Baseline | New settings | Old settings over baseline | New settings over baseline | New over old |
+| --- | --- | --- | --- | --- | --- |
+| leaky-calls-flop | +9.0 | +9.8 | +1.1 ± 2.1 | +0.8 ± 2.4 | -0.2 ± 1.3 |
+| leaky-folds-river | +1.0 | +0.7 | -0.3 ± 1.6 | -0.3 ± 1.5 | +0.0 ± 1.2 |
+| leaky-raises-river | -0.4 | -2.2 | -0.9 ± 1.6 | -1.8 ± 2.0 | -0.9 ± 1.4 |
+| leaky-passive-late | +0.6 | +0.7 | +0.6 ± 1.9 | +0.1 ± 2.2 | -0.5 ± 1.2 |
+| leaky-bluffs-early | +6.7 | +5.6 | +1.1 ± 3.1 | -1.1 ± 3.3 | -2.2 ± 2.7 |
+| leaky-tightens-up | +38.7 | +89.3 | +34.6 ± 8.3 | +50.5 ± 12.1 | +15.9 ± 8.3 |
+| loose-passive | +31.1 | +473.6 | +384.4 ± 27.0 | +442.5 ± 28.0 | +58.1 ± 13.7 |
+| loose-aggressive | +29.5 | +85.1 | +42.8 ± 9.3 | +55.7 ± 9.6 | +12.8 ± 6.5 |
+| overbettor | +15.5 | +47.3 | +23.6 ± 6.2 | +31.8 ± 7.1 | +8.2 ± 3.8 |
+| steady-bettor | +36.9 | +137.3 | +81.7 ± 13.9 | +100.4 ± 15.5 | +18.7 ± 9.9 |
+| itself | -2.9 | -3.6 | -0.1 ± 1.5 | -0.7 ± 1.4 | -0.6 ± 1.1 |
+| **6 leaky** | | | +6.0 ± 1.7 | +8.0 ± 2.2 | +2.0 ± 1.4 |
+| **4 with rules of their own** | | | +133.2 ± 10.7 | +157.6 ± 11.4 | +24.4 ± 5.2 |
+| **all 10** | | | +56.9 ± 4.3 | +67.9 ± 4.6 | +11.0 ± 2.2 |
+
+- **Mark 1 does not show a gain on near-GTO players in general.** One opponent, `leaky-tightens-up`,
+  carries it, and only in the first half, when it calls too much: +104.8 ± 22.8, then -3.7 ± 4.9.
+  The other five average -0.5 ± 1.2 with the new settings and +0.3 ± 1.1 with the old ones.
+- So adapting still earns from players who call too much and from simple players. Against a player close
+  to GTO whose fault is on one or two streets, it earns nothing and loses little.
+- `loose-passive` carries much of the average over the simple players.

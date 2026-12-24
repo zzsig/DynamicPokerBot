@@ -8,6 +8,7 @@ from conftest import StubStrategy
 from pokerbot import __main__ as cli
 from pokerbot import baseline, calibrate
 from pokerbot import cli as shared
+from pokerbot.adaptive import TRAINED_SETTINGS, AdaptSettings
 from pokerbot.match import Result
 from pokerbot.mislead import HABITS
 from pokerbot.search import SearchStrategy, Settings
@@ -261,3 +262,21 @@ def test_download_command(monkeypatch, tmp_path):
         monkeypatch.setattr(sys, "argv", ["baseline", *extra])
         baseline.main()
     assert calls == [("code", tmp_path / "chosen"), ("all", tmp_path / "chosen")]
+
+
+@pytest.mark.parametrize("trained", [True, False])
+@pytest.mark.parametrize("command", ["match", "attack", "watch"])
+def test_the_adapting_bot_uses_the_settings_of_its_strategy(
+        run, habits, monkeypatch, command, trained):
+    if trained:  # the stub then counts as a strategy we trained ourselves
+        monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
+        monkeypatch.setattr(StubStrategy, "folder", "ours", raising=False)
+    used = []
+    fresh = cli.AdaptiveBot.fresh
+    monkeypatch.setattr(cli.AdaptiveBot, "fresh",
+                        lambda *args: used.append(fresh(*args)) or used[-1])
+    extra = {"match": ["--session", "2", "--hands", "8", "--opponent", "maniac"],
+             "attack": ["--session", "2", "--hands", "8", "--mislead-hands", "1",
+                        "--mislead", "folds"], "watch": ["--hands", "1"]}[command]
+    run(command, "--adapt", *extra, *([] if command == "watch" else ["--workers", "1"]))
+    assert {bot.settings for bot in used} == {TRAINED_SETTINGS if trained else AdaptSettings()}
