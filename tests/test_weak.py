@@ -659,6 +659,10 @@ def test_kinds_have_the_habits_they_are_named_for():
     assert {"maniac", "one-shot"} == set(sorted(bets, key=bets.get)[-2:])
     chases = {name: folding(kind.habits, draw) for name, kind in PRACTICE.items()}
     assert min(chases, key=chases.get) == "chaser"
+    for hole in ("8h 3h", "6h 5s"):  # it likes suited cards, and close ones
+        start = spot(hole, "", [raise_to(250)], button=1)
+        folds = {name: folding(kind.habits, start) for name, kind in PRACTICE.items()}
+        assert min(folds, key=folds.get) == "chaser"
     cheapskate = PRACTICE["cheapskate"].habits
     assert folding(cheapskate, tiny) < 0.01
     assert folding(AVERAGE, huge) < 0.3 < 0.6 < folding(cheapskate, huge)
