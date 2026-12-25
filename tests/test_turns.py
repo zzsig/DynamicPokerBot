@@ -433,6 +433,25 @@ def test_near_gto_players_can_be_met_too(prior, monkeypatch, person, solves):
     assert raised <= {action.raise_to for action in strategy.spot(Hand(CARDS, 1).view()).actions}
 
 
+@pytest.mark.parametrize("person", turns.NEAR_GTO)
+def test_near_gto_players_can_play_another_strategy(prior, monkeypatch, person):
+    met = []
+
+    class Quick:
+        def __init__(self, hand, bot, known, rng):
+            met.append(known.base)
+
+        def value(self, decide):
+            return 1.0
+
+    monkeypatch.setattr(turns, "Spot", Quick)
+    asked, ours, theirs = [], StubStrategy(), StubStrategy()
+    monkeypatch.setattr(theirs, "decide", lambda view: asked.append(1) or StubStrategy.decide(ours, view))
+    turns.play_spot(ours, prior, person, ("adapting",), 5, "a", QUICK, theirs=theirs)
+    assert (met[0].base if person == "solved" else met[0]) is theirs
+    assert asked  # also in the hands before
+
+
 def test_a_near_gto_player_is_followed_like_anyone_else(prior):
     value = turns.play_spot(StubStrategy(), prior, "solved", ("adapting", "both"), 0, "c", QUICK)
     assert np.isfinite(value).all() and abs(value).max() < STACK
@@ -478,9 +497,9 @@ def test_the_command_saves_every_spot(prior, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(turns, "load_prior", lambda strategy, label: prior)
     met = []
 
-    def play_spot(strategy, prior, person, players, hands, name, street, stack):
+    def play_spot(strategy, prior, person, players, hands, name, street, stack, theirs):
         met.append(person.habits)
-        assert hands == 50 and street == "turn" and stack == 3000
+        assert hands == 50 and street == "turn" and stack == 3000 and theirs is None
         return np.arange(len(players), dtype=float)
 
     monkeypatch.setattr(turns, "play_spot", play_spot)
@@ -495,7 +514,8 @@ def test_the_command_saves_every_spot(prior, monkeypatch, tmp_path, capsys):
     assert list(saved["chips_by_spot"]) == list(weak.PRACTICE)
     assert saved["chips_by_spot"]["nit"] == {"solving": [0.0] * 3, "both": [1.0] * 3}
     assert "both over solving: +1.0 ± 0.0" in capsys.readouterr().out
-    for wrong in (["--spots", "1"], ["--hands", "-1"], ["--stack", "101"], ["--over", "adapting"]):
+    for wrong in (["--spots", "1"], ["--hands", "-1"], ["--stack", "101"], ["--opponents-from", "x"],
+                  ["--over", "adapting"]):
         monkeypatch.setattr("sys.argv", [*common, *wrong])
         with pytest.raises(SystemExit):
             turns.main()

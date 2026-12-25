@@ -38,22 +38,24 @@ def trained_folder(args) -> Path | None:
     return None if args.gaps else args.trained or download.folder()
 
 
+def open_trained(folder: Path) -> AnyStack | DepthStrategy:
+    """A strategy we trained ourselves, able to play any stack up to 100 big blinds."""
+    if has_sizes(folder):
+        return DepthStrategy(folder)
+    trained = TrainedStrategy(folder)
+    if trained.stack != STACK:
+        raise SystemExit(f"{folder} was trained for {trained.stack / BIG_BLIND:g} big blinds "
+                         "each. Pack it into a folder of sizes first: "
+                         f"python -m pokerbot.depths SIZES --add {shlex.quote(str(folder))}")
+    return AnyStack(trained)
+
+
 def make_strategy(args) -> AnyStack | DepthStrategy | SearchStrategy:
     """The chosen strategy, able to play any stack up to 100 big blinds."""
     folder = trained_folder(args)
     if not args.gaps and not args.trained:
         download.check()
-    if args.gaps:
-        strategy = AnyStack(GtoStrategy(gaps=args.gaps))
-    elif has_sizes(folder):
-        strategy = DepthStrategy(folder)
-    else:
-        trained = TrainedStrategy(folder)
-        if trained.stack != STACK:
-            raise SystemExit(f"{folder} was trained for {trained.stack / BIG_BLIND:g} big blinds "
-                             "each. Pack it into a folder of sizes first: "
-                             f"python -m pokerbot.depths SIZES --add {shlex.quote(str(folder))}")
-        strategy = AnyStack(trained)
+    strategy = AnyStack(GtoStrategy(gaps=args.gaps)) if args.gaps else open_trained(folder)
     first = getattr(args, "solve", None)
     if first == "flop":
         return SearchStrategy(strategy, Settings(first_street=first))
