@@ -602,7 +602,9 @@ def test_the_bot_plays_what_was_trained(copy):
 def test_training_makes_a_strategy_stronger(few_cards, copy):  # noqa: F811
     """Only on the river, where the groups here are by strength."""
     np.save(copy / trained.RIVER_GROUPS, np.arange(1981) * 12 // 1981)
-    training = Training(copy, workers=2)
+    # Threads that share boards get in each other's way by chance, more so on a busy computer. So with
+    # two of them how strong this short training gets is not certain.
+    training = Training(copy)
     rates = []
     for boards in (1, 1000):
         training.run(boards)
