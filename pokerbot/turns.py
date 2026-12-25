@@ -181,7 +181,8 @@ class Spot:
             kept = min(1.0, size / LEAST)
             # Every way to play draws the same number for the same line.
             if kept and Random(f"{self.name}-keep-{step}").random() < kept:
-                total += self._follow(after, decide, mine, their, step) / kept
+                # It counts for the lines left out, and is more likely to be followed further for it.
+                total += self._follow(after, decide, mine / kept, their, step)
         return total
 
     def _one_size(self, table: dict, theirs, path) -> dict:
