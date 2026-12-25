@@ -14,8 +14,9 @@ from pokerbot.weak import AVERAGE, Habits, Kind, Person
 class Moody(Person):
     """Plays by its habits, except for a stretch of hands now and then when it plays by others."""
 
-    def __init__(self, habits: Habits, other: Habits, every: int, lasts: int, first: int):
-        super().__init__(habits)
+    def __init__(self, habits: Habits, other: Habits, every: int, lasts: int, first: int,
+                 name: str = ""):
+        super().__init__(habits, name)
         self.moods = habits, other
         self.every, self.lasts, self.first = every, lasts, first
         self.hands = 0
@@ -34,7 +35,7 @@ class MoodyKind(Kind):
         rng = Random(f"person-{name}")
         return Moody(self.habits.vary(rng, self.variation), self.other.vary(rng, self.variation),
                      every=rng.randint(40, 80), lasts=rng.randint(12, 25),
-                     first=rng.randint(10, 60))
+                     first=rng.randint(10, 60), name=name)
 
 
 # Each is a random one of the counted people in WEAK-PLAYERS.md, not used in a set before. The last

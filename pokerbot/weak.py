@@ -8,6 +8,8 @@ each of those, and it is not consistent: near a limit it goes either way.
 A kind of player, such as "station", is a set of habits. No two people of a kind are the same, so
 every session meets a new one whose habits all differ a little, from `Kind.meet`.
 
+With fewer than 60 big blinds people go all in more, and each plays a little differently than with more.
+
 `PRACTICE` is for building and tuning the bot. The players in `weak_final` are only for final
 tests: do not read that file if you work on the bot. `python -m pokerbot.score` plays both sets.
 """
@@ -37,6 +39,16 @@ LATE = {"flop": 0, "turn": 1, "river": 2}
 # they check a great hand when acting first or second.
 RAISES_FIRST = (0.85, 0.7, 0.3)
 HIDES = {True: (2.1, 1.5, 1.2), False: (1.4, 1.0, 0.4)}
+# The habits are fitted to hands with 60 to 160 big blinds. The rest is only for hands with fewer.
+SHORT = 60
+# The same person plays a little differently then: up to so many big blinds, by so much (`vary`).
+MOVES = ((17, 0.9), (SHORT, 0.6))
+# With so many big blinds, half of the raises before the flop put in all of them at once: the first
+# raise of a hand, the second, and later ones.
+ALL_IN_WITH = (5, 17, 60)
+# How many big blinds an all in before the flop may cost until people call it with fewer hands than
+# usual, and how fast these get fewer when it costs more: after one, two and more raises.
+ALL_IN_CALLS = ((2, 1.3), (8, 1.75), (15, 1.0))
 SHARE, POINT, FACTOR = "share", "point", "factor"  # how a habit differs between people
 
 
@@ -219,8 +231,8 @@ def _likely(distance: float, blur: float) -> float:
 class Person:
     """Plays by `habits`. What it does depends only on what it can see, never on the past."""
 
-    def __init__(self, habits: Habits = Habits()):
-        self.habits = habits
+    def __init__(self, habits: Habits = Habits(), name: str = ""):
+        self.habits, self.name = habits, name
 
     def new_hand(self):
         pass
@@ -230,10 +242,14 @@ class Person:
 
     def decide(self, view: View) -> Decision:
         """The exact chance of every action."""
+        habits, short = self.habits, view.stack < SHORT * BIG_BLIND
+        if short:
+            moves = next(by for most, by in MOVES if view.stack <= most * BIG_BLIND)
+            habits = _moved(habits, self.name, moves)
         if view.street == "preflop":
-            going_on, raising, sizes = self._before_flop(view)
+            going_on, raising, sizes = self._before_flop(view, habits, short)
         else:
-            going_on, raising, sizes = self._after_flop(view)
+            going_on, raising, sizes = self._after_flop(view, habits)
         if not view.can_raise:
             going_on, raising, sizes = max(going_on, raising), 0.0, {}
         if not view.to_call:
@@ -241,22 +257,25 @@ class Person:
         going_on = max(going_on, raising)
         chances = {FOLD: 1 - going_on} if view.to_call else {}
         chances[view.passive] = going_on - raising
+        at_once = _all_in_at_once(view) if short and sizes else 0.0
         for amount, share in sizes.items():
-            action = self._raise(view, amount)
-            chances[action] = chances.get(action, 0.0) + raising * share
+            action = self._raise(view, amount, 0.95 if short else 0.6)
+            chances[action] = chances.get(action, 0.0) + raising * share * (1 - at_once)
+        if at_once:
+            action = view.raise_to(view.max_raise_to)
+            chances[action] = chances.get(action, 0.0) + raising * at_once
         return Decision(tuple(chances), tuple(chances.values()), "habits")
 
     @staticmethod
-    def _raise(view: View, amount: float):
+    def _raise(view: View, amount: float, most_of_it: float):
         """People bet round numbers, and put in the rest when most of it would be in already."""
         action = view.raise_to(50 * round(amount / 50))
         most = view.max_raise_to
-        return view.raise_to(most) if action.raise_to > 0.6 * most else action
+        return view.raise_to(most) if action.raise_to > most_of_it * most else action
 
-    def _before_flop(self, view):
-        h = self.habits
+    def _before_flop(self, view, h, short):
         place = favourites(h.likes_aces, h.likes_suited, h.likes_close)[preflop_class(view.hole)]
-        raises = _raises(view)
+        raises, all_in = _raises(view), short and not view.can_raise  # the other player is
 
         def with_share(share, blur=h.mixes):
             return _likely(_limit(share, blur) - place, blur)
@@ -278,7 +297,9 @@ class Person:
             # After only calling, people seldom fold to a small raise, and raise only their best
             # hands. Those who fold more to other raises also do so here.
             folds_more = (1 - h.defends) / (1 - Habits().defends)
-            kept = min(1.0, (2.3 * BIG_BLIND / highest) ** (1.55 * h.fears_raises * folds_more))
+            usual, price = (1.2, view.to_call) if all_in else (2.3, highest)
+            kept = min(1.0, (usual * BIG_BLIND / price)
+                       ** (1.55 * h.fears_raises * folds_more))
             return (of_those_played(kept), with_share(h.reraises / 2, h.mixes / 2),
                     {highest * h.raise_times: 1.0})
         # The shares are for the usual sizes: 2.5, 8 and 22 big blinds. They shrink for more.
@@ -286,16 +307,22 @@ class Person:
         smaller = min(1.3, (usual / highest) ** h.fears_raises)
         calling = (h.defends, h.stands, 1.5 * h.all_in_with)[min(raises, 3) - 1]
         raising = (h.reraises, h.all_in_with, h.all_in_with)[min(raises, 3) - 1]
+        if all_in:
+            calling = (h.defends, h.stands, 2.5 * h.reraises)[min(raises, 3) - 1]
+            usual, faster = ALL_IN_CALLS[min(raises, 3) - 1]
+            smaller = min(1.3, (usual * BIG_BLIND / view.to_call) ** (faster * h.fears_raises))
+        elif raises > 1:  # with few big blinds more hands are worth it
+            raising *= max(1.0, 45 * BIG_BLIND / view.stack)
         return (with_share(min(0.97, calling * smaller)), with_share(raising * min(1, smaller)),
                 {highest * h.raise_times: 1.0})
 
-    def _after_flop(self, view):
-        h, hand = self.habits, feel(view.hole, view.board)
+    def _after_flop(self, view, h):
+        hand = feel(view.hole, view.board)
         late = LATE[view.street]
         need = h.calls_with + h.fears_later * late
         great = _likely(hand.made - GREAT, h.unsteady)
         if not view.to_call:
-            return 1.0, self._betting(view, hand, need, great), self._sizes(view, hand.made)
+            return 1.0, self._betting(view, h, hand, need, great), self._sizes(view, h, hand.made)
         before, first = view.pot - view.to_call, view.seat != view.button
         price = view.to_call / before
         size = max(-3.0, min(3.0, math.log2(price / 0.5)))
@@ -330,9 +357,10 @@ class Person:
         return (going_on + (1 - going_on) * bluff, raising,
                 {max(view.street_bets) * h.raise_times: 1.0})
 
-    def _betting(self, view, hand, need, great):
+    @staticmethod
+    def _betting(view, h, hand, need, great):
         """The chance of betting when nobody has bet yet on this street."""
-        h, late, first = self.habits, LATE[view.street], view.seat != view.button
+        late, first = LATE[view.street], view.seat != view.button
         last, fresh = _last_raise(view)
         led = last == view.seat
         # A good pair is bet more often when nobody has shown strength, or nobody can act after it.
@@ -353,9 +381,10 @@ class Person:
         return (value * (1 - min(0.95, hides) * great)
                 + (1 - value) * min(1.0, bluff * (1 + hand.draw)))
 
-    def _sizes(self, view, made):
+    @staticmethod
+    def _sizes(view, h, made):
         """Three bets around the usual one. A tell moves the choice between them."""
-        h, late = self.habits, LATE[view.street]
+        late = LATE[view.street]
         shown = made if made >= LOW_PAIR * 0.8 else h.acts_like
         weights = [weight * math.exp(6 * h.tell * step * (shown - 0.6))
                    for step, weight in ((-1, 0.25), (0, 0.5), (1, 0.25))]
@@ -365,6 +394,21 @@ class Person:
         apart = (0.45, 0.7, 0.8)[late]
         return {usual * math.exp(step * apart) * view.pot: weight / sum(weights)
                 for step, weight in zip((-1, 0, 1), weights)}
+
+
+@lru_cache(maxsize=1 << 12)
+def _moved(habits: Habits, name: str, by: float) -> Habits:
+    """The habits of the same person with few big blinds."""
+    return habits.vary(Random(f"short-{name}"), by)
+
+
+def _all_in_at_once(view: View) -> float:
+    """The chance that a bet or raise with few big blinds is all of them, whatever the usual size."""
+    if view.street == "preflop":
+        most = ALL_IN_WITH[min(_raises(view), 2)] * BIG_BLIND
+        return 1 / (1 + (view.stack / most) ** 2)
+    left = (view.stacks[view.seat] - view.to_call) / (view.pot + view.to_call)
+    return 1 / (1 + 3 * left ** 2)
 
 
 def _raises(view: View) -> int:
@@ -427,7 +471,7 @@ class Kind:
 
     def meet(self, name: str) -> Person:
         """The same name always gives the same person."""
-        return self.play(self.habits.vary(Random(f"person-{name}"), self.variation))
+        return self.play(self.habits.vary(Random(f"person-{name}"), self.variation), name)
 
 
 AVERAGE = Habits()

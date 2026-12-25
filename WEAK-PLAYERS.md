@@ -187,6 +187,35 @@ Over the 25 habits they are 1.0 to 2.1 standard deviations from the middle perso
 misses its aim by about half a standard deviation, and betting with nothing is mostly too frequent. `extreme-2`
 hardly ever bets, and still bets a little more often than that person's hands show.
 
+## With fewer than 60 big blinds
+
+All habits are fitted to hands with 60 to 160 big blinds, and all scores here are with 100. For tests with
+fewer, 430,000 more hands of casual people were counted. From about 17 on they fold, bet and raise after the flop
+about as often as with more, and so do the players here. What differs is going all in. That was added for fewer
+than 60, and nothing changes from 60 on. Real people first, then the casual player:
+
+| Big blinds each | 8 to 12 | 17 to 25 | 35 to 50 |
+| --- | --- | --- | --- |
+| The button's first raise is all in | 23 / 20 | 4 / 6 | 1 / 1 |
+| The big blind's raise of a raise is all in | 74 / 83 | 42 / 42 | 13 / 14 |
+| Folds to an all in that is the first raise | 77 / 77 | 82 / 84 | 91 / 93 |
+| after raising first | 27 / 36 | 57 / 64 | 80 / 82 |
+| after raising a raise | 0 / 8 | 6 / 8 | 22 / 22 |
+| A bet after the flop is all in, with 1 to 1.5 pots left | 26 / 26 | 21 / 29 | 21 / 24 |
+| Folds to a bet on the flop that is not all in | 57 / 49 | 50 / 47 | 47 / 46 |
+| on the river | 56 / 60 | 54 / 54 | 52 / 55 |
+
+Before that, these players never made an all in the first raise. And with 17 to 50 big blinds they folded 70% to
+86% instead of 6% to 22% when they had raised a raise and the other player went all in.
+
+**The same person plays a little differently with fewer chips.** Of the people who played both, the habits with 17
+to 50 big blinds go together with those at 60 to 160 with a correlation of about 0.9 (0.66 to 0.96 for the 15
+habits counted), and those with 8 to 17 of about 0.75 (0.45 to 0.90). So each person's habits here move by 0.6 of the
+usual difference between two people below 60 big blinds, and by 0.9 up to 17, always the same way. What the bot
+learned about someone at 100 big blinds is then mostly right at 25, and less so at 12.
+
+The counts are in `short_stacks.json` in the folder named above.
+
 ## Rules for the final set
 
 `pokerbot/weak_final.py` holds eight other players. Each is a real person of the counts, drawn at random:
@@ -218,7 +247,7 @@ poor ones, as far as their hands show. They only prove something while nobody tu
 
 The default bot for each stack size, without solving, 40 sessions, seed 7, in bb/100 with 95% ranges.
 "Adapting" is the bot with its default settings (0.95 and 10), which also recognizes types of player. (Code
-5ac679b, whose bot is that of main at 703b160.)
+5ac679b, whose bot is that of main at 703b160. What was added later for fewer than 60 big blinds changes nothing here.)
 
 | Player | Not adapting, 300 hands | Adapting, first 50 | Adapting, first 100 | Adapting, 300 hands | Reachable |
 | --- | --- | --- | --- | --- | --- |
@@ -315,4 +344,8 @@ Raw results: `/mnt/project-files/weak-players/` in the project's shared folder.
 - Calls of a second raise before the flop are still a little too strict, see the table of first cards. And
   everyone likes suited and close cards about equally, `chaser` aside, because too few hands are shown to
   count that for each person.
+- With 8 to 25 big blinds, real opponents call more on the button instead of raising (35% to 39% against 15%). They
+  do so with more chips too: other people play with few. A person who is met with 100 first does not start to.
+- With 8 to 35 big blinds, people fold 20% to 35% to a second raise that is not all in, and the casual player 33% to
+  42%. On the flop its all ins are nothing or a draw a little too often.
 - A person here never changes because of how the bot plays, except as its habits already say.
