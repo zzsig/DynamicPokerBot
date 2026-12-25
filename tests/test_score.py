@@ -183,14 +183,14 @@ def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_p
     code, copy = Path(weak.__file__).read_text(), tmp_path / "weak.py"
     monkeypatch.setattr(weak, "__file__", str(copy))
     for text, same in ((code + "\n# a comment\n", True), (code.replace("  # ", "  # So: "), True),
-                       (code.replace("traps=0.75", "traps=0.76"), False)):
+                       (code.replace("traps=0.18", "traps=0.19"), False)):
         assert text != code
         copy.write_text(text)
         assert (score.people_version("practice") == before) == same
 
 
 @pytest.mark.parametrize("args", [
-    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-9"), ("--deals", 75),
+    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-17"), ("--deals", 75),
     ("--set", "final", "--player", "nit"), ("--reachable", 2)])
 def test_bad_options(run, args):
     with pytest.raises(SystemExit):
@@ -209,5 +209,5 @@ def test_the_casual_player_has_no_mistake_of_its_own(run):
 
 
 def test_one_bot_and_the_final_set(run):
-    output = run("--set", "final", "--player", "final-9", *SMALL[4:], "--bots", "baseline")
-    assert "final-9" in output and "adapting" not in output
+    output = run("--set", "final", "--player", "final-17", *SMALL[4:], "--bots", "baseline")
+    assert "final-17" in output and "adapting" not in output

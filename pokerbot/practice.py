@@ -7,6 +7,7 @@ change style during a session, to test that the bot notices.
 
 from random import Random
 
+from pokerbot.boards import board_table, combo_index
 from pokerbot.opponents import OPPONENTS, BettingBot, GtoBot, StyleBot
 from pokerbot.strategy import Decision
 from pokerbot.table import Action, View
@@ -20,7 +21,9 @@ class LeakyBot(GtoBot):
         self.source, self.target, self.share, self.streets = source, target, share, streets
 
     def decide(self, view: View) -> Decision:
-        decision = self.strategy.decide(view)
+        return self.leak(view, self.strategy.decide(view))
+
+    def leak(self, view: View, decision: Decision) -> Decision:
         if self.streets and view.street not in self.streets:
             return decision
         row = list(decision.probabilities)
@@ -38,6 +41,22 @@ class LeakyBot(GtoBot):
 
     def act(self, view: View, rng: Random) -> Action:
         return self.decide(view).pick(rng)
+
+
+class PickyLeakyBot(LeakyBot):
+    """A leak only with hands that beat between `low` and `high` of the possible hands."""
+
+    def __init__(self, strategy, source, target, share, streets=None, low=0.0, high=1.0):
+        super().__init__(strategy, source, target, share, streets)
+        self.low, self.high = low, high
+
+    def picks(self, hole, board) -> bool:
+        return self.low <= board_table(board).strength[combo_index(hole)] < self.high
+
+    def decide(self, view: View) -> Decision:
+        if not self.picks(view.hole, view.board):
+            return self.strategy.decide(view)
+        return super().decide(view)
 
 
 class SwitchingBot:
@@ -116,6 +135,21 @@ OPENINGS = {
     "reraiser": lambda s, n: StyleBot(call_above=0.45, raise_above=0.65, bluff=0.2, size=0.9),
     "half-bluffer": lambda s, n: BettingBot(bet=0.5, size=1.0, continue_above=0.7),
 }
+# Added to test solving against the opponent's habits (see EXPLOITING.md). In the last four the leak
+# depends on the hand, as it would with a person, which is not how the bot pictures a leak.
+SOLVED = {
+    "leaky-folds-third": lambda s, n: LeakyBot(s, "passive", "fold", 0.35),
+    "leaky-calls-after": lambda s, n: LeakyBot(s, "fold", "passive", 0.45,
+                                               ("flop", "turn", "river")),
+    "leaky-raises-middle": lambda s, n: LeakyBot(s, "passive", "raise", 0.3, ("flop", "turn")),
+    "leaky-timid-turn": lambda s, n: LeakyBot(s, "raise", "passive", 0.8, ("turn",)),
+    "leaky-folds-weak": lambda s, n: PickyLeakyBot(s, "passive", "fold", 1.0, high=0.5),
+    "leaky-calls-fair": lambda s, n: PickyLeakyBot(s, "fold", "passive", 0.8, low=0.35),
+    "leaky-bluffs-weak": lambda s, n: PickyLeakyBot(s, "passive", "raise", 0.4,
+                                                    ("turn", "river"), high=0.4),
+    "leaky-value-only": lambda s, n: PickyLeakyBot(s, "raise", "passive", 1.0,
+                                                   ("turn", "river"), high=0.75),
+}
 # Kept unplayed until the settings have been tuned on the strongest strategy (run F in ADAPTIVE.md).
 RETUNED = {
     "leaky-calls-flop": lambda s, n: LeakyBot(s, "fold", "passive", 0.45, ("flop",)),
@@ -131,7 +165,7 @@ RETUNED = {
     "overbettor": lambda s, n: StyleBot(call_above=0.5, raise_above=0.88, bluff=0.08, size=2.0),
     "steady-bettor": lambda s, n: BettingBot(bet=0.35, size=0.6, continue_above=0.55),
 }
-PRACTICE = TUNING | HELD_OUT | CONFIRM | OPENINGS | RETUNED
+PRACTICE = TUNING | HELD_OUT | CONFIRM | OPENINGS | SOLVED | RETUNED
 # The fairest test: these play the baseline itself with one fault.
 NEAR_BASELINE = [name for name in PRACTICE if name.startswith("leaky-")]
 # Beating these says little, because almost any change to the baseline wins more from them.

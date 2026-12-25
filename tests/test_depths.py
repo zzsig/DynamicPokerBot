@@ -245,11 +245,13 @@ def test_the_trained_option_takes_one_size_or_several(folder, trainings):
     assert isinstance(one, AnyStack) and isinstance(one.base, TrainedStrategy)
 
 
+@pytest.mark.parametrize("first", ["turn", "flop"])
 @pytest.mark.parametrize("stack, size", [(900, 10), (2_600, 20), (10_000, 100)])
-def test_solving_works_with_several_sizes(folder, strategy, trainings, tmp_path, stack, size):
-    """Before the turn the bot plays the nearest size, and expects the same of the other player."""
-    bot = cli.make_strategy(Namespace(gaps=None, trained=folder, solve=True))
-    bot.settings = Settings(turn_rounds=2, turn_cards=1, river_rounds=2)
+def test_solving_works_with_several_sizes(folder, strategy, trainings, tmp_path, stack, size, first):
+    """Before solving, the bot plays the nearest size, and expects the same of the other player."""
+    bot = cli.make_strategy(Namespace(gaps=None, trained=folder, solve=first))
+    assert bot.settings.first_street == first
+    bot.settings = Settings(first, flop_rounds=1, turn_rounds=2, turn_cards=1, river_rounds=2)
     alone = SearchStrategy(DepthStrategy(pack(trainings[size], tmp_path).parent), bot.settings)
     rng, solved = Random(stack), 0
     for number in range(20):
@@ -258,7 +260,7 @@ def test_solving_works_with_several_sizes(folder, strategy, trainings, tmp_path,
             view = game.view()
             decision = bot.decide(view)
             assert decision == alone.decide(view)
-            if view.street in ("preflop", "flop"):
+            if view.street == "preflop" or view.street == "flop" != first:
                 assert decision == strategy.decide(view)
             else:
                 assert decision.source == "solved"

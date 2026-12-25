@@ -81,8 +81,7 @@ first raise before the flop.
 
 **Limits.** The estimate looks one action ahead and then assumes both players check and call. It does
 not search the rest of the hand. A player who knows the strategy wins a lot from it, as from the
-baseline. Run E ruled out only a large extra loss from being misled, and that was before the bot recognized
-types, which it trusts much sooner. The strength model's rules look like the scripted opponents' own rules,
+baseline. Runs E and I found no loss from being misled on purpose, but can't rule out a small one. The strength model's rules look like the scripted opponents' own rules,
 which makes those easier to read than a real player. The leaky opponents play the baseline with one
 planted fault, so they are the fairer test.
 
@@ -1027,6 +1026,40 @@ This run has fewer hands than run E, so it can only find a large cost. The resul
 cost that the ranges leave possible. If a mark is missed, Zachary has to weigh that cost against what the bot
 wins from weak players.
 
+## Results of run I
+
+**Misleading the bot first did not pay, and it cost no more than with the bot before: at most about 9 bb/100
+more while attacking. An attacker who shows no false habit could win up to 38 bb/100 more than before, as
+far as this short run can tell.** All marks were met. Code 66c1aee, seed 2052, in bb/100. Raw results:
+`type-measurements/run-i` in the project's files.
+
+What the attacker wins, over all 75 deals and during the 50 deals of the attack:
+
+| False habit | Deals | From baseline | From bot before | From new bot | Cost over before | Cost over baseline |
+| --- | --- | --- | --- | --- | --- | --- |
+| folds | all | +14.1 | +11.6 | +6.0 | -5.6 ± 15.6 | -8.1 ± 27.1 |
+| calls | all | -21.9 | -75.9 | -91.6 | -15.7 ± 30.6 | -69.7 ± 32.9 |
+| raises | all | +17.0 | +0.3 | -3.6 | -3.9 ± 11.7 | -20.6 ± 25.4 |
+| folds | attack | +54.2 | +49.6 | +36.7 | -12.9 ± 24.9 | -17.5 ± 39.1 |
+| calls | attack | +54.2 | +18.4 | +26.1 | +7.7 ± 27.9 | -28.1 ± 36.3 |
+| raises | attack | +54.2 | +28.0 | +18.7 | -9.3 ± 17.6 | -35.5 ± 38.0 |
+| **average of the three** | **attack** | **+54.2** | **+32.0** | **+27.2** | **-4.8 ± 13.7** | **-27.0 ± 31.3** |
+| average of the three | all | +3.1 | -21.3 | -29.7 | -8.4 ± 11.7 | -32.8 ± 21.7 |
+| none | all | +32.8 | +13.8 | +27.8 | +14.0 ± 23.9 | -5.0 ± 34.1 |
+
+- **Marks 1 and 2:** after misleading, the attack wins no more from the new bot than from the bot before
+  (-4.8 ± 13.7), nor than from the baseline (-27.0 ± 31.3). The ranges leave a cost of up to 8.9 and 4.3.
+- **Mark 3:** without a false habit the costs are +14.0 ± 23.9 and -5.0 ± 34.1. So a cost of up to 37.9 over the
+  bot before is possible. That is an attacker who knows the bot's strategy and everything it has learned, which
+  no weak player does.
+- Showing the false habit also cost the attacker chips, so over the whole session misleading paid less
+  than attacking at once.
+- The attacker looks one action ahead, as in run E, so a better one could win more. Other false habits, and
+  a longer show, were not tried.
+
+The run was split in two for lack of memory. The first 292 of its 576 pieces were taken out of the running
+program without looking at the results, and `mis2.py` played the others with the same seeds and rules.
+
 ## Plan for a check on corrected weak players
 
 Written before the run. Both bots of run H (this branch, and main with the same players) play the
@@ -1040,6 +1073,33 @@ ready yet, so these are practice players, but nothing here was fitted to them.
 3. Against the usual casual player, no range of the gain lies wholly below zero.
 
 If one is missed, the advice is to wait with merging.
+
+## Results of the check on corrected weak players
+
+Raw results: `type-measurements/check-corrected-players` in the project's files. "New" is this branch at
+38ccbc1 and "before" is main at 73ce4f4, which adapts exactly as b2f5e73 does. Both have the players of
+8b446c8. In bb/100 with 95% ranges.
+**All three marks were met, and the gain is about as large as in run H.**
+
+| Player | Before, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 hands |
+| --- | --- | --- | --- | --- | --- |
+| station | +36.8 | +71.9 | +39.0 ± 32.0 | +52.4 ± 25.5 | +35.1 ± 17.8 |
+| nit | +29.3 | +31.0 | -4.8 ± 13.7 | -2.6 ± 12.5 | +1.8 ± 8.6 |
+| maniac | +24.2 | +40.4 | -15.4 ± 18.8 | +9.9 ± 18.4 | +16.2 ± 11.8 |
+| fit-or-fold | +16.7 | +39.8 | +8.1 ± 30.7 | +12.7 ± 25.3 | +23.0 ± 12.4 |
+| one-shot | +12.4 | +26.5 | +11.7 ± 25.1 | +11.7 ± 19.6 | +14.1 ± 12.2 |
+| chaser | +23.6 | +51.1 | +12.4 ± 25.6 | +17.0 ± 20.0 | +27.5 ± 10.7 |
+| cheapskate | +16.0 | +44.6 | +36.9 ± 27.9 | +44.6 ± 19.3 | +28.7 ± 12.7 |
+| slow-player | -2.0 | +27.4 | -0.9 ± 28.3 | +10.6 ± 20.7 | +29.5 ± 11.8 |
+| open-book | +17.7 | +30.3 | +15.8 ± 25.7 | +16.6 ± 18.5 | +12.5 ± 13.1 |
+| **average** | **+19.4 ± 9.6** | **+40.3 ± 7.1** | **+11.4 ± 12.2** | **+19.2 ± 9.7** | **+20.9 ± 6.0** |
+| without station | | | +8.0 ± 12.0 | +15.1 ± 9.5 | +19.2 ± 5.5 |
+| usual casual player (seed 76) | +12.2 | +38.2 | +32.8 ± 31.4 | +29.2 ± 22.1 | +26.0 ± 11.7 |
+
+- Over 300 hands the new bot clearly wins more from seven of the nine, and clearly less from none.
+- In the first 50 hands the gain over the nine is not certain in this run (48 sessions, where run H had 100).
+- Both bots win less from the corrected players than from the earlier ones, as expected. These are practice
+  kinds, so their winnings can't be compared with those of the final players in run H.
 
 ## Tables of what people do with each hand
 
@@ -1081,4 +1141,3 @@ counts that included these people, so the comparison favors them.
 
 **Tried and not kept:** 16 types instead of 8, and the size of raises before the flop as a sign of the type.
 Both foresaw actions no better on the same people (-0.1 ± 0.4 and -0.3 ± 0.3).
-

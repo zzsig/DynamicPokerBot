@@ -372,13 +372,17 @@ class StrengthModel(Beliefs):
         return self._cache[key]
 
     def chances(self, state, seat, weights, table):
+        return self.by_strength(state, seat, table.strength)
+
+    def by_strength(self, state, seat, strength: np.ndarray) -> np.ndarray:
+        """The three chances, along a new last axis, for hands of any strengths."""
         return self._by_strength(state.situation(seat), _rounded_price(state, seat))[
-            _bins(table)]
+            _bins(strength)]
 
     def learn(self, record: HandRecord, decisions) -> None:
         for state, weights, action, _ in decisions:
             situation = state.situation(1 - record.seat)
-            bins = _bins(board_table(state.board))
+            bins = _bins(board_table(state.board).strength)
             if record.shown is not None:  # now the hand is known, not just its likely range
                 strengths = np.zeros(BINS)
                 strengths[bins[combo_index(record.shown)]] = 1
@@ -412,8 +416,8 @@ class StrengthModel(Beliefs):
         self._cache = {}
 
 
-def _bins(table: BoardTable) -> np.ndarray:
-    return np.minimum((table.strength * BINS).astype(int), BINS - 1)
+def _bins(strength: np.ndarray) -> np.ndarray:
+    return np.minimum((strength * BINS).astype(int), BINS - 1)
 
 
 def _rounded_price(state: PublicState, seat: int) -> float:
