@@ -1,113 +1,123 @@
 """Common types of player, so that the bot can recognize one within a few hands.
 
-A type says how often such players bet, raise, call and fold in each kind of spot. Each type covers a
-range of players, so it stands for `SAMPLES` different sets of habits in every spot. One further type
-plays the baseline, perhaps with a leak.
+A type says how often such players bet, raise, call and fold in each kind of decision, with hands of each
+strength, and how large they bet with them. People of one type still differ, so a type stands for `SAMPLES`
+different sets of habits in every spot. One further type plays close to the baseline, perhaps with a leak.
 
 `opponent_model.TypeModel` learns which type an opponent is and, within it, which habits they have.
 
-The types come from counts of real people: 3,228 who each played 100 to 499 two-player no-limit hands
-for up to $1 and $2 in 2009, 706,051 hands in all. They are the eight groups that explain those counts
-best. Source: Juho Kim, A Dataset of Poker Hand Histories, doi 10.5281/zenodo.24632964, CC BY 4.0. No
-test opponent of `opponents`, `practice` or `weak` was used.
+`people.npz` holds the types. They were fitted to 330,328 two-player hands of 3,843 real people in 2009, as
+ADAPTIVE.md describes. Source of the hands: Juho Kim, A Dataset of Poker Hand Histories,
+doi 10.5281/zenodo.24632964, CC BY 4.0. No test opponent of `opponents`, `practice` or `weak` was used.
+`near` holds tables of the same form for the last type. Each was fitted to the play of one of the four strong
+strategies named in `strong`, with 100 big blinds, half against itself and half against casual players.
 """
 
 from functools import lru_cache
-from statistics import NormalDist
+from pathlib import Path
 
 import numpy as np
 
-from pokerbot.public import FOLD_, PASSIVE_, RAISE_
-from pokerbot.table import STREETS
+from pokerbot.boards import board_table
+from pokerbot.cards import COMBOS, RANKS
+from pokerbot.public import PASSIVE_, RAISE_, PublicState
 
+FILE = Path(__file__).with_name("people.npz")
 NEAR_BASELINE = "plays close to the standard strategy"
 # The spots in which a player's habits are taken to be unrelated, apart from what the type says.
 BLIND, LIMPED, RAISED, RERAISED = "blind", "limped", "raised", "reraised"  # before the flop
-LEADS, KEEPS_ON, STABS = "leads", "keeps on", "stabs"  # free to check after it
-BET, BET_AGAIN = "bet", "bet again"  # facing a bet, or a raise, after it
-SPOTS = (BLIND, LIMPED, RAISED, RERAISED, LEADS, KEEPS_ON, STABS, BET, BET_AGAIN)
-FREE = (LIMPED, LEADS, KEEPS_ON, STABS)
-
-# Each type and how many in 100 people are of it.
-TYPES = {
-    "raises often, but folds to raises": 20,
-    "folds too much": 18,
-    "raises often and rarely folds": 15,
-    "checks and calls, but rarely raises": 15,
-    "only calls at first, then bets": 15,
-    "calls too much": 8,
-    "calls nearly everything before the flop": 6,
-    "raises nearly every hand": 2,
-}
-# How often people of each type, in the order above, do something when they can, in %. The first
-# column is how much people of one type differ, as a standard deviation in log odds.
-RAISES = {
-    (BLIND, "preflop"): (0.67, 70, 64, 67, 35, 47, 47, 12, 98),
-    (LIMPED, "preflop"): (0.60, 27, 22, 33, 21, 34, 38, 19, 35),
-    (RAISED, "preflop"): (0.55, 16, 12, 16, 7, 13, 16, 6, 21),
-    (RERAISED, "preflop"): (0.61, 7, 7, 7, 7, 7, 7, 7, 7),
-    (LEADS, "flop"): (0.64, 71, 62, 59, 52, 69, 57, 74, 72),
-    (KEEPS_ON, "turn"): (0.39, 48, 41, 45, 43, 62, 49, 73, 45),
-    (KEEPS_ON, "river"): (0.40, 43, 36, 45, 45, 58, 49, 69, 40),
-    (STABS, "flop"): (0.73, 10, 13, 8, 18, 30, 19, 28, 14),
-    (STABS, "turn"): (0.48, 31, 24, 25, 21, 38, 20, 27, 31),
-    (STABS, "river"): (0.51, 27, 22, 30, 29, 44, 30, 42, 28),
-    (BET, "flop"): (0.47, 20, 11, 15, 8, 15, 10, 8, 18),
-    (BET, "turn"): (0.45, 13, 7, 11, 6, 12, 8, 7, 11),
-    (BET, "river"): (0.40, 8, 5, 10, 9, 10, 9, 13, 8),
-    (BET_AGAIN, "flop"): (0.45, 12, 12, 12, 12, 12, 12, 12, 12),
-}
-FOLDS = {
-    (BLIND, "preflop"): (1.39, 100, 97, 96, 47, 50, 37, 18, 88),  # if they do not raise
-    (RAISED, "preflop"): (0.48, 57, 56, 40, 43, 38, 22, 29, 46),
-    (RERAISED, "preflop"): (0.71, 51, 48, 27, 37, 36, 13, 16, 55),
-    (BET, "flop"): (0.31, 42, 56, 40, 48, 44, 41, 41, 43),
-    (BET, "turn"): (0.31, 43, 54, 38, 44, 41, 36, 34, 49),
-    (BET, "river"): (0.31, 52, 60, 48, 53, 53, 51, 48, 55),
-    (BET_AGAIN, "flop"): (0.42, 42, 39, 35, 36, 41, 33, 39, 44),
-}
+# Free to check: after raising last, to someone who raised last, and otherwise.
+LEADS, KEEPS_ON, INTO, STABS = "leads", "keeps on", "into", "stabs"
+BET, BET_AGAIN = "bet", "bet again"  # facing a bet, or a raise, after the flop
+SPOTS = (BLIND, LIMPED, RAISED, RERAISED, LEADS, KEEPS_ON, INTO, STABS, BET, BET_AGAIN)
 SAMPLES = 120  # sets of habits for each type in each spot
-ODD_SHARE = 0.15  # the share of them that differ `ODD_TIMES` as much, for one untypical habit
-ODD_TIMES = 3
+# How much people of one type differ, in log odds: in how often they raise, how often they fold, and how
+# much more often they raise their best hands than their worst. See `_heavy_steps`.
+SPREAD = {"raises": 0.6, "folds": 0.75, "honest": 0.5}
 STEPS = 40  # strengths, from 0 to 1, are rounded to this many steps
 _MIDDLE = (np.arange(STEPS) + 0.5) / STEPS
-# People hold better hands than any two cards in some spots. A share of `x ** HELD` of theirs is weaker
-# than strength `x`.
-HELD = {BLIND: 1.0, LIMPED: 1.0, RAISED: 1.0, RERAISED: 1.4, LEADS: 1.4, KEEPS_ON: 1.6, STABS: 1.1,
-        BET: 1.1, BET_AGAIN: 1.6}
-# How people of all types react to the size of a bet or raise. Sizes are on a scale where 0 stands for the
-# price of a bet of the pot, and 1 more for twice the price. For each spot: the size that `RAISES` and
-# `FOLDS` hold for, how much the log odds of folding grow with each step, and the size from which they
-# hardly grow any more.
-SIZES = {RAISED: (-0.2, 0.45, 2.5), RERAISED: (-0.1, 1.0, 2.3), BET: (-0.8, 0.7, 1.5),
-         BET_AGAIN: (-1.1, 0.55, 0.3)}
-RAISES_FALL = 0.5  # how much the log odds of raising fall with each step
-# Someone who only called before the flop folds less and raises less when that is raised (in log odds).
-LIMPER_FOLDS, LIMPER_RAISES = -0.7, -1.2
+# Before the flop people like some hands better than their strength says. This is added to the log odds of
+# beating another hand: for two of a suit, for neighbours (less with each rank between), and for a pair.
+SUITED, CONNECTED, PAIRED = 1.0, 2.0, 1.5
+SIZE_CUTS = (0.42, 0.7, 1.15)  # between the four sizes of bets, as a share of the pot
 RARELY = 0.004  # nobody is certain to take or avoid a legal action
-# The highest share of bets and raises that are bluffs.
-MOST_BLUFFS = {BLIND: 0.3, LIMPED: 0.4, RAISED: 0.3, RERAISED: 0.3, LEADS: 0.8, KEEPS_ON: 0.7,
-               STABS: 0.8, BET: 0.4, BET_AGAIN: 0.3}
-LEAKS = 60  # sets of habits in each spot for players near the baseline
+LEAKS = 60  # sets of habits in each spot for players near the baseline, for each strong strategy
 
 
-def spot_of(situation: str) -> str:
-    """The spot that a `PublicState.situation` belongs to."""
-    street, _, rest = situation.partition(" ")
+def kind_of(state: PublicState, seat: int) -> tuple[str, float]:
+    """The kind of decision `seat` faces, and the size of the bet to call, on a scale of its own.
+
+    It tells more kinds apart than `PublicState.situation`. The size is 0 for a bet of the pot, 1 more for
+    twice as much, and kept within 2 steps of that.
+    """
+    owed, street = state.to_call(seat), state.street
+    if owed:
+        pots = owed / (sum(state.paid) - owed)
+        size = round(4 * min(max(np.log2(pots), -2.0), 2.0)) / 4
     if street == "preflop":
-        return {"blind": BLIND, "free": LIMPED}.get(rest, RERAISED if rest.startswith("raised")
-                                                    else RAISED)
-    if rest.startswith("free"):
-        return STABS if rest != "free after raising" else LEADS if street == "flop" else KEEPS_ON
-    return BET_AGAIN if rest.startswith("raised") else BET
+        if not owed:
+            return "pre limped", 0.0
+        if not state.raises:
+            return "pre blind", 0.0
+        if state.raises > 1:
+            return "pre reraised", size
+        return "pre limp-raised" if seat == state.button else "pre raised", size
+    if owed:
+        if state.raises > 1:
+            return "raised", size
+        return f"{street} bet by {'leader' if state.last_raiser == 1 - seat else 'other'}", size
+    last = {None: "nobody", seat: "self"}.get(state.last_raiser, "other")
+    quiet = " quiet" if state.quiet and last != "nobody" else ""
+    return f"{street} free {last} {'second' if seat == state.button else 'first'}{quiet}", 0.0
 
 
-def size_step(cost: float) -> float:
-    """The size of the bet that makes calling cost `cost`, on the scale of `SIZES`, in quarter steps."""
-    if cost <= 0:
-        return 0.0
-    pots = cost / max(1 - 2 * cost, 1e-9)
-    return round(4 * min(max(np.log2(pots), -3.0), 2.5)) / 4
+def spot_of(kind: str) -> str:
+    """The spot that a kind of decision belongs to."""
+    if kind.startswith("pre "):
+        return {"pre blind": BLIND, "pre limped": LIMPED, "pre reraised": RERAISED}.get(kind, RAISED)
+    if " free" not in kind:
+        return BET_AGAIN if kind == "raised" else BET
+    if " self" in kind:
+        return LEADS if kind.startswith("flop") else KEEPS_ON
+    return INTO if kind.endswith("other first") else STABS
+
+
+def size_bin(state: PublicState, seat: int, raise_to: int) -> int:
+    """Which of the four sizes a bet or raise is."""
+    owed = state.to_call(seat)
+    pots = (raise_to - max(state.bets)) / (sum(state.paid) + owed)
+    return int(np.searchsorted(SIZE_CUTS, pots))
+
+
+def steps_of(strength: np.ndarray) -> np.ndarray:
+    return np.minimum((strength * STEPS).astype(int), STEPS - 1)
+
+
+@lru_cache(maxsize=1024)
+def hand_steps(board: tuple[str, ...]) -> np.ndarray:
+    """The step of strength of each hand, as people see it. Impossible hands have step 0."""
+    strength = board_table(board).strength
+    if board:
+        return steps_of(strength)
+    liked = np.log(strength / (1 - strength))
+    for i, (first, second) in enumerate(COMBOS):
+        gap = abs(RANKS.index(first[0]) - RANKS.index(second[0]))
+        liked[i] += SUITED * (first[1] == second[1])
+        liked[i] += CONNECTED * max(5 - gap, 0) / 4 if gap else PAIRED
+    liked = liked.round(9)
+    ordered = np.sort(liked)
+    return steps_of((np.searchsorted(ordered, liked, "left")
+                     + np.searchsorted(ordered, liked, "right")) / 2 / len(liked))
+
+
+def _heavy_steps(count: int) -> np.ndarray:
+    """Even steps through a distribution like the normal one, but with more extreme values.
+
+    It is Student's t with two degrees of freedom. A few people do have habits far from everyone else's,
+    such as calling nearly every bet, and the bot can only learn what it thinks possible.
+    """
+    share = (np.arange(count) + 0.5) / count
+    return (2 * share - 1) / np.sqrt(2 * share * (1 - share))
 
 
 class PlayerTypes:
@@ -115,91 +125,105 @@ class PlayerTypes:
 
     def __init__(self, prior):
         self.prior = prior
-        self.names = [*TYPES, NEAR_BASELINE]
+        saved = np.load(FILE)
+        # Type (or strong strategy, in `_near`), block, knot of strength, action.
+        self._logits, self._near = saved["logits"].astype(float), saved["near"].astype(float)
+        self.common = saved["shares"].astype(float)  # how common each type is
+        self._knots, self._sizes = saved["knots"], saved["sizes"]
+        self._first = {}
+        place = 0
+        for kind, blocks in zip(saved["kinds"].tolist(), saved["blocks"].tolist()):
+            self._first[kind] = place, blocks
+            place += blocks
+        self.names = [*saved["names"].tolist(), NEAR_BASELINE]
+        types = len(self.common)
         rng = np.random.default_rng(1)
-        grid = (np.arange(SAMPLES) + 0.5) / SAMPLES
-        normal = np.array([NormalDist().inv_cdf(share) for share in grid])
-        odd = np.where(np.arange(SAMPLES) < round(ODD_SHARE * SAMPLES), ODD_TIMES, 1)
-
-        def mixed(steps):
-            """Even steps in a random order for each type, so that few samples cover the range."""
-            return np.stack([rng.permutation(steps) for _ in TYPES])
-
+        # Even steps in a random order for each type, so that few samples cover the range.
+        steps = _heavy_steps(SAMPLES)
         self._habits = {spot: {
-            "folds": mixed(normal) * odd, "raises": mixed(normal) * odd,  # against their type
-            "bluffs": mixed(grid * MOST_BLUFFS[spot]),  # the share of raises with worse hands
-            "scared": mixed(0.5 + grid),  # how much of that reaction to the size they show
-            "random": mixed(0.2 * grid)[:, :, None],  # how often folding ignores the cards
-            "blur": mixed(0.02 + 0.1 * grid)[:, :, None],  # how blurred the limits are
-            "keen": mixed(0.6 + 0.4 * grid),  # the chance of raising with a good enough hand
-        } for spot in SPOTS}
+            habit: spread * np.stack([rng.permutation(steps) for _ in range(types)])
+            for habit, spread in SPREAD.items()} for spot in SPOTS}
         # Leaks are factors on how often they fold and raise, compared with calling. In every spot
-        # half of the samples have none.
+        # half of the samples have none. An unknown strong player may play like one of the strategies
+        # in one spot and like another in the next, so every strategy comes with every leak.
         leaks = np.exp(rng.normal(0, 0.8, (len(SPOTS), LEAKS, 2)))
         leaks[:, :LEAKS // 2] = 1
-        self._leaks = dict(zip(SPOTS, leaks))
-        self._tables = {}
+        self._leaks = dict(zip(SPOTS, np.tile(leaks, (1, len(self._near), 1))))
+        self._tables, self._bets = {}, {}
 
     def __deepcopy__(self, memo):
         return self
 
-    def rules(self, situation: str, cost: float) -> np.ndarray:
+    def _usual(self, tables: np.ndarray, kind: str, size: float) -> np.ndarray:
+        """Log odds of folding, passive play and the four sizes of raises, by table and strength."""
+        first, blocks = self._first[kind]
+        logits = tables[:, first:first + blocks]
+        if blocks > 1:
+            at = np.array([np.interp(size, self._sizes, row) for row in np.eye(blocks)])
+            logits = np.einsum("b,tbka->tka", at, logits)
+        else:
+            logits = logits[:, 0]
+        between = np.array([np.interp(_MIDDLE, self._knots, row) for row in np.eye(len(self._knots))])
+        return np.einsum("ks,tka->tsa", between, logits)
+
+    def rules(self, kind: str, size: float, can_raise: bool = True) -> np.ndarray:
         """The three chances (first axis) for each type, sample and step of strength.
 
-        `cost` is the price of calling, as in `public.price`. The baseline type is left out.
+        The baseline type is left out: see `near_rules`.
         """
-        key = situation, size_step(cost)
+        key = kind, size, can_raise
         if key not in self._tables:
-            self._tables[key] = self._rules(*key)
+            habits = self._habits[spot_of(kind)]
+            folds, raises, honest = (habits[name][:, :, None] for name in ("folds", "raises", "honest"))
+            self._tables[key] = self._table(self._logits, kind, size, can_raise, folds,
+                                            raises + honest * (2 * _MIDDLE - 1))
         return self._tables[key]
 
-    def _rules(self, situation, size):
-        spot, street = spot_of(situation), situation.split()[0]
-        if spot == BET_AGAIN:
-            street = "flop"  # too rare to count for each street
-        habits = self._habits[spot]
-        place = _MIDDLE ** HELD[spot]  # among the hands that people hold here
+    def near_rules(self, kind: str, size: float, can_raise: bool = True) -> np.ndarray:
+        """The three chances (first axis) for each sample and step of strength of the baseline type.
 
-        def above(limit):
-            return 1 / (1 + np.exp(np.clip((limit[:, :, None] - place) / habits["blur"], -50, 50)))
+        The samples are all leaks of the first strong strategy, then those of the next.
+        """
+        key = NEAR_BASELINE, kind, size, can_raise
+        if key not in self._tables:
+            folds, raises = np.log(self._leaks[spot_of(kind)][:LEAKS]).T[:, None, :, None]
+            rules = self._table(self._near, kind, size, can_raise, folds, raises)
+            self._tables[key] = rules.reshape(3, -1, STEPS)
+        return self._tables[key]
 
-        def how_often(table, habit, more):
-            spread, *usual = table[spot, street]
-            usual = np.clip(np.array(usual) / 100, 0.005, 0.995)[:, None]
-            return 1 / (1 + (1 / usual - 1) * np.exp(-spread * habits[habit] - more))
+    def _table(self, tables, kind, size, can_raise, folds, raises) -> np.ndarray:
+        """`folds` and `raises` say how much higher the log odds of those are than usual."""
+        usual = np.exp(self._usual(tables, kind, size))[:, None]
+        up = usual[..., 2:].sum(-1) * np.exp(raises)
+        fold = np.broadcast_to(usual[..., 0] * np.exp(folds), up.shape)
+        table = np.stack([fold, np.broadcast_to(usual[..., 1], up.shape), up])
+        table /= table.sum(axis=0)
+        if not can_raise:
+            table[PASSIVE_] += table[RAISE_]
+            table[RAISE_] = 0
+        legal = np.array([" free" not in kind and kind != "pre limped", True, can_raise])
+        table = np.where(legal[:, None, None, None], np.maximum(table, RARELY), 0)
+        return (table / table.sum(axis=0)).astype(np.float32)
 
-        dearer = scared = 0.0
-        if spot in SIZES:
-            usual, scared, most = SIZES[spot]
-            dearer, scared = size - usual, scared * habits["scared"] * (min(size, most) - usual)
-        limped = "limped" in situation
-        up = np.zeros((len(TYPES), SAMPLES, STEPS))
-        raises = how_often(RAISES, "raises", LIMPER_RAISES * limped - RAISES_FALL * dearer)
-        if "all-in" not in situation:
-            good = np.minimum(raises * (1 - habits["bluffs"]) / habits["keen"], 0.98)
-            bluffs = np.minimum(raises * habits["bluffs"] / (1 - good), 0.98)[:, :, None]
-            strong = above(1 - good)
-            up = np.clip(strong * habits["keen"][:, :, None] + (1 - strong) * bluffs,
-                         RARELY, 1 - RARELY)
-        fold = np.zeros_like(up)
-        if spot not in FREE:
-            folds = how_often(FOLDS, "folds", LIMPER_FOLDS * limped + scared)
-            if spot == BLIND:
-                folds = folds * (1 - raises)
-            # Hands that would fold are sometimes raised as a bluff instead.
-            random = habits["random"][:, :, 0]
-            needed = np.clip((folds / (1 - up[:, :, 0]) - random / 2) / (1 - random), 0, 1)
-            folding = habits["random"] / 2 + (1 - habits["random"]) * (1 - above(needed))
-            fold = np.clip(folding, RARELY, 1 - RARELY) * (1 - up)
-        table = np.empty((3, *up.shape), dtype=np.float32)
-        table[FOLD_], table[PASSIVE_], table[RAISE_] = fold, 1 - fold - up, up
-        return table
+    def bet_sizes(self, kind: str, size: float) -> np.ndarray:
+        """How likely a bet or raise has each of the four sizes, by type and strength."""
+        key = kind, size
+        if key not in self._bets:
+            people, strong = (np.exp(self._usual(tables, kind, size)[..., 2:])
+                              for tables in (self._logits, self._near))
+            average = np.einsum("t,tsa->sa", self.common, people)
+            sizes = [each / each.sum(-1, keepdims=True) for each in (people, average, strong)]
+            # Strong players differ in the sizes that they like, so half of it is what people do.
+            near = (sizes[1] + sizes[2].mean(axis=0)) / 2
+            chances = np.concatenate([sizes[0], near[None]])
+            self._bets[key] = 0.95 * chances + 0.05 / chances.shape[-1]
+        return self._bets[key]
 
-    def near_rates(self, situation: str) -> np.ndarray:
+    def near_rates(self, kind: str, situation: str) -> np.ndarray:
         """How often each sample of the baseline type folds, plays passively and raises."""
         usual = self.prior.rates(situation)
-        folds, raises = self._leaks[spot_of(situation)].T
-        rates = usual * np.stack([folds, np.ones(LEAKS), raises], axis=1)
+        folds, raises = self._leaks[spot_of(kind)].T
+        rates = usual * np.stack([folds, np.ones(len(folds)), raises], axis=1)
         return rates / rates.sum(axis=1, keepdims=True)
 
 

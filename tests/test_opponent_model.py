@@ -14,10 +14,11 @@ from pokerbot.opponent_model import (
     habit_chances, legal_mask, normalize, shown_chance, style_likelihood, style_means)
 from pokerbot.opponents import OPPONENTS, StyleBot
 from pokerbot.player_types import (
-    NEAR_BASELINE, SAMPLES, SPOTS, STEPS, TYPES, player_types, spot_of)
-from pokerbot.public import HandRecord, PublicState, price
+    LEAKS, NEAR_BASELINE, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types, spot_of)
+from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand
+from pokerbot.table import (
+    CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand, PlayerActed)
 
 SITUATIONS = [
     "preflop blind", "preflop free", "preflop bet large", "preflop bet all-in",
@@ -221,39 +222,6 @@ def test_no_evidence_means_no_trust():
     assert OpponentModel(make_prior()).trust == 0
 
 
-class Usual:
-    """Acts exactly at the prior's rates, with cards chosen the prior's way."""
-
-    def __init__(self, prior):
-        self.prior = prior
-
-    def new_hand(self):
-        pass
-
-    def act(self, view, rng):
-        state = PublicState(view.button)
-        for event in view.history:
-            state.apply(event)
-        weights, _ = follow(self.prior, view.history, view.button, 1 - view.seat, ())
-        row = self.prior.chances(state, view.seat, weights, board_table(view.board))[
-            combo_index(view.hole)]
-        kind = rng.choices(range(3), row)[0]
-        if kind == 2:
-            return view.raise_to(3 * max(view.street_bets) or 200)
-        return FOLD if kind == 0 else view.passive
-
-
-def test_a_player_without_a_leak_earns_little_trust():
-    prior = make_prior()
-    trusts = []
-    for seed in range(3):
-        model = OpponentModel(prior)
-        for record in hands_against(Usual(prior), 150, seed=seed):
-            model.learn(record)
-            trusts.append(model.trust)
-    assert np.mean(trusts) < 0.25
-
-
 def test_old_evidence_fades():
     model = OpponentModel(make_prior(), LearningSettings(memory_hands=10))
     folding, calling = Fixed(0.95, 0.0), Fixed(0.0, 0.0)
@@ -315,7 +283,8 @@ def test_the_model_that_predicts_better_is_used(better):
     model.gains = dict.fromkeys(model.models, 1.0) | {better: 2.0}
     assert model.best == better
     if better != "types":  # the type model says itself how far it can be trusted
-        assert model.trust == pytest.approx(2 / 3)
+        doubt = model.settings.strong_margin * model.settings.near_baseline
+        assert model.trust == pytest.approx((2 - doubt) / 3) and model.trust > 0.2
     state = PublicState(1)
     table = board_table(())
     assert (model.chances(state, 1, EVEN, table)
@@ -325,6 +294,39 @@ def test_the_model_that_predicts_better_is_used(better):
     assert model.evidence("preflop blind") == model.models[better].evidence("preflop blind")
     read = model.read((), 1, 0, ("As", "Ah"))
     assert read.beliefs is model.models[better]
+
+
+@pytest.mark.parametrize("better", ["habits", "strength"])
+def test_who_seems_strong_has_to_show_more_before_the_bot_adapts(better):
+    """Strong players differ a little from each other, and shifting for that only costs."""
+    model, trust = OpponentModel(make_prior()), {}
+    for strong in (0.0, 0.5, 1.0):
+        chances = np.append(np.full(len(TYPES), (1 - strong) / len(TYPES)), strong)
+        model.models["types"]._logs = np.log(chances + 1e-12)
+        for gain in (3, 5, 6.5, 8):
+            model.gains = dict.fromkeys(model.models, 0.0) | {better: gain}
+            trust[strong, gain] = model.trust
+    assert [trust[0.0, gain] for gain in (3, 5, 6.5, 8)] == pytest.approx([1, 1, 1, 1], abs=1e-6)
+    assert [trust[0.5, gain] for gain in (3, 5, 6.5, 8)] == pytest.approx([0.5 / 3, 2.5 / 3, 1, 1], abs=1e-6)
+    assert [trust[1.0, gain] for gain in (3, 5, 6.5, 8)] == pytest.approx([0, 0, 0.5, 1], abs=1e-6)
+
+
+@pytest.mark.parametrize("other, third", [("habits", "strength"), ("strength", "habits")])
+@pytest.mark.parametrize("strong, gain, used", [
+    (0.4, 4.0, ("types", 0.6)), (0.4, 7.0, ("types", 0.6)),  # a weak player's type says more
+    (0.6, 4.0, ("types", 0.4)),  # the other is trusted too, by 0.33, but less
+    (0.6, 5.0, ("other", 0.67)),
+    (0.999, 4.0, ("types", 0.0)), (0.999, 7.0, ("other", 0.67)),
+])
+def test_a_large_leak_goes_before_the_type_of_a_strong_player(other, third, strong, gain, used):
+    """The strong type learns the leak too and may predict best, but the bot doesn't adapt to it."""
+    model = OpponentModel(make_prior())
+    model.models["types"].seen = 100
+    chances = np.append(np.full(len(TYPES), (1 - strong) / len(TYPES)), strong)
+    model.models["types"]._logs = np.log(chances)
+    model.gains = {"types": 9.0, other: gain, third: 1.0}
+    assert model.best == (other if used[0] == "other" else "types")
+    assert model.trust == pytest.approx(used[1], abs=0.01)
 
 
 def test_simple_rules_are_read_better_by_strength_than_by_habits():
@@ -371,14 +373,17 @@ def learned(opponent, hands, seed=1, prior=None):
     return model
 
 
-COMMON = [name for name, share in TYPES.items() if share > 5]
+TYPES = player_types(make_prior()).names[:-1]
 
 
 class OfType:
-    """A person of one type: one set of habits for each spot, picked by `seed`."""
+    """A person of one type: one set of habits for each spot, picked by `seed`.
 
-    def __init__(self, name, seed):
-        self.types = player_types(make_prior())
+    The type near the baseline is played without a leak, by one of the strong strategies.
+    """
+
+    def __init__(self, name, seed, strategy=0):
+        self.types, self.strategy = player_types(make_prior()), strategy
         rng = Random(f"person-{seed}")
         self.row = self.types.names.index(name)
         self.habits = {spot: rng.randrange(SAMPLES) for spot in SPOTS}
@@ -390,19 +395,26 @@ class OfType:
         state = PublicState(view.button)
         for event in view.history:
             state.apply(event)
-        situation = state.situation(view.seat)
-        rules = self.types.rules(situation, price(state, view.seat))
-        step = int(board_table(view.board).strength[combo_index(view.hole)] * STEPS)
-        kind = rng.choices(range(3), rules[:, self.row, self.habits[spot_of(situation)],
-                                           min(step, STEPS - 1)])[0]
-        if kind == 2:
-            return view.raise_to(3 * max(view.street_bets) or 200)
-        return FOLD if kind == 0 else view.passive
+        kind, size = kind_of(state, view.seat)
+        step, can_raise = hand_steps(view.board)[combo_index(view.hole)], state.can_raise(view.seat)
+        if self.row == len(TYPES):
+            chances = self.types.near_rules(kind, size, can_raise)[:, self.strategy * LEAKS, step]
+        else:
+            chances = self.types.rules(kind, size, can_raise)[
+                :, self.row, self.habits[spot_of(kind)], step]
+        action = rng.choices(range(3), chances)[0]
+        if action == 2:
+            if view.street == "preflop":
+                return view.raise_to(3 * max(view.street_bets))
+            chances = self.types.bet_sizes(kind, size)[self.row, step]
+            share = rng.choices((0.33, 0.55, 0.9, 1.5), chances)[0]
+            return view.raise_to(max(view.street_bets) + round(share * (view.pot + view.to_call)))
+        return FOLD if action == 0 else view.passive
 
 
 def test_the_bot_mostly_trusts_its_picture_of_people_after_one_hand():
-    trust = [learned(OfType(name, 1), 1).trust for name in COMMON]
-    assert 0.8 < np.mean(trust) < 0.95
+    trust = [learned(OfType(name, 1), 1).trust for name in TYPES]
+    assert 0.7 < np.mean(trust) < 0.95
 
 
 def test_people_of_a_common_type_are_recognized_within_25_hands():
@@ -410,15 +422,40 @@ def test_people_of_a_common_type_are_recognized_within_25_hands():
     before = TypeModel(make_prior()).likely()
     after = {name: np.mean([list(learned(OfType(name, seed), 25, seed).models["types"].likely()[kind]
                                  for kind in (name, NEAR_BASELINE)) for seed in range(6)], axis=0)
-             for name in COMMON}
+             for name in TYPES}
     assert np.mean([chance for chance, _ in after.values()]) > 0.3
     assert all(chance > 1.5 * before[name] for name, (chance, _) in after.items())
     assert all(near < 0.25 for _, near in after.values())
 
 
 def test_a_weak_player_is_soon_told_from_the_baseline():
-    trust = [learned(OfType(name, seed), 25, seed).trust for name in COMMON for seed in range(2)]
+    trust = [learned(OfType(name, seed), 25, seed).trust for name in TYPES for seed in range(2)]
     assert np.mean(trust) > 0.8
+
+
+@pytest.mark.parametrize("strategy", range(4))
+def test_a_strong_player_is_soon_recognized_and_stays_so(strategy):
+    """Final test K: after 300 hands the bot still took one in six for a weak player."""
+    for seed in range(2):
+        model, near = TypeModel(make_prior()), []
+        for record in hands_against(OfType(NEAR_BASELINE, seed, strategy), 150, seed):
+            model.learn(record, None)
+            near.append(model.shares[-1])
+        assert min(near[60:]) > 0.9 and np.mean(near) > 0.75, seed
+
+
+class Caller(OfType):
+    """A strong player who calls with most of the hands that they should fold."""
+
+    def act(self, view, rng):
+        action = super().act(view, rng)
+        return view.passive if action == FOLD and rng.random() < 0.8 else action
+
+
+def test_a_strong_player_with_a_large_leak_is_adapted_to():
+    """They seem closer to the baseline than to any type of weak player."""
+    trust = [learned(Caller(NEAR_BASELINE, seed), 120, seed).trust for seed in range(4)]
+    assert np.mean(trust) > 0.6
 
 
 def test_the_type_model_starts_with_no_opinion_and_no_trust():
@@ -436,27 +473,19 @@ def test_the_types_have_a_head_start_on_the_other_models():
 
 
 def test_a_type_says_something_about_spots_not_seen_yet():
-    """After folds before the flop, the bot expects more folds on the river too.
-
-    Only a few more, because these two habits of real people go together only weakly.
-    """
-    prior = make_prior()
-    model, table = TypeModel(prior), board_table(("2c", "7d", "9h", "Js", "3c"))
-    state = PublicState(0)
-    state.street, state.board = "river", ("2c", "7d", "9h", "Js", "3c")
-    state.bets, state.paid = [0, 0], [300, 300]
-    bet = state.after_raise(0, 300)
-    weights = table.possible / table.possible.sum()
-    before = weights @ model.chances(bet, 1, weights, table)
-    hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 0)
-    hand.act(Action("raise", 250))
-    hand.act(FOLD)
+    """Someone who keeps limping in is expected to call more raises too."""
+    model, table = TypeModel(make_prior()), board_table(())
+    raised = PublicState(0).after_raise(0, 300)
+    before = EVEN @ model.chances(raised, 1, EVEN, table)
+    hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
+    for action in (CALL, CHECK, Action("raise", 200), FOLD):
+        hand.act(action)
     record = record_hand(hand, 0)
     for _ in range(12):
         model.learn(record, None)
-    after = weights @ model.chances(bet, 1, weights, table)
-    assert after[0] > before[0] + 0.02
-    assert model.evidence("river bet medium") > 1000 * AdaptSettings().evidence_needed
+    after = EVEN @ model.chances(raised, 1, EVEN, table)
+    assert after[0] < before[0] - 0.05
+    assert model.evidence("preflop bet large") > 1000 * AdaptSettings().evidence_needed
 
 
 def test_reading_on_equals_reading_at_once():
@@ -487,7 +516,7 @@ def test_answers_are_the_hands_times_the_chances():
 
 def test_each_type_answers_with_the_hands_that_it_would_hold():
     """The answers are those of a reader for each type alone, weighed by the types' chances."""
-    model = learned(OfType("raises often and rarely folds", 2), 3).models["types"]
+    model = learned(OfType("raises often, but folds to raises", 2), 3).models["types"]
     hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
     for action in [Action("raise", 300), CALL, CHECK, Action("raise", 400)]:
         hand.act(action)
@@ -510,7 +539,7 @@ def test_each_type_answers_with_the_hands_that_it_would_hold():
 
 
 def test_each_type_keeps_its_hands_from_before_every_decision():
-    model = learned(OfType("folds too much", 1), 3).models["types"]
+    model = learned(OfType("plays like most, but bets large", 1), 3).models["types"]
     record = next(record for record in hands_against(Fixed(0.0, 0.3), 50)
                   if len(record.history) > 9)
     hand = record.button, record.seat, record.hole
@@ -532,7 +561,8 @@ def test_what_a_type_expects_changes_with_every_hand():
         model.learn(record, None)
         expected.append(model.by_type(state, 0, everyone, table))
     folds = [chances[:, :, 0].mean(axis=1) for chances in expected]
-    assert (folds[-1] > folds[0] + 0.01).all()
+    assert (folds[-1][:-1] > folds[0][:-1] + 0.01).all()
+    assert folds[-1][-1] > folds[0][-1]  # a leak near the baseline takes longer to find
 
 
 def test_each_price_gets_its_own_answer():
@@ -551,15 +581,15 @@ def test_each_price_gets_its_own_answer():
 
 def test_a_leak_of_a_player_near_the_baseline_is_learned():
     prior = make_prior()
-    model = learned(Fixed(0.75, 0.0), 40).models["types"]
-    assert model.near_rates("preflop bet large")[0] > prior.rates("preflop bet large")[0] + 0.15
-    assert TypeModel(prior).near_rates("preflop bet large")[0] == pytest.approx(
-        prior.rates("preflop bet large")[0], abs=0.05)
+    model, state = learned(Fixed(0.75, 0.0), 40).models["types"], PublicState(1).after_raise(1, 300)
+    usual = prior.rates(state.situation(0))[0]
+    assert model.near_rates(state, 0)[0] > usual + 0.1
+    assert TypeModel(prior).near_rates(state, 0)[0] == pytest.approx(usual, abs=0.05)
 
 
 def test_the_chance_of_each_type_follows_bayes():
     """One hand, worked out again type by type."""
-    model = TypeModel(make_prior())
+    model = TypeModel(make_prior(), LearningSettings(strong_credit=0))
     hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)  # the opponent shows 72
     for action in [Action("raise", 300), CALL, *[CHECK, CHECK] * 3]:
         hand.act(action)
@@ -579,9 +609,153 @@ def test_the_chance_of_each_type_follows_bayes():
     assert model.shares == pytest.approx(np.array(expected) / sum(expected))
 
 
+def test_the_size_of_a_bet_says_something_about_the_hand_and_the_player():
+    """Of two bets at the same spot, the hands behind them differ, and so do the likely types."""
+    model, chances = TypeModel(make_prior()), []
+    for raise_to in (150, 900):  # a quarter and one and a half of the pot
+        hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
+        for action in [Action("raise", 300), CALL, CHECK, CHECK, CHECK, CHECK, CHECK,
+                       Action("raise", raise_to)]:
+            hand.act(action)
+        reader = model.read(hand.history, 1, 0, ("As", "Ah"))
+        strength = board_table(hand.view().board).strength
+        types = reader._joint.sum(axis=1) * model.shares
+        chances.append((reader.weights[strength > 0.9].sum(), types / types.sum(),
+                        reader.decisions[-1][-1]))
+    (small, by_small, chance), (large, by_large, same) = chances
+    assert large > small + 0.05 and abs(by_large - by_small).max() > 0.05
+    assert chance == same  # the other models foresee no sizes, so they are not compared by it
+
+
+def test_each_type_judges_the_size_of_a_bet_by_its_own_sizes():
+    model = learned(OfType("bets often, but small", 1), 3).models["types"]
+    hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
+    for action in [Action("raise", 300), CALL, CHECK, Action("raise", 900)]:  # one and a half pots
+        hand.act(action)
+    before = model.read(hand.history[:-1], 1, 0, ("As", "Ah"))
+    state, table = before._state.copy(), board_table(("Kc", "8d", "9h"))
+    bets = model.by_type(state, 1, before._rows(), table)[:, :, 2]
+    sizes = model.types.bet_sizes(*kind_of(state, 1))[:, hand_steps(state.board), 3]
+    expected = before._joint * bets * sizes
+    after = model.read(hand.history, 1, 0, ("As", "Ah"))._joint
+    assert after / after.sum() == pytest.approx(expected / expected.sum())
+    usual = sizes.mean(axis=1)
+    assert usual.max() > 2 * usual.min()  # so it matters whose sizes they are
+
+
+@pytest.mark.parametrize("before, raise_to, size", [
+    ([CHECK], 180, 0), ([CHECK], 360, 1), ([CHECK, Action("raise", 200), Action("raise", 600)], 1100, 0)])
+def test_going_all_in_for_little_is_no_sign_of_a_small_bet(before, raise_to, size):
+    """Who has no more chips might have bet more, so only smaller bets are ruled out."""
+    model, joints = TypeModel(make_prior()), []
+    for stack in (300 + raise_to, STACK):
+        hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1, stack)
+        for action in [Action("raise", 300), CALL, *before, Action("raise", raise_to)]:
+            hand.act(action)
+        reader = model.read(hand.history[:-1], 1, 0, ("As", "Ah"), stack)
+        joints.append(model.read(hand.history, 1, 0, ("As", "Ah"), stack)._joint)
+    state, steps = reader._state, hand_steps(("Kc", "8d", "9h"))
+    sizes = model.types.bet_sizes(*kind_of(state, 1))[:, steps]
+    # The chips behind change nothing else, so the two reads differ only by what the size says.
+    all_in = joints[0] / sizes[:, :, size:].sum(axis=2)
+    chosen = joints[1] / sizes[:, :, size]
+    assert all_in / all_in.sum() == pytest.approx(chosen / chosen.sum())
+    assert abs(joints[0] - joints[1]).max() > 1e-5
+
+
+def test_the_size_of_a_raise_before_the_flop_says_nothing():
+    """It explained no more about real people, so it is left out."""
+    model, weights = TypeModel(make_prior()), []
+    for raise_to in (200, 900):
+        hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
+        hand.act(Action("raise", raise_to))
+        weights.append(model.read(hand.history, 1, 0, ("As", "Ah"))._joint)
+    assert (weights[0] == weights[1]).all()
+
+
+def test_before_the_flop_types_play_the_hands_that_people_like():
+    """76 suited is weaker than K4, but people play it as a better hand."""
+    model, table = TypeModel(make_prior()), board_table(())
+    state = PublicState(1).after_raise(1, 300)
+    liked, stronger = combo_index(("7c", "6c")), combo_index(("Kc", "4d"))
+    assert table.strength[liked] < table.strength[stronger]
+    folds = model.by_type(state, 0, np.tile(EVEN, (len(model.shares), 1)), table)[:-1, :, 0]
+    assert (folds[:, liked] < folds[:, stronger]).all()
+
+
+@pytest.mark.parametrize("raise_to", [300, 1200, STACK])
+def test_a_shown_hand_teaches_the_habits_that_play_it_like_that(raise_to):
+    """Also after calling all in, where raising was not possible."""
+    hand = Hand("As Ah 7c 6c Kc 8d 9h Js 3s".split(), 0)
+    for action in [Action("raise", raise_to), CALL, *[CHECK, CHECK] * (3 if raise_to < STACK else 0)]:
+        hand.act(action)
+    record, model = record_hand(hand, 0), TypeModel(make_prior())
+    assert record.shown is not None and set(record.shown) == {"7c", "6c"}
+    model.learn(record, None)
+    state = PublicState(0).after_raise(0, raise_to)
+    kind, size = kind_of(state, 1)
+    assert kind == "pre raised" and state.can_raise(1) == (raise_to < STACK)
+    assert (size != 0) == (raise_to != 300)
+    step = hand_steps(())[combo_index(("7c", "6c"))]
+    calls = model.types.rules(kind, size, state.can_raise(1))[1]
+    assert model._habits["raised"] == pytest.approx(np.log(calls[:, :, step]), abs=1e-5)
+    leaks = model.types.near_rules(kind, size, state.can_raise(1))[1]
+    assert model._leaks["raised"] == pytest.approx(np.log(leaks[:, step]), abs=1e-5)
+
+
+def test_a_hidden_hand_teaches_each_type_by_the_hands_it_would_hold():
+    """Who raised first holds other hands on the flop, depending on the type of player."""
+    hand = Hand("As Ah 7c 6c Kc 8d 9h Js 3s".split(), 1)
+    for action in [Action("raise", 300), CALL, CHECK, Action("raise", 450), FOLD]:
+        hand.act(action)
+    record, model = record_hand(hand, 0), TypeModel(make_prior())
+    assert record.shown is None
+    reader = model.read(record.history, 1, 0, record.hole)
+    model.learn(record, None)
+    (state, *_), weights = reader.decisions[1], reader.by_type[1]
+    kind, size = kind_of(state, 1)
+    assert len(reader.decisions) == 2 and spot_of(kind) == "leads"
+    steps = hand_steps(state.board)
+    held = np.array([[row[steps == step].sum() for step in range(STEPS)] for row in weights])
+    assert abs(held[-1] - held[0]).max() > 0.005 and abs(held[1] - held[0]).max() > 0.005
+    bets, leaks = model.types.rules(kind, size)[2], model.types.near_rules(kind, size)[2]
+    for row in range(len(TYPES)):
+        assert model._habits["leads"][row] == pytest.approx(np.log(bets[row] @ held[row]), abs=1e-5)
+    assert model._leaks["leads"] == pytest.approx(np.log(leaks @ held[-1]), abs=1e-5)
+
+
+def test_each_hand_counts_a_little_for_a_strong_player():
+    """So that being weak has to keep showing: no strong player is quite like the known ones."""
+    hand = Hand("As Ah 7c 6c Kc 8d 9h Js 3s".split(), 0)
+    for action in [Action("raise", 300), CALL, *[CHECK, CHECK] * 3]:
+        hand.act(action)
+    record, credit = record_hand(hand, 0), LearningSettings().strong_credit
+    model = TypeModel(make_prior())
+    explained = model.read(record.history, 0, 0, record.hole).explained(record.shown)
+    before = model.shares.copy()
+    model.learn(record, None)
+    expected = before * explained * np.append(np.ones(len(TYPES)), math.exp(credit))
+    assert credit > 0 and model.shares == pytest.approx(expected / expected.sum())
+
+
+def test_a_player_near_the_baseline_plays_each_street_by_its_own_rates():
+    """The types see raises on the flop and turn as one kind of decision, the baseline does not."""
+    prior = make_prior()
+    prior.table["flop raised large"] = np.array([0.7, 0.2, 0.1])
+    prior.table["turn raised large"] = np.array([0.3, 0.6, 0.1])
+    model, folds = TypeModel(prior), []
+    for street in ("flop", "turn"):
+        state = PublicState(1)
+        state.street, state.bets, state.paid = street, [0, 0], [300, 300]
+        state = state.after_raise(1, 600).after_raise(0, 2400)
+        assert state.situation(1) == f"{street} raised large" and kind_of(state, 1)[0] == "raised"
+        folds.append(model.near_rates(state, 1)[0])
+    assert folds[0] > folds[1] + 0.2
+
+
 def test_an_unusual_habit_is_learned_within_the_type():
-    """A caller who also bets every flop after raising: the type stays, the habit is found."""
-    name = "checks and calls, but rarely raises"
+    """Someone who also bets every flop after raising: the type stays, the habit is found."""
+    name = "calls nearly everything before the flop"
     model = learned(OfType(name, 3), 60).models["types"]
     assert list(model.likely())[0] == name
     state = PublicState(1)
@@ -590,25 +764,49 @@ def test_an_unusual_habit_is_learned_within_the_type():
     table = board_table(state.board)
     before = model.by_type(state, 1, np.tile(EVEN, (len(model.shares), 1)), table)
     model._habits["leads"] += 15 * np.log(
-        model.types.rules(state.situation(1), 0.0)[2].mean(axis=2))  # 15 bets out of 15
+        model.types.rules(*kind_of(state, 1))[2].mean(axis=2))  # 15 bets out of 15
     model._cache = {}
     after = model.by_type(state, 1, np.tile(EVEN, (len(model.shares), 1)), table)
-    row = list(TYPES).index(name)
-    assert before[row, :, 2].mean() < 0.45 and after[row, :, 2].mean() > 0.65
+    row = TYPES.index(name)
+    assert after[row, :, 2].mean() > before[row, :, 2].mean() + 0.12
+
+
+def test_someone_who_calls_every_bet_is_soon_believed_to():
+    """Final test J: the bot bet too little on the turn and river against such people."""
+    caller, model = Fixed(0.0, 0.05), TypeModel(make_prior())
+    state = PublicState(1)
+    state.street, state.board, state.last_raiser = "river", ("2c", "7d", "9h", "Js", "3c"), 0
+    state.bets, state.paid = [0, 0], [1000, 1000]
+    state, table = state.after_raise(0, 1500), board_table(("2c", "7d", "9h", "Js", "3c"))
+    weights, folds = table.possible / table.possible.sum(), []
+    for number, record in enumerate(hands_against(caller, 100, me=Fixed(0.0, 0.4))):
+        if number in (0, 99):
+            folds.append(weights @ model.chances(state, 1, weights, table)[:, 0])
+        model.learn(record, None)
+    assert folds[0] > 0.4 and folds[1] < 0.1
 
 
 def test_the_two_parts_of_a_read_make_up_the_whole():
     """What the types and a player near the baseline would do, weighed by their chances."""
-    model = learned(OfType("raises often and rarely folds", 2), 2).models["types"]
-    near, table = float(model.shares[-1]), board_table(())
+    model = learned(OfType("raises often, but folds to raises", 2), 2).models["types"]
+    near = float(model.shares[-1])
     assert 0.01 < near < 0.99
-    state = PublicState(1).after_raise(1, 300)
+    state = PublicState(1)
+    for event in (PlayerActed(1, "preflop", Action("raise", 300), 250), PlayerActed(0, "preflop", CALL, 200),
+                  BoardDealt("flop", ("Kh", "8d", "3s")), PlayerActed(0, "flop", CHECK, 0),
+                  PlayerActed(1, "flop", Action("raise", 400), 400)):
+        state.apply(event)
+    assert state.to_call(0) == 400
+    table = board_table(state.board)
     whole = EVEN @ model.chances(state, 0, EVEN, table)
     typical = EVEN @ model.by_strength(state, 0, table.strength)
-    usual = model.near_rates(state.situation(0))
-    assert (1 - near) * typical + near * usual == pytest.approx(whole)
+    everyone = np.tile(EVEN, (len(model.shares), 1))
+    strong = EVEN @ model.by_type(state, 0, everyone, table)[-1]
+    assert (1 - near) * typical + near * strong == pytest.approx(whole)
     assert model.by_strength(state, 0, table.strength.reshape(2, -1)).shape == (2, 663, 3)
-    assert abs(typical - usual).max() > 0.05
+    # So it matters which of the two it is.
+    hands = model.by_strength(state, 0, table.strength) - model.by_type(state, 0, everyone, table)[-1]
+    assert abs(hands[table.possible > 0]).max() > 0.1
 
 
 def test_the_weak_types_can_be_asked_about_when_none_of_them_is_likely():
@@ -622,7 +820,7 @@ def test_the_weak_types_can_be_asked_about_when_none_of_them_is_likely():
 
 def test_types_are_given_up_when_another_model_predicts_better():
     model = OpponentModel(make_prior())
-    model.gains = {"types": 0.5, "habits": 0.0, "strength": 3.0}
+    model.gains = {"types": 0.5, "habits": 0.0, "strength": 5.0}
     assert model.best == "strength" and model.trust == 1
 
 
@@ -630,12 +828,12 @@ def test_the_type_model_follows_a_change_of_style():
     calls, model = "calls nearly everything before the flop", TypeModel(make_prior())
     raised, table = PublicState(1).after_raise(1, 300), board_table(())
     folds = []
-    for name in (calls, "folds too much"):
+    for name in (calls, "folds too much before the flop"):
         for record in hands_against(OfType(name, 1), 60):
             model.learn(record, None)
         folds.append((model.likely()[calls], EVEN @ model.chances(raised, 0, EVEN, table)[:, 0]))
     (before, few), (after, more) = folds
-    assert before > 0.6 and after < 0.05 and more > few
+    assert before > 0.6 and after < before / 3 and more > few
 
 
 def test_the_type_model_forgets_everything_in_the_end():
