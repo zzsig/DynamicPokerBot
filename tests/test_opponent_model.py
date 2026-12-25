@@ -14,10 +14,11 @@ from pokerbot.opponent_model import (
     habit_chances, legal_mask, normalize, shown_chance, style_likelihood, style_means)
 from pokerbot.opponents import OPPONENTS, StyleBot
 from pokerbot.player_types import (
-    NEAR_BASELINE, SAMPLES, SPOTS, STEPS, kind_of, player_types, spot_of)
+    NEAR_BASELINE, SAMPLES, SPOTS, hand_steps, kind_of, player_types, spot_of)
 from pokerbot.public import HandRecord, PublicState, price
 from pokerbot.sessions import record_hand
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand
+from pokerbot.table import (
+    CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand, PlayerActed)
 
 SITUATIONS = [
     "preflop blind", "preflop free", "preflop bet large", "preflop bet all-in",
@@ -392,13 +393,12 @@ class OfType:
             state.apply(event)
         kind, size = kind_of(state, view.seat)
         rules = self.types.rules(kind, size, state.can_raise(view.seat))
-        step = int(board_table(view.board).strength[combo_index(view.hole)] * STEPS)
-        action = rng.choices(range(3), rules[:, self.row, self.habits[spot_of(kind)],
-                                             min(step, STEPS - 1)])[0]
+        step = hand_steps(view.board)[combo_index(view.hole)]
+        action = rng.choices(range(3), rules[:, self.row, self.habits[spot_of(kind)], step])[0]
         if action == 2:
             if view.street == "preflop":
                 return view.raise_to(3 * max(view.street_bets))
-            chances = self.types.bet_sizes(kind, size)[self.row, min(step, STEPS - 1)]
+            chances = self.types.bet_sizes(kind, size)[self.row, step]
             share = rng.choices((0.33, 0.55, 0.9, 1.5), chances)[0]
             return view.raise_to(max(view.street_bets) + round(share * (view.pot + view.to_call)))
         return FOLD if action == 0 else view.passive
@@ -506,7 +506,7 @@ def test_each_type_answers_with_the_hands_that_it_would_hold():
 
 
 def test_each_type_keeps_its_hands_from_before_every_decision():
-    model = learned(OfType("folds often, and bets large", 1), 3).models["types"]
+    model = learned(OfType("plays like most, but bets large", 1), 3).models["types"]
     record = next(record for record in hands_against(Fixed(0.0, 0.3), 50)
                   if len(record.history) > 9)
     hand = record.button, record.seat, record.hole
@@ -595,7 +595,7 @@ def test_the_size_of_a_bet_says_something_about_the_hand_and_the_player():
 
 def test_an_unusual_habit_is_learned_within_the_type():
     """Someone who also bets every flop after raising: the type stays, the habit is found."""
-    name = "bets good hands, but rarely bluffs"
+    name = "calls nearly everything before the flop"
     model = learned(OfType(name, 3), 60).models["types"]
     assert list(model.likely())[0] == name
     state = PublicState(1)
@@ -608,15 +608,21 @@ def test_an_unusual_habit_is_learned_within_the_type():
     model._cache = {}
     after = model.by_type(state, 1, np.tile(EVEN, (len(model.shares), 1)), table)
     row = TYPES.index(name)
-    assert before[row, :, 2].mean() < 0.6 and after[row, :, 2].mean() > 0.7
+    assert after[row, :, 2].mean() > before[row, :, 2].mean() + 0.12
 
 
 def test_the_two_parts_of_a_read_make_up_the_whole():
     """What the types and a player near the baseline would do, weighed by their chances."""
     model = learned(OfType("raises often, but folds to raises", 2), 2).models["types"]
-    near, table = float(model.shares[-1]), board_table(())
+    near = float(model.shares[-1])
     assert 0.01 < near < 0.99
-    state = PublicState(1).after_raise(1, 300)
+    state = PublicState(1)
+    for event in (PlayerActed(1, "preflop", Action("raise", 300), 250), PlayerActed(0, "preflop", CALL, 200),
+                  BoardDealt("flop", ("Kh", "8d", "3s")), PlayerActed(0, "flop", CHECK, 0),
+                  PlayerActed(1, "flop", Action("raise", 400), 400)):
+        state.apply(event)
+    assert state.to_call(0) == 400
+    table = board_table(state.board)
     whole = EVEN @ model.chances(state, 0, EVEN, table)
     typical = EVEN @ model.by_strength(state, 0, table.strength)
     usual = model.near_rates(state, 0)

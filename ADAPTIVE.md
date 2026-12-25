@@ -59,7 +59,8 @@ their bets included, and the cards if they were shown. Four things follow:
   much more often they bet good hands than poor ones, which the bot learns from the cards they show.
 - **Checks, bets and their sizes are read as people mean them.** For example, people nearly always check to
   whoever raised last, so that check says little about their hand. After the flop, great hands
-  bet larger on average than middling ones.
+  bet larger on average than middling ones. Before it, people like suited and connected cards better
+  than those deserve.
 
 Each type is a table of how often its people fold, check or call, and bet or raise in each of four sizes,
 for 38 kinds of decision and every strength of hand. The tables were fitted to 330,328 hands of 3,843 real
@@ -81,7 +82,7 @@ first raise before the flop.
 
 **Limits.** The estimate looks one action ahead and then assumes both players check and call. It does
 not search the rest of the hand. A player who knows the strategy wins a lot from it, as from the
-baseline. Runs E and I found no loss from being misled on purpose, but can't rule out a small one. The strength model's rules look like the scripted opponents' own rules,
+baseline. Runs E and I found no loss from being misled on purpose, but can't rule out one. The strength model's rules look like the scripted opponents' own rules,
 which makes those easier to read than a real player. The leaky opponents play the baseline with one
 planted fault, so they are the fairer test.
 
@@ -1109,35 +1110,59 @@ rule was wrong in places. For example, it took a check to whoever raised last as
 while real people check there with nearly every hand.
 
 **The data.** The hands of 3,843 people with at least 40 two-player hands for up to $1 and $2 in 2009, at most
-100 of each: 330,328 hands and 643,665 decisions. A person's cards count as shown only when they had to show
-them, because they bet last and were called. Others choose whether to show, mostly when they win,
-which would make people look luckier than they are.
+100 of each: 330,328 hands and 643,665 decisions. At a showdown the last to bet has to show, and so does
+whoever wins. Someone who loses may hide their hand, but then it was worse than the winner's. So
+every showdown says something, and what people choose to show does not matter: 31,689 hands with
+known cards, and 11,133 known to be worse than another.
 
 **The fit.** For each type, each of 38 kinds of decision and every strength of hand, a table holds the chance of
 folding, of checking or calling, and of betting or raising in each of four sizes. In a decision with a bet to
 call it also depends on the size of that bet. The cards are unknown in most hands, so the fit adds up the
 chance of all 1,326 hands, and finds the tables and the shares of the types that explain all the hands
 best. The tables change smoothly with strength and size, and stay near the average person's where a
-type has few hands. The fit used half of the people, and the other half to compare versions.
+type has few hands. Two more rules hold where few hands say anything: people fold a better hand no more
+often than a worse one, and they hardly ever fold the best. Half of the people were used to compare versions.
+The tables in use were then fitted to all of them.
 
-**What people do.** A few things that the bot can use now, for the average person:
+**First cards.** People play suited and connected cards more than those win. The fit ranks the hands before
+the flop by the odds of beating another hand, times 2.7 if suited, up to 7.4 if connected and 4.5 for a pair.
+That explained the hands better than the plain strength did.
 
-- They check to whoever raised last with about 85 to 90% of their hands on the flop and turn, great ones included.
-- On the river, those who bet the turn bet again with over 90% of their best hands and with more than half of
-  their worst ones, but with only 25 to 40% of the middling ones.
-- They bet small with middling hands: about half of their river bets with those are at most 0.4 of the pot,
-  against 10 to 20% of the bets with the best hands.
+**What was wrong at first.** The first version used only the cards of those who had to show because they bet
+last. It foresaw actions better than the types of run H but won no more in practice (-3.2 ± 6.6
+bb/100 over 300 hands), because nothing told it which hands people *call* with. It took them to fold
+great hands to a bet on the turn 25% of the time, where people really do so about 10% of the time, and to call
+with too many poor ones. So the bot bet too much for value and bluffed too much. The showdowns after
+calls corrected that.
 
-**Prediction on real people.** Both versions followed the first 100 hands of 100 people whose hands the fit
-had not seen. How much better the new one foresees them, in nats per 100 hands:
+**Prediction on real people.** Each version followed the first 200 hands of 200 people whose hands the fit
+had not seen. How well it foresees them, in nats per 100 hands (higher is better):
 
 | | Baseline's habits | Types of run H | Tables |
 | --- | --- | --- | --- |
-| What they did | -169.0 | -144.3 | -140.5 |
-| Cards that they had to show | +1.4 | +2.2 | +2.5 |
+| What they did | -168.3 | -143.2 | -139.2 |
+| Cards at a showdown | +4.8 | +6.9 | +8.6 |
 
-The tables are better by 3.8 ± 0.8 for actions and by 0.32 ± 0.26 for cards. The types of run H came from
+The tables are better by 3.95 ± 0.50 for actions and by 1.69 ± 0.20 for cards. The types of run H came from
 counts that included these people, so the comparison favors them.
 
-**Tried and not kept:** 16 types instead of 8, and the size of raises before the flop as a sign of the type.
-Both foresaw actions no better on the same people (-0.1 ± 0.4 and -0.3 ± 0.3).
+Two more checks on such people, without learning about each one:
+
+- **Who wins when they call the last bet on the river.** Over 2,040 such calls by 600 people the result for
+  the one who bet was +0.32 ± 0.04, from -1 (always loses) to +1. The tables expect +0.32. The first version
+  expected +0.42.
+- **How often they fold, raise and bet,** in 47 situations told apart by street, bet size and what they did on
+  the street before (8,561 decisions of 150 people). 42 lie within the 95% range of the count. The
+  tables expect too many bets on the flop from people who are not the last to have raised: 23% and 15% when
+  they act first, where they really bet 17% and 12%.
+
+The scripts are in `type-measurements/real-hands` in the project's files.
+
+**Tried and not kept:**
+
+- 16 types instead of 8 foresee actions slightly better (+0.28 ± 0.17) and cards no better, at twice the cost.
+- Traits that a person has in all spots, such as bluffing a lot: +0.16 ± 0.21 over habits learned spot by spot,
+  and about ten times slower.
+- The size of raises before the flop as a sign of the type (-0.3 ± 0.3), and telling apart hands that have
+  made a pair or better from others of the same strength (+0.03 for the average person).
+- Other spreads of the habits within a type, from half to twice as wide: no clear difference.

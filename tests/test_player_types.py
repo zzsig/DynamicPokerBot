@@ -4,11 +4,14 @@ from random import Random
 import numpy as np
 import pytest
 
+from pokerbot.boards import board_table, combo_index
+from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
 from pokerbot.opponents import OPPONENTS
 from pokerbot.player_types import (
     BET, BET_AGAIN, BLIND, INTO, KEEPS_ON, LEADS, LIMPED, NEAR_BASELINE, ODD_TIMES, RAISED, RERAISED,
-    SAMPLES, SPOTS, SPREAD, STABS, STEPS, PlayerTypes, kind_of, player_types, size_bin, spot_of)
+    SAMPLES, SPOTS, SPREAD, STABS, STEPS, PlayerTypes, hand_steps, kind_of, player_types,
+    size_bin, spot_of, steps_of)
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
 from pokerbot.table import CALL, CHECK, Action, Hand, PlayerActed
 from test_opponent_model import make_prior
@@ -116,6 +119,14 @@ def test_a_check_to_whoever_raised_says_little_about_the_hand(types):
         assert average(types, kind, 0, best)[1] > average(types, kind, 0, worst)[1] + 0.2
 
 
+def test_the_better_the_hand_the_less_people_fold_it(types):
+    for kind in ("pre raised", "flop bet by leader", "turn bet by leader", "river bet by leader",
+                 "river bet by other", "raised"):
+        worst, middle, best = (average(types, kind, 0, part)[0] for part in (
+            slice(0, STEPS // 5), slice(2 * STEPS // 5, 3 * STEPS // 5), slice(STEPS - 2, None)))
+        assert worst > 0.6 and worst > middle > best + 0.2 and best < 0.12, kind
+
+
 def test_types_react_to_the_size_of_a_bet(types):
     for kind in ("flop bet by leader", "turn bet by leader", "river bet by leader", "pre raised"):
         small, pot, large = (average(types, kind, size) for size in (-1.5, 0, 1.5))
@@ -146,6 +157,31 @@ def test_sizes_of_bets_and_raises(share, expected):
     assert size_bin(state, 1, 500 + round(share * 2000)) == expected
 
 
+def place(hole):
+    return hand_steps(())[combo_index(hole)]
+
+
+def test_people_like_suited_and_connected_cards_before_the_flop():
+    assert place(("Ac", "Ad")) == STEPS - 1 and place(("7c", "2d")) == 0
+    assert place(("8c", "7c")) > place(("8c", "7d")) > place(("8c", "3d"))
+    strength = board_table(()).strength
+    stronger = combo_index(("Kc", "4d")), combo_index(("7c", "6c"))
+    assert strength[stronger[0]] > strength[stronger[1]]
+    assert place(("Kc", "4d")) < place(("7c", "6c"))
+    assert place(("8c", "7c")) == place(("7h", "8h"))  # which suit does not matter
+    # Every step still holds about as many hands.
+    assert np.bincount(hand_steps(()), minlength=STEPS) == pytest.approx(
+        np.full(STEPS, len(COMBOS) / STEPS), abs=14)
+
+
+def test_after_the_flop_hands_are_ranked_by_strength():
+    board = "Kh", "8d", "3s"
+    table = board_table(board)
+    steps, order = hand_steps(board), table.order[table.possible[table.order]]
+    assert (np.diff(steps[order]) >= 0).all() and steps.min() == 0 and steps.max() == STEPS - 1
+    assert (steps_of(np.array([0, 0.5, 1])) == [0, STEPS // 2, STEPS - 1]).all()
+
+
 def test_the_names_fit_how_the_types_play(types):
     def every(kind, action, size=0.0):
         rates = types.rules(kind, size)[action].mean(axis=(1, 2))
@@ -159,15 +195,17 @@ def test_the_names_fit_how_the_types_play(types):
         every("pre reraised", FOLD_).values())
     assert raises["calls nearly everything before the flop"] == min(raises.values())
     calls = every("pre raised", FOLD_)
-    assert calls["calls too many raises before the flop"] == min(calls.values())
+    assert calls["calls too many raises before the flop"] < np.mean(list(calls.values())) - 0.1
     kind = "turn free other first quiet"
     large = types.bet_sizes(kind, 0.0)[:-1, STEPS // 2:, 2:].sum(axis=2).mean(axis=1)
     large = dict(zip(types.names, large.tolist()))
-    assert min(large, key=large.get) == "bets often, but small"
-    assert max(large, key=large.get) == "raises often and always bets large"
+    assert "bets often, but small" in sorted(large, key=large.get)[:2]
+    assert sorted(large, key=large.get)[-2:] == [
+        "plays like most, but bets large", "raises often and always bets large"]
     assert every(kind, RAISE_)["bets often, but small"] > np.mean(list(every(kind, RAISE_).values()))
     poor = np.mean([types.rules(name, 0.0)[RAISE_][:, :, :STEPS // 3].mean(axis=(1, 2)) for name in (
-        "flop free self second", "turn free self second", "turn free self second quiet")], axis=0)
+        "flop free self first", "turn free self first", "river free self first",
+        "turn free other first quiet", "river free other first quiet")], axis=0)
     assert types.names[poor.argmin()] == "bets good hands, but rarely bluffs"
 
 

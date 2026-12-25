@@ -33,9 +33,9 @@ ODD_TIMES = 3
 SPREAD = {"raises": 0.5, "folds": 0.4, "honest": 0.5}
 STEPS = 40  # strengths, from 0 to 1, are rounded to this many steps
 _MIDDLE = (np.arange(STEPS) + 0.5) / STEPS
-# Before the flop people like some hands better than their strength says. Each number says how large a share
-# of all hands it puts such a hand above: two of a suit, neighbours (less with each rank between), a pair.
-SUITED, CONNECTED, PAIRED = 0.2, 0.3, 0.15
+# Before the flop people like some hands better than their strength says. This is added to the log odds of
+# beating another hand: for two of a suit, for neighbours (less with each rank between), and for a pair.
+SUITED, CONNECTED, PAIRED = 1.0, 2.0, 1.5
 SIZE_CUTS = (0.42, 0.7, 1.15)  # between the four sizes of bets, as a share of the pot
 RARELY = 0.004  # nobody is certain to take or avoid a legal action
 LEAKS = 60  # sets of habits in each spot for players near the baseline
@@ -96,11 +96,11 @@ def hand_steps(board: tuple[str, ...]) -> np.ndarray:
     strength = board_table(board).strength
     if board:
         return steps_of(strength)
-    liked = np.empty(len(COMBOS))
+    liked = np.log(strength / (1 - strength))
     for i, (first, second) in enumerate(COMBOS):
         gap = abs(RANKS.index(first[0]) - RANKS.index(second[0]))
-        liked[i] = (strength[i] + SUITED * (first[1] == second[1])
-                    + (CONNECTED * max(5 - gap, 0) / 4 if gap else PAIRED))
+        liked[i] += SUITED * (first[1] == second[1])
+        liked[i] += CONNECTED * max(5 - gap, 0) / 4 if gap else PAIRED
     liked = liked.round(9)
     ordered = np.sort(liked)
     return steps_of((np.searchsorted(ordered, liked, "left")
