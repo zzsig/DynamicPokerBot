@@ -9,7 +9,7 @@ from pokerbot.attack import Attacker, attack_hand
 from pokerbot.cards import DECK
 from pokerbot.opponents import GtoBot
 from pokerbot.sessions import play_session
-from pokerbot.table import CALL, FOLD, STACK, STREETS, Action, Hand
+from pokerbot.table import BIG_BLIND, CALL, FOLD, STACK, STREETS, Action, Hand
 from pokerbot.weak import (
     AVERAGE, FLUSH, FULL_HOUSE, NOTHING, ON_THE_BOARD, PRACTICE, SHARE, Habits, Kind, Person,
     KnownPerson, _limit, favourites, feel)
@@ -433,10 +433,55 @@ def test_the_big_blind_raises_more_after_a_call():
     assert raise_to(300) in Person(SOMEONE).decide(spot("Ah Ad")).actions
 
 
-def test_calls_a_third_raise_with_half_as_many_hands_again_as_it_would_raise():
-    view = spot("Ah Jd", "", [raise_to(300), raise_to(900), raise_to(2_200)], button=1)
-    place = favourites(6.0, 6.0, 8.0)["AJo"]
-    assert folding(replace(SOMEONE, all_in_with=place / 1.5), view) == pytest.approx(0.5, abs=0.02)
+@pytest.mark.parametrize("before, last, cheap", [
+    ([raise_to(300), raise_to(700)], 1_200, 13), ([raise_to(300), raise_to(900)], 2_600, 13),
+    ([raise_to(300), raise_to(900)], 6_000, 13),
+    ([raise_to(300), raise_to(900), raise_to(2_000)], 5_000, 32),
+    ([raise_to(200), raise_to(500), raise_to(1_000), raise_to(2_000)], 6_400, 32)])
+def test_after_raising_a_raise_it_mostly_goes_on(before, last, cheap):
+    # It raised with the best 30%, and a raise to `last` keeps this share of those, whatever they
+    # are, but for a slight taste for the better ones.
+    view = spot("Ah 9d", "", [*before, raise_to(last)], button=len(before) % 2 ^ 1)
+    place = favourites(6.0, 6.0, 8.0)["A9o"]
+    assert 0.1 < place < 0.25
+    for stands in (0.25, 0.6):
+        folds_more = (1 - stands) / (1 - Habits().stands)
+        kept = min(1, (cheap * BIG_BLIND / last) ** (0.45 * folds_more))
+        habits = replace(SOMEONE, reraises=0.3, stands=stands, mixes=0.1)
+        assert folding(habits, view) == pytest.approx(
+            1 - chance(_limit(kept, 0.4) - place / 0.3, 0.4))
+
+
+def test_raises_again_with_the_same_hands_at_any_price():
+    place = favourites(6.0, 6.0, 8.0)["AQo"]
+    habits = replace(SOMEONE, reraises=0.5, all_in_with=place / 1.3)
+    for price in (1_600, 2_500, 5_000):
+        view = spot("Ah Qd", "", [raise_to(300), raise_to(900), raise_to(price)], button=1)
+        assert raising(habits, view) == pytest.approx(0.5, abs=0.02)
+
+
+def test_folds_a_raised_raise_like_real_people():
+    """Against the counts of casual people with 60 to 160 big blinds, by the size of the raise."""
+    rng, average, counts = Random(5), Kind(AVERAGE), np.zeros((3, 3))
+    sizes = 1_750, 2_250, 3_250
+    for number in range(16_000):
+        if number % 10 == 0:
+            person = average.meet(str(number))
+        start = Hand.deal(rng, 0)
+        start.act(raise_to(250))
+        first = person.act(start.view(), rng)
+        if first.kind != "raise":
+            continue
+        for row, size in enumerate(sizes):
+            hand = Hand([*start.holes[0], *start.holes[1], *start.runout], 0, STACK)
+            hand.act(raise_to(250))
+            hand.act(first)
+            hand.act(hand.view().raise_to(size))
+            kind = person.act(hand.view(), rng).kind
+            counts[row, ("fold", "call", "raise").index(kind)] += 1
+    assert counts.sum() > 6_000
+    assert counts / counts.sum(1, keepdims=True) == pytest.approx(
+        np.array([[0.20, 0.62, 0.18], [0.29, 0.50, 0.22], [0.44, 0.29, 0.27]]), abs=0.08)
 
 
 @pytest.mark.parametrize("bet, need", [
@@ -759,7 +804,7 @@ def test_an_attacker_may_bet_these_sizes():
 
 
 def test_knowing_the_habits_wins():
-    folder = Person(replace(AVERAGE, opens=0.02, limps=0.02, defends=0.02))
+    folder = Person(replace(AVERAGE, opens=0.02, limps=0.02, defends=0.02, reraises=0.02))
     won = [attack_hand(Attacker(KnownPerson(folder)), 1, number) for number in range(200)]
     assert sum(won) / 200 > 50
 
@@ -804,7 +849,7 @@ def test_the_average_person_plays_like_real_ones():
         times, chances = counts.get(what, (0, 0))
         counts[what] = times + happened, chances + 1
 
-    for number in range(12_000):
+    for number in range(48_000):
         if number % 25 == 0:
             people = [average.meet(f"{number}-{seat}") for seat in (0, 1)]
         hand, called = Hand.deal(rng, number % 2), None

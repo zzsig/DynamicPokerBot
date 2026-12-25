@@ -280,10 +280,10 @@ class Person:
         def with_share(share, blur=h.mixes):
             return _likely(_limit(share, blur) - place, blur)
 
-        def of_those_played(share):
-            # Among the hands that people play from the button, how good one is matters little.
+        def of_those(share, so_far):
+            # Among the hands that people have played so far, how good one is matters little.
             blur = 4 * h.mixes
-            return _likely(_limit(share, blur) - min(1.0, place / plays), blur)
+            return _likely(_limit(share, blur) - min(1.0, place / so_far), blur)
 
         highest = max(view.street_bets)
         plays = max(1e-9, h.opens + (1 - h.opens) * h.limps)
@@ -292,7 +292,7 @@ class Person:
             if view.seat != view.button:
                 return 1.0, with_share(h.raises_limps), {1.3 * size: 1.0}
             playing = with_share(plays)
-            return playing, playing * of_those_played(h.opens / plays), {size: 1.0}
+            return playing, playing * of_those(h.opens / plays, plays), {size: 1.0}
         if raises == 1 and view.seat == view.button:
             # After only calling, people seldom fold to a small raise, and raise only their best
             # hands. Those who fold more to other raises also do so here.
@@ -300,19 +300,27 @@ class Person:
             usual, price = (1.2, view.to_call) if all_in else (2.3, highest)
             kept = min(1.0, (usual * BIG_BLIND / price)
                        ** (1.55 * h.fears_raises * folds_more))
-            return (of_those_played(kept), with_share(h.reraises / 2, h.mixes / 2),
+            return (of_those(kept, plays), with_share(h.reraises / 2, h.mixes / 2),
                     {highest * h.raise_times: 1.0})
         # The shares are for the usual sizes: 2.5, 8 and 22 big blinds. They shrink for more.
         usual = (2.5, 8, 22)[min(raises, 3) - 1] * BIG_BLIND
         smaller = min(1.3, (usual / highest) ** h.fears_raises)
-        calling = (h.defends, h.stands, 1.5 * h.all_in_with)[min(raises, 3) - 1]
-        raising = (h.reraises, h.all_in_with, h.all_in_with)[min(raises, 3) - 1]
+        calling = h.defends if raises == 1 else h.stands
+        raising = h.reraises if raises == 1 else h.all_in_with
         if all_in:
             calling = (h.defends, h.stands, 2.5 * h.reraises)[min(raises, 3) - 1]
             usual, faster = ALL_IN_CALLS[min(raises, 3) - 1]
             smaller = min(1.3, (usual * BIG_BLIND / view.to_call) ** (faster * h.fears_raises))
         elif raises > 1:  # with few big blinds more hands are worth it
             raising *= max(1.0, 45 * BIG_BLIND / view.stack)
+        if raises > 2 and not all_in:
+            # Whoever raised a raise seldom gives up when raised again, unless that costs a lot.
+            # Those who fold more to a second raise also do so here.
+            folds_more = (1 - h.stands) / (1 - Habits().stands)
+            cheap = (13 if raises == 3 else 32) * BIG_BLIND
+            kept = min(1.0, (cheap / highest) ** (h.fears_raises * folds_more))
+            return (of_those(kept, h.reraises), with_share(1.3 * raising),
+                    {highest * h.raise_times: 1.0})
         return (with_share(min(0.97, calling * smaller)), with_share(raising * min(1, smaller)),
                 {highest * h.raise_times: 1.0})
 

@@ -150,8 +150,19 @@ People also react to the size of a bet, and the bot bets other sizes than they d
 was also compared with the bot as its opponent, at the sizes that the bot uses (pooled counts of all
 1,064,120 hands, regulars included). It folds 39% to a first raise (real people 44%), 13% when raised after
 only calling (17%), 38% to a second raise (44%), 48%, 44% and 58% to a bet on the flop, turn and river (48%,
-46% and 58%), and 51% when its bet is raised after the flop (54%). Only when its raise is raised again it folds
-more than real people, 51% instead of 40%, but that came up just 63 times.
+46% and 58%), and 51% when its bet is raised after the flop (54%).
+
+Whoever raised a raise before the flop and is raised again seldom gives up. So does the casual player. Real
+people with 60 to 160 big blinds first (2,101 cases), then the casual player with 100 at the average size:
+
+| The raise is to, in big blinds | up to 12 | 12 to 16 | 16 to 20 | 20 to 25 | 25 to 30 | 30 to 40 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Folds | 5 / 0 | 11 / 5 | 20 / 17 | 29 / 29 | 39 / 34 | 44 / 41 |
+| Raises once more or goes all in | 12 / 23 | 17 / 21 | 18 / 21 | 22 / 20 | 27 / 21 | 27 / 21 |
+
+Those who fold more to a second raise also fold more here: a third of the people fold 17%, 25% or 48%, by how
+often they fold to a second raise. If the other player goes all in, 55% fold, and 63% of ours. With 35 to 60 big
+blinds real people fold 21% and ours 28%, both to raises that are not all in. The counts are in `third_raises.json`.
 
 In pots of 6 big blinds or more, it folds 71% to 80% to bets of two pots and more on the turn (casual people
 69% to 80%), and 76% to 87% on the river (75% to 84%). To a bet of about one pot it folds 52% on the turn
@@ -246,58 +257,58 @@ poor ones, as far as their hands show. They only prove something while nobody tu
 ## The bot's score
 
 The default bot for each stack size, without solving, 40 sessions, seed 7, in bb/100 with 95% ranges.
-"Adapting" is the bot with its default settings (0.95 and 10), which also recognizes types of player. (Code
-5ac679b, whose bot is that of main at 703b160. What was added later for fewer than 60 big blinds changes nothing here.)
+"Adapting" is the bot with its default settings (0.95 and 10), which also recognizes types of player. (The
+bot is that of main at 703b160.)
 
 | Player | Not adapting, 300 hands | Adapting, first 50 | Adapting, first 100 | Adapting, 300 hands | Reachable |
 | --- | --- | --- | --- | --- | --- |
-| station | +22.0 ± 15.4 | +98.4 ± 41.3 | +68.7 ± 25.9 | +62.4 ± 17.5 | +181.3 ± 45.7 |
-| nit | +34.8 ± 11.6 | +30.4 ± 28.4 | +23.5 ± 22.0 | +32.0 ± 15.5 | +167.7 ± 39.4 |
-| maniac | +36.1 ± 17.3 | -7.8 ± 36.7 | +15.2 ± 26.0 | +34.5 ± 20.0 | +271.9 ± 52.3 |
-| fit-or-fold | +34.0 ± 12.9 | +86.5 ± 37.6 | +65.9 ± 27.0 | +46.3 ± 15.8 | +249.7 ± 45.5 |
-| one-shot | +33.4 ± 12.2 | +39.7 ± 28.9 | +34.2 ± 20.3 | +40.4 ± 11.7 | +233.2 ± 50.0 |
-| chaser | +37.1 ± 16.6 | +66.4 ± 27.5 | +49.8 ± 22.6 | +52.0 ± 17.0 | +221.4 ± 48.2 |
-| cheapskate | +26.6 ± 14.1 | +33.0 ± 40.7 | +34.7 ± 22.4 | +36.3 ± 13.3 | +205.1 ± 45.2 |
-| slow-player | +26.6 ± 12.8 | +49.9 ± 25.4 | +34.2 ± 21.0 | +22.7 ± 14.5 | +226.8 ± 46.3 |
-| open-book | +40.1 ± 14.9 | +69.2 ± 34.5 | +52.7 ± 26.0 | +39.3 ± 18.1 | +216.5 ± 48.1 |
-| **average** | **+32.3 ± 8.8** | **+51.8 ± 19.8** | **+42.1 ± 13.4** | **+40.7 ± 9.5** | **+219.3 ± 29.6** |
-| casual (400 sessions) | +30.0 ± 4.4 | +34.0 ± 11.2 | +34.6 ± 8.0 | +35.5 ± 4.5 | +177.8 ± 48.5 |
+| station | +19.6 ± 15.6 | +95.1 ± 39.4 | +65.8 ± 27.4 | +64.1 ± 16.7 | +102.6 ± 47.9 |
+| nit | +31.4 ± 12.0 | +29.0 ± 29.9 | +22.7 ± 22.2 | +29.9 ± 15.7 | +101.0 ± 41.0 |
+| maniac | +37.2 ± 21.0 | -8.8 ± 34.2 | +12.8 ± 26.6 | +36.3 ± 21.6 | +129.4 ± 55.9 |
+| fit-or-fold | +33.2 ± 13.4 | +87.8 ± 39.5 | +69.1 ± 27.4 | +49.0 ± 16.0 | +178.3 ± 51.8 |
+| one-shot | +32.6 ± 11.7 | +35.1 ± 31.6 | +32.9 ± 22.5 | +39.0 ± 11.7 | +154.2 ± 51.6 |
+| chaser | +35.6 ± 17.3 | +61.7 ± 26.6 | +47.3 ± 22.1 | +48.8 ± 17.5 | +136.5 ± 50.3 |
+| cheapskate | +22.7 ± 14.4 | +26.7 ± 42.1 | +29.3 ± 23.5 | +32.6 ± 12.5 | +155.3 ± 47.0 |
+| slow-player | +24.0 ± 12.7 | +40.4 ± 28.9 | +26.9 ± 20.7 | +20.2 ± 13.8 | +136.8 ± 49.1 |
+| open-book | +39.6 ± 14.8 | +68.3 ± 33.8 | +51.3 ± 24.6 | +37.3 ± 19.3 | +151.7 ± 49.5 |
+| **average** | **+30.6 ± 9.0** | **+48.4 ± 20.0** | **+39.8 ± 13.8** | **+39.7 ± 9.3** | **+138.4 ± 31.0** |
+| casual (400 sessions) | +26.9 ± 4.5 | +31.2 ± 11.3 | +31.7 ± 8.2 | +33.6 ± 4.7 | +123.9 ± 50.3 |
 
-- **The bot wins**, 40.7 ± 9.5 on average over 300 hands, and clearly so from each of the nine.
-- **About a fifth of that comes from adapting:** 8.4 ± 4.9 over 300 hands. Over the first 50 it is 13.8 ± 12.4
-  and over the first 100 it is 12.6 ± 9.5. Over 300 hands it clearly wins more from three of the nine, `station`,
-  `chaser` and `fit-or-fold`, and from none less. Much of it is from `station`: without it the average gain over
-  300 hands is 4.4 ± 5.0, which may be nothing.
-- **Against the usual casual player** adapting clearly gains over 300 hands, 5.5 ± 4.0, and 6.8 ± 6.2 over the first
-  100. In the first 50 it is not certain, 7.3 ± 8.5. These are seeds 7 (100 sessions) and 8 (300) together; alone
-  they gave 7.1 ± 7.1 and 5.0 ± 4.7 over 300 hands.
+- **The bot wins**, 39.7 ± 9.3 on average over 300 hands, and clearly so from each of the nine.
+- **About a quarter of that comes from adapting:** 9.1 ± 4.7 over 300 hands. Over the first 50 it is 12.8 ± 12.8
+  and over the first 100 it is 12.8 ± 9.7. Over 300 hands it clearly wins more from two of the nine, `station` and
+  `fit-or-fold`, and from none less. Much of it is from `station`: without it the average gain over 300 hands is
+  4.6 ± 5.0, which may be nothing.
+- **Against the usual casual player** adapting clearly gains over 300 hands, 6.7 ± 4.0, and 7.2 ± 6.5 over the first
+  100. In the first 50 it is not certain, 5.9 ± 8.6. These are seeds 7 (100 sessions) and 8 (300) together; alone
+  they gave 7.2 ± 7.5 and 6.5 ± 4.7 over 300 hands.
 - **Much is left.** "Reachable" is what someone wins who knows each person's exact habits from the first
   hand (seed 7, 3,000 hands for each player, other cards than the score). That is not perfect play, so
   more may be possible, but no bot that has to learn first can be expected to get there. The bot wins
-  about a fifth of it on average, 34% from `station` and 10% from `slow-player`, and 20% from the casual player.
+  29% of it on average, 62% from `station` and 15% from `slow-player`, and 27% from the casual player.
 
 The same bot against the eight people with unusual habits (seed 7, 40 sessions):
 
 | Player | Not adapting, 300 hands | Adapting, first 50 | Adapting, first 100 | Adapting, 300 hands | Gain, 300 hands | Reachable |
 | --- | --- | --- | --- | --- | --- | --- |
-| extreme-1 | +46.7 ± 19.8 | +65.2 ± 43.4 | +82.3 ± 30.2 | +113.9 ± 18.8 | +67.2 ± 19.5 | +235.3 ± 57.0 |
-| extreme-2 | +25.1 ± 11.2 | +19.6 ± 34.2 | +26.9 ± 23.3 | +29.9 ± 11.7 | +4.9 ± 9.6 | +196.3 ± 41.7 |
-| extreme-3 | +40.0 ± 11.4 | +41.4 ± 20.9 | +36.6 ± 19.7 | +33.4 ± 11.4 | -6.6 ± 10.4 | +320.0 ± 47.5 |
-| extreme-4 | +28.7 ± 16.0 | +105.8 ± 36.8 | +74.2 ± 23.3 | +47.5 ± 19.5 | +18.8 ± 17.8 | +114.1 ± 46.4 |
-| extreme-5 | +37.5 ± 14.4 | +41.9 ± 34.7 | +21.1 ± 27.5 | +34.2 ± 16.8 | -3.3 ± 11.1 | +200.8 ± 53.9 |
-| extreme-6 | +35.3 ± 13.1 | +66.3 ± 31.8 | +70.0 ± 19.6 | +58.0 ± 14.4 | +22.6 ± 13.0 | +202.3 ± 33.4 |
-| extreme-7 | +61.4 ± 18.2 | +46.7 ± 46.2 | +53.0 ± 29.6 | +75.9 ± 16.8 | +14.5 ± 14.4 | +369.7 ± 64.5 |
-| extreme-8 | +47.8 ± 16.2 | +117.5 ± 45.2 | +109.5 ± 30.0 | +112.2 ± 20.5 | +64.4 ± 18.8 | +248.6 ± 61.0 |
-| **average** | **+40.3 ± 9.6** | **+63.0 ± 21.1** | **+59.2 ± 14.3** | **+63.1 ± 9.0** | **+22.8 ± 7.6** | **+235.9 ± 31.5** |
+| extreme-1 | +46.3 ± 19.8 | +69.2 ± 42.9 | +81.9 ± 33.0 | +112.6 ± 19.7 | +66.2 ± 20.1 | +138.4 ± 56.4 |
+| extreme-2 | +25.4 ± 11.3 | +24.4 ± 34.7 | +27.1 ± 24.3 | +29.3 ± 11.6 | +3.9 ± 9.4 | +128.3 ± 41.7 |
+| extreme-3 | +37.6 ± 11.1 | +40.3 ± 20.3 | +34.0 ± 19.7 | +31.4 ± 11.4 | -6.3 ± 10.1 | +209.6 ± 46.0 |
+| extreme-4 | +29.0 ± 16.7 | +102.0 ± 33.8 | +70.9 ± 21.9 | +50.6 ± 19.9 | +21.6 ± 18.1 | +90.3 ± 48.2 |
+| extreme-5 | +34.4 ± 14.3 | +35.9 ± 35.9 | +17.4 ± 27.2 | +29.2 ± 17.2 | -5.2 ± 11.2 | +86.4 ± 50.7 |
+| extreme-6 | +34.4 ± 14.3 | +66.8 ± 34.8 | +69.7 ± 21.3 | +59.4 ± 15.1 | +25.0 ± 12.6 | +165.0 ± 35.1 |
+| extreme-7 | +62.7 ± 17.8 | +50.0 ± 49.0 | +52.0 ± 31.4 | +77.4 ± 19.6 | +14.7 ± 16.5 | +217.4 ± 65.1 |
+| extreme-8 | +43.2 ± 15.8 | +114.5 ± 43.6 | +103.0 ± 31.1 | +111.7 ± 20.1 | +68.5 ± 17.9 | +213.1 ± 65.5 |
+| **average** | **+39.1 ± 9.5** | **+62.9 ± 21.8** | **+57.0 ± 14.9** | **+62.7 ± 9.0** | **+23.6 ± 7.5** | **+156.1 ± 32.1** |
 
-- **Adapting wins more from these people:** 22.8 ± 7.6 over 300 hands, and 16.5 ± 7.1 without `extreme-1`, from
-  whom it gains the most. That is 14.4 ± 7.7 more than it gains from the nine practice players with the same
-  cards. It clearly wins more from five of the eight and from none less. In the first 50 hands the gain is not
-  certain, 11.2 ± 14.3.
-- **From `extreme-2`, `extreme-3` and `extreme-5` it gains nothing clear.** Much is left there: the bot wins 10%
-  of what is reachable from `extreme-3`, and 27% on average.
+- **Adapting wins more from these people:** 23.6 ± 7.5 over 300 hands, and 17.1 ± 7.4 without `extreme-8`, from
+  whom it gains the most. That is 14.5 ± 7.6 more than it gains from the nine practice players with the same
+  cards. It clearly wins more from four of the eight and from none less. In the first 50 hands the gain is not
+  certain, 9.5 ± 14.3.
+- **From `extreme-2`, `extreme-3`, `extreme-5` and `extreme-7` it gains nothing clear.** Much is left there: the bot
+  wins 15% of what is reachable from `extreme-3`, and 40% on average.
 
-These are the sixth version of the players. The others gave other results, so scores of different versions
+These are the seventh version of the players. The others gave other results, so scores of different versions
 can't be compared:
 
 1. The first took its habits from poker guides and made too big mistakes. With the earlier settings (0.8
@@ -318,6 +329,10 @@ can't be compared:
    When its call ended the hand, the bettor's result was +0.04 on the scale from -1 to +1, and real people give
    +0.28. So the bot's good hands won too little there. The same bot won 33.2 ± 8.9 from it adapting and
    21.9 ± 8.9 not adapting, and 23.9 ± 4.6 and 14.2 ± 4.4 from its casual player.
+6. The sixth (on main from pull request 31) folded 77% instead of 30% when its raise of a raise was raised again, as
+   all before it did. That comes up in about one hand in 100. The same bot won 40.7 ± 9.5 from it adapting and
+   32.3 ± 8.8 not adapting, and 35.5 ± 4.5 and 30.0 ± 4.4 from its casual player. Much more seemed reachable,
+   219 ± 30 instead of 138 ± 31, because someone who knew all habits could raise there with nothing.
 
 **The results against these players in `ADAPTIVE.md`, `EXPLOITING.md` and `SOLVING.md` are all from the first four
 versions.** Those players chose their first two cards too strictly and called rivers with too good hands. That
@@ -344,10 +359,6 @@ Raw results: `/mnt/project-files/weak-players/` in the project's shared folder.
 - Calls of a second raise before the flop are still a little too strict, see the table of first cards. And
   everyone likes suited and close cards about equally, `chaser` aside, because too few hands are shown to
   count that for each person.
-- Whoever raised a raise folds far too often when raised again but not all in: 76% instead of 27% with 60 to 160 big
-  blinds, and 72% instead of 19% with 35 to 50. That comes up in about 0.6% of the hands, so it hardly changes the
-  scores. But a bot could learn to raise there with nothing, which would win it nothing from real people. It is to
-  be corrected in the next version.
 - With 8 to 25 big blinds, real opponents call more on the button instead of raising (35% to 39% against 15%). They
   do so with more chips too: other people play with few. A person who is met with 100 first does not start to.
 - With 8 to 35 big blinds, people fold 20% to 35% to a second raise that is not all in, and the casual player 33% to
