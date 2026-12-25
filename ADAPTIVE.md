@@ -1036,3 +1036,30 @@ ready yet, so these are practice players, but nothing here was fitted to them.
 3. Against the usual casual player, no range of the gain lies wholly below zero.
 
 If one is missed, the advice is to wait with merging.
+
+## Results of the check on corrected weak players
+
+Raw results: `type-measurements/check-corrected-players` in the project's files. "New" is this branch at
+38ccbc1 with main, "before" is main at b2f5e73, both with the players of 8b446c8. In bb/100 with 95% ranges.
+**All three marks were met, and the gain is about as large as in run H.**
+
+| Player | Before, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 hands |
+| --- | --- | --- | --- | --- | --- |
+| station | +36.8 | +71.9 | +39.0 ± 32.0 | +52.4 ± 25.5 | +35.1 ± 17.8 |
+| nit | +29.3 | +31.0 | -4.8 ± 13.7 | -2.6 ± 12.5 | +1.8 ± 8.6 |
+| maniac | +24.2 | +40.4 | -15.4 ± 18.8 | +9.9 ± 18.4 | +16.2 ± 11.8 |
+| fit-or-fold | +16.7 | +39.8 | +8.1 ± 30.7 | +12.7 ± 25.3 | +23.0 ± 12.4 |
+| one-shot | +12.4 | +26.5 | +11.7 ± 25.1 | +11.7 ± 19.6 | +14.1 ± 12.2 |
+| chaser | +23.6 | +51.1 | +12.4 ± 25.6 | +17.0 ± 20.0 | +27.5 ± 10.7 |
+| cheapskate | +16.0 | +44.6 | +36.9 ± 27.9 | +44.6 ± 19.3 | +28.7 ± 12.7 |
+| slow-player | -2.0 | +27.4 | -0.9 ± 28.3 | +10.6 ± 20.7 | +29.5 ± 11.8 |
+| open-book | +17.7 | +30.3 | +15.8 ± 25.7 | +16.6 ± 18.5 | +12.5 ± 13.1 |
+| **average** | **+19.4 ± 9.6** | **+40.3 ± 7.1** | **+11.4 ± 12.2** | **+19.2 ± 9.7** | **+20.9 ± 6.0** |
+| without station | | | +8.0 ± 12.0 | +15.1 ± 9.5 | +19.2 ± 5.5 |
+| usual casual player (seed 76) | +12.2 | +38.2 | +32.8 ± 31.4 | +29.2 ± 22.1 | +26.0 ± 11.7 |
+
+- Over 300 hands the new bot clearly wins more from seven of the nine, and clearly less from none.
+- In the first 50 hands the gain over the nine is not certain in this run (48 sessions, where run H had 100).
+- Both bots win less from the corrected players than from the earlier ones, as expected. These are practice
+  kinds, so their winnings can't be compared with those of the final players in run H.
+
