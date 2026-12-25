@@ -1564,3 +1564,68 @@ to strong players than main does (6), so Zachary gets both numbers and decides.
 practice it is already known that it will: that is the price named above, so it is reported beside the marks, and
 not tested. The other results known to be poor are reported there too: less than main from `leaky-calls`, and a loss from
 adapting to `leaky-passive`, on main as well. The run does not test an opponent who misleads the bot on purpose, other stack sizes, or solving.
+
+## Results of run M
+
+Commit ae8bc8c against main at 703b160, on 25 December 2026, both joined with 24b4368 of pull request 31. Everything was
+played to the end, in bb/100 with 95% ranges. **All eight marks are met.**
+
+| Player | Main, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 |
+| --- | --- | --- | --- | --- | --- |
+| final-41 | +33.6 ± 6.2 | +33.6 ± 6.2 | +2.0 ± 9.3 | +1.1 ± 7.2 | +0.0 ± 4.8 |
+| final-42 | +23.5 ± 5.9 | +25.0 ± 6.1 | +7.2 ± 10.9 | +0.4 ± 7.7 | +1.4 ± 5.7 |
+| final-43 | +40.4 ± 7.6 | +62.4 ± 7.6 | +20.7 ± 14.8 | +19.2 ± 11.9 | +22.0 ± 7.2 |
+| final-44 | +66.9 ± 7.8 | +69.8 ± 8.6 | -3.7 ± 14.2 | -2.3 ± 10.3 | +2.8 ± 6.2 |
+| final-45 | +39.9 ± 7.5 | +41.7 ± 7.7 | +8.4 ± 13.4 | +6.2 ± 8.1 | +1.9 ± 5.0 |
+| final-46 | +28.2 ± 7.1 | +33.0 ± 7.9 | +8.9 ± 12.3 | +0.8 ± 8.9 | +4.9 ± 5.8 |
+| final-47 | +44.1 ± 8.1 | +53.0 ± 7.2 | +7.3 ± 14.4 | +6.6 ± 10.8 | +8.9 ± 6.4 |
+| final-48 | +39.8 ± 7.7 | +36.9 ± 8.0 | -9.4 ± 15.6 | -6.6 ± 10.9 | -2.9 ± 6.9 |
+| **Average** | +39.5 ± 4.2 | +44.4 ± 4.4 | +5.2 ± 6.4 | +3.2 ± 4.2 | **+4.9 ± 2.7** |
+| Average without final-43 | +39.4 ± 4.2 | +41.9 ± 4.5 | +3.0 ± 6.6 | +0.9 ± 4.2 | +2.4 ± 2.8 |
+| Usual casual player | +39.5 ± 7.3 | +41.7 ± 7.5 | -1.7 ± 13.7 | +1.6 ± 10.7 | +2.2 ± 6.0 |
+
+Of the gain of 4.9, more than half comes from final-43 alone. Without that player it is 2.4 ± 2.8, so for the others
+together it is not clear. For the usual casual player there is no clear difference either.
+
+**Strong players.** How much more or less adapting wins than the same bot without adapting, over 300 hands:
+
+| Opponent | Sessions | Baseline | Main: adapting less baseline | New: adapting less baseline | New less main |
+| --- | --- | --- | --- | --- | --- |
+| **Unknown: `100bb-v1`** | 800 | +10.6 ± 2.5 | -5.1 ± 1.9 | -1.9 ± 1.0 | +3.3 ± 1.8 |
+| Its own strategy, v1 | 200 | +3.6 ± 5.5 | -1.5 ± 1.9 | -0.4 ± 0.7 | +1.1 ± 2.0 |
+| Retrained, v2 | 200 | -13.3 ± 6.0 | -15.2 ± 4.5 | -2.1 ± 1.5 | +13.1 ± 4.5 |
+| 30 flop groups | 400 | -1.4 ± 4.2 | -7.0 ± 2.6 | -0.7 ± 0.9 | +6.3 ± 2.7 |
+| Published strategy | 400 | +13.4 ± 5.3 | -4.7 ± 3.6 | -1.9 ± 2.4 | +2.7 ± 3.5 |
+| `leaky-calls-flop` | 120 | +20.8 ± 7.8 | +3.2 ± 3.0 | +1.3 ± 1.3 | -1.9 ± 3.2 |
+| `leaky-folds-river` | 120 | +14.4 ± 6.0 | -2.0 ± 2.6 | -0.3 ± 1.0 | +1.7 ± 2.7 |
+| `leaky-raises-river` | 120 | +7.1 ± 7.7 | -3.8 ± 2.8 | -0.8 ± 1.1 | +3.1 ± 3.0 |
+| `leaky-passive-late` | 120 | +8.4 ± 6.4 | -3.5 ± 3.1 | -0.8 ± 1.0 | +2.6 ± 3.1 |
+| `leaky-bluffs-early` | 120 | +5.6 ± 7.8 | -0.6 ± 3.5 | -1.0 ± 1.0 | -0.5 ± 3.5 |
+| `leaky-tightens-up` | 120 | +52.3 ± 9.0 | +44.5 ± 8.4 | +6.1 ± 2.9 | -38.4 ± 8.2 |
+| **Average of these six** | 120 | +18.1 ± 6.2 | +6.3 ± 2.3 | +0.7 ± 1.0 | -5.6 ± 2.4 |
+| `leaky-calls` | 100 | +111.7 ± 14.5 | +377.4 ± 19.9 | +284.5 ± 18.1 | -93.0 ± 18.1 |
+| `leaky-passive` | 100 | +12.0 ± 7.0 | -18.8 ± 6.5 | -17.0 ± 6.6 | +1.8 ± 6.0 |
+
+- **Against the five strong strategies** adapting costs 1.4 ± 0.7 on average, and 6.7 ± 1.4 on main. The unknown one costs
+  about as much as the ones the tables were fitted to. That cost is small but clear (1.9 ± 1.0), so against a strong player
+  not adapting at all would still be a little better.
+- **The price named in the plan** is confirmed: from the six leaky players the new bot wins 5.6 ± 2.4 less than main, all of
+  it from `leaky-tightens-up` (38.4 ± 8.2 less). From `leaky-calls` it wins 93.0 ± 18.1 less, but still 284.5 ± 18.1
+  more than without adapting.
+- **An old fault that stays:** against `leaky-passive`, who raises too little, adapting costs 17.0 ± 6.6, and 18.8 ± 6.5 on
+  main. That is the largest loss to a nearly strong player that is known, and the first thing to look at next.
+
+**Other checks of the same commit:**
+
+- The reviewer played it with 60 big blinds (150 sessions of 300 deals, seed 7732). Against v2, adapting costs 2.1 ± 1.7, and
+  6.0 ± 4.3 on main. From the usual casual player it wins 6.5 ± 3.9, and 6.0 ± 4.6 on main.
+- With solving, against the unknown `100bb-v1` (64 spots from the flop on, seed 4910, by the thread that works on solving):
+  adapting on the stored strategy with the turn and river solved costs 2.1 ± 2.2, and solving against habits from the turn on
+  3.5 ± 2.9.
+- How strong it thinks weak players are, after 50, 100 and 300 hands (12 sessions each, seed 9503): the usual casual player
+  .12, .07 and .05, most others between .1 and .3. But `maniac` gets .54, .49 and .41: half of them are taken for strong.
+  Main wins nothing from adapting to them either.
+
+**Still not tested:** an opponent who misleads the bot on purpose, for example with the sizes of bets; stacks below 60 big blinds; and
+other people than the online players of 2009. All five strong strategies have now been played, so the next change
+needs a new one for its final test.
