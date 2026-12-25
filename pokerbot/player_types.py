@@ -9,8 +9,8 @@ different sets of habits in every spot. One further type plays close to the base
 `people.npz` holds the types. They were fitted to 330,328 two-player hands of 3,843 real people in 2009, as
 ADAPTIVE.md describes. Source of the hands: Juho Kim, A Dataset of Poker Hand Histories,
 doi 10.5281/zenodo.24632964, CC BY 4.0. No test opponent of `opponents`, `practice` or `weak` was used.
-The last type, `near`, has the same form, but was fitted to 400,000 hands of the standard strategy
-`stack-sizes-v1` with 100 big blinds, half against itself and half against casual players.
+`near` holds tables of the same form for the last type. Each was fitted to the play of one of the four strong
+strategies named in `strong`, with 100 big blinds, half against itself and half against casual players.
 """
 
 from functools import lru_cache
@@ -41,7 +41,7 @@ _MIDDLE = (np.arange(STEPS) + 0.5) / STEPS
 SUITED, CONNECTED, PAIRED = 1.0, 2.0, 1.5
 SIZE_CUTS = (0.42, 0.7, 1.15)  # between the four sizes of bets, as a share of the pot
 RARELY = 0.004  # nobody is certain to take or avoid a legal action
-LEAKS = 60  # sets of habits in each spot for players near the baseline
+LEAKS = 60  # sets of habits in each spot for players near the baseline, for each strong strategy
 
 
 def kind_of(state: PublicState, seat: int) -> tuple[str, float]:
@@ -126,8 +126,8 @@ class PlayerTypes:
     def __init__(self, prior):
         self.prior = prior
         saved = np.load(FILE)
-        # Type, block, knot of strength, action. The last type is the one near the baseline.
-        self._logits = np.concatenate([saved["logits"], saved["near"][None]]).astype(float)
+        # Type (or strong strategy, in `_near`), block, knot of strength, action.
+        self._logits, self._near = saved["logits"].astype(float), saved["near"].astype(float)
         self.common = saved["shares"].astype(float)  # how common each type is
         self._knots, self._sizes = saved["knots"], saved["sizes"]
         self._first = {}
@@ -144,19 +144,20 @@ class PlayerTypes:
             habit: spread * np.stack([rng.permutation(steps) for _ in range(types)])
             for habit, spread in SPREAD.items()} for spot in SPOTS}
         # Leaks are factors on how often they fold and raise, compared with calling. In every spot
-        # half of the samples have none.
+        # half of the samples have none. An unknown strong player may play like one of the strategies
+        # in one spot and like another in the next, so every strategy comes with every leak.
         leaks = np.exp(rng.normal(0, 0.8, (len(SPOTS), LEAKS, 2)))
         leaks[:, :LEAKS // 2] = 1
-        self._leaks = dict(zip(SPOTS, leaks))
+        self._leaks = dict(zip(SPOTS, np.tile(leaks, (1, len(self._near), 1))))
         self._tables, self._bets = {}, {}
 
     def __deepcopy__(self, memo):
         return self
 
-    def _usual(self, kind: str, size: float) -> np.ndarray:
-        """Log odds of folding, passive play and the four sizes of raises, by type and strength."""
+    def _usual(self, tables: np.ndarray, kind: str, size: float) -> np.ndarray:
+        """Log odds of folding, passive play and the four sizes of raises, by table and strength."""
         first, blocks = self._first[kind]
-        logits = self._logits[:, first:first + blocks]
+        logits = tables[:, first:first + blocks]
         if blocks > 1:
             at = np.array([np.interp(size, self._sizes, row) for row in np.eye(blocks)])
             logits = np.einsum("b,tbka->tka", at, logits)
@@ -174,21 +175,25 @@ class PlayerTypes:
         if key not in self._tables:
             habits = self._habits[spot_of(kind)]
             folds, raises, honest = (habits[name][:, :, None] for name in ("folds", "raises", "honest"))
-            self._tables[key] = self._table(kind, size, can_raise, slice(-1), folds,
+            self._tables[key] = self._table(self._logits, kind, size, can_raise, folds,
                                             raises + honest * (2 * _MIDDLE - 1))
         return self._tables[key]
 
     def near_rules(self, kind: str, size: float, can_raise: bool = True) -> np.ndarray:
-        """The three chances (first axis) for each leak and step of strength of the baseline type."""
+        """The three chances (first axis) for each sample and step of strength of the baseline type.
+
+        The samples are all leaks of the first strong strategy, then those of the next.
+        """
         key = NEAR_BASELINE, kind, size, can_raise
         if key not in self._tables:
-            folds, raises = np.log(self._leaks[spot_of(kind)]).T[:, None, :, None]
-            self._tables[key] = self._table(kind, size, can_raise, slice(-1, None), folds, raises)[:, 0]
+            folds, raises = np.log(self._leaks[spot_of(kind)][:LEAKS]).T[:, None, :, None]
+            rules = self._table(self._near, kind, size, can_raise, folds, raises)
+            self._tables[key] = rules.reshape(3, -1, STEPS)
         return self._tables[key]
 
-    def _table(self, kind, size, can_raise, types, folds, raises) -> np.ndarray:
+    def _table(self, tables, kind, size, can_raise, folds, raises) -> np.ndarray:
         """`folds` and `raises` say how much higher the log odds of those are than usual."""
-        usual = np.exp(self._usual(kind, size)[types])[:, None]
+        usual = np.exp(self._usual(tables, kind, size))[:, None]
         up = usual[..., 2:].sum(-1) * np.exp(raises)
         fold = np.broadcast_to(usual[..., 0] * np.exp(folds), up.shape)
         table = np.stack([fold, np.broadcast_to(usual[..., 1], up.shape), up])
@@ -204,11 +209,13 @@ class PlayerTypes:
         """How likely a bet or raise has each of the four sizes, by type and strength."""
         key = kind, size
         if key not in self._bets:
-            chances = np.exp(self._usual(kind, size)[..., 2:])
-            people = np.einsum("t,tsa->sa", self.common, chances[:-1])
-            chances /= chances.sum(-1, keepdims=True)
-            # Other strong players may like other sizes than the baseline does.
-            chances[-1] = (chances[-1] + people / people.sum(-1, keepdims=True)) / 2
+            people, strong = (np.exp(self._usual(tables, kind, size)[..., 2:])
+                              for tables in (self._logits, self._near))
+            average = np.einsum("t,tsa->sa", self.common, people)
+            sizes = [each / each.sum(-1, keepdims=True) for each in (people, average, strong)]
+            # Strong players differ in the sizes that they like, so half of it is what people do.
+            near = (sizes[1] + sizes[2].mean(axis=0)) / 2
+            chances = np.concatenate([sizes[0], near[None]])
             self._bets[key] = 0.95 * chances + 0.05 / chances.shape[-1]
         return self._bets[key]
 
@@ -216,7 +223,7 @@ class PlayerTypes:
         """How often each sample of the baseline type folds, plays passively and raises."""
         usual = self.prior.rates(situation)
         folds, raises = self._leaks[spot_of(kind)].T
-        rates = usual * np.stack([folds, np.ones(LEAKS), raises], axis=1)
+        rates = usual * np.stack([folds, np.ones(len(folds)), raises], axis=1)
         return rates / rates.sum(axis=1, keepdims=True)
 
 

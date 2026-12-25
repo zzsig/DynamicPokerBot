@@ -9,7 +9,7 @@ from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
 from pokerbot.opponents import OPPONENTS
 from pokerbot.player_types import (
-    BET, BET_AGAIN, BLIND, INTO, KEEPS_ON, LEADS, LEAKS, LIMPED, NEAR_BASELINE, RAISED,
+    BET, BET_AGAIN, BLIND, FILE, INTO, KEEPS_ON, LEADS, LEAKS, LIMPED, NEAR_BASELINE, RAISED,
     RERAISED, SAMPLES, SPOTS, SPREAD, STABS, STEPS, PlayerTypes, hand_steps, kind_of, player_types,
     size_bin, spot_of, steps_of)
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
@@ -89,7 +89,7 @@ def test_all_types_only_do_what_is_legal(types):
         assert rules.shape == (3, len(types.common), SAMPLES, STEPS)
         assert rules.min() >= 0 and rules.sum(axis=0) == pytest.approx(1, abs=1e-5)
         strong = types.near_rules(kind, size, can_raise)
-        assert strong.shape == (3, LEAKS, STEPS)
+        assert strong.shape == (3, len(types._near) * LEAKS, STEPS)
         assert strong.min() >= 0 and strong.sum(axis=0) == pytest.approx(1, abs=1e-5)
         near = types.near_rates(kind, situation)
         assert near.min() >= 0 and near.sum(axis=1) == pytest.approx(1)
@@ -158,10 +158,13 @@ def test_great_hands_bet_larger_than_middling_ones(types):
 def test_the_player_near_the_baseline_bets_its_sizes_or_those_of_people(types):
     """Half of each, because another strong player may like other sizes."""
     for kind, size in (("river bet by leader", 0.5), ("turn free self first", 0.0)):
-        raises = np.exp(types._usual(kind, size)[:, :, 2:])
+        raises, *strong = (np.exp(types._usual(tables, kind, size)[:, :, 2:])
+                           for tables in (types._logits, *types._near[:, None]))
         # Of all people's raises there, how many have each size: common types count more.
         people = sum(share * chances for share, chances in zip(types.common, raises))
-        halves = [chances / chances.sum(axis=1, keepdims=True) for chances in (people, raises[-1])]
+        # The strong strategies count alike, also if one of them raises more often.
+        ours = np.mean([each[0] / each[0].sum(axis=1, keepdims=True) for each in strong], axis=0)
+        halves = [people / people.sum(axis=1, keepdims=True), ours]
         sizes = types.bet_sizes(kind, size)
         assert sizes.shape == (len(types.common) + 1, STEPS, 4) and sizes.min() > 0.01
         assert sizes.sum(axis=2) == pytest.approx(1)
@@ -280,12 +283,29 @@ def test_half_of_the_players_near_the_baseline_have_no_leak(types):
 def test_a_leak_makes_a_strong_player_fold_or_raise_more_with_every_hand(types):
     """The same leaks count for `near_rates` and `near_rules`."""
     for kind in ("pre blind", "flop bet by leader"):
-        leaks, rules = types._leaks[spot_of(kind)], types.near_rules(kind, 0.0)
-        assert (leaks[:LEAKS // 2] == 1).all() and (rules[:, :LEAKS // 2] == rules[:, :1]).all()
-        for action, factor in ((FOLD_, leaks[:, 0]), (RAISE_, leaks[:, 1])):
-            step = np.argmin(abs(rules[action, 0] - 0.3))  # a hand that they sometimes do it with
-            odds = rules[action, :, step] / rules[PASSIVE_, :, step]
-            assert odds / odds[0] == pytest.approx(factor, rel=0.01)
+        for first in range(0, len(types._near) * LEAKS, LEAKS):  # for each strong strategy
+            here = slice(first, first + LEAKS)
+            leaks, rules = types._leaks[spot_of(kind)][here], types.near_rules(kind, 0.0)[:, here]
+            assert (leaks[:LEAKS // 2] == 1).all() and (rules[:, :LEAKS // 2] == rules[:, :1]).all()
+            for action, factor in ((FOLD_, leaks[:, 0]), (RAISE_, leaks[:, 1])):
+                step = np.argmin(abs(rules[action, 0] - 0.3))  # a hand that they sometimes do it with
+                odds = rules[action, :, step] / rules[PASSIVE_, :, step]
+                assert odds / odds[0] == pytest.approx(factor, rel=0.02)
+
+
+def test_each_strong_strategy_has_its_own_rules(types):
+    assert len(types._near) == len(np.load(FILE)["strong"]) == 4
+    unlike = []
+    for kind in ("pre raised", "flop bet by leader", "river free nobody second"):
+        rules = types.near_rules(kind, 0.5 * (" free" not in kind))
+        for number, table in enumerate(types._near):
+            usual = np.exp(types._usual(table[None], kind, 0.5 * (" free" not in kind))[0])
+            usual /= usual.sum(axis=1, keepdims=True)
+            expected = np.stack([usual[:, 0], usual[:, 1], usual[:, 2:].sum(axis=1)])
+            assert rules[:, number * LEAKS] == pytest.approx(expected, abs=0.02)
+        starts = rules[:, ::LEAKS]
+        unlike.append(min(abs(starts[:, a] - starts[:, b]).max() for a in range(4) for b in range(a)))
+    assert min(unlike) > 0.05
 
 
 def test_types_are_shared_and_always_the_same():
