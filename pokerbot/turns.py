@@ -1,28 +1,30 @@
-"""What the bot wins from weak players from the turn on, with nearly all luck taken out.
+"""What the bot wins from weak players from the turn or flop on, with nearly all luck taken out.
 
 `python -m pokerbot.turns` compares, against the people in `weak`:
 
 - adapting: `AdaptiveBot`, which looks one action ahead.
 - solving: `SearchStrategy`, which solves the hand without regard to the opponent.
 - adapting-solved: `AdaptiveBot` on top of solving, which is how the play page plays.
-- both: `ExploitStrategy`, which solves the hand against the opponent's habits.
+- both: `ExploitingBot`, which solves the turn and river against the opponent's habits.
 - small-bets: the same without its bigger bets.
+- from-flop: `ExploitingBot` that solves the flop in that way too. It only differs with `--street flop`.
 
 Each spot takes a new person, and an adapting bot that has played 0 to 300 hands against them. It
-then plays on until a hand reaches the turn with chips left to bet. From there every player gets
+then plays on until a hand reaches the turn, or the flop with `--street flop`, with chips left to bet. From
+there every player gets
 the same spot, with what was learned so far.
 
 We know exactly how the person and the bot choose, so nothing is played out by chance. The program
 follows the betting to its end instead, for every hand the person can have and `HOLES` of the hands
 the bot can have, and adds up what is won times its chance. Four things are still drawn, in ways
-that do not change the average: those hands of the bot, one river card, one of the person's bet
+that do not change the average: those hands of the bot, the cards to come, one of the person's bet
 sizes each time they bet, and which of the unlikeliest lines are followed.
 
 `--set gto` plays against near-GTO players instead, to see what the bot gives up against them for the
 sake of the others. "stored" is the strategy that the bot starts from. "solved" plays by it as well, but
 solves the turn and river as `SearchStrategy` does.
 
-Results are big blinds per 100 hands dealt, including those that end before the turn. All ways to
+Results are big blinds per 100 hands dealt, including those that end before that street. All ways to
 play are alike there, so those hands add nothing to the difference.
 """
 
