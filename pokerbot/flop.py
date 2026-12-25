@@ -23,9 +23,11 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from pokerbot.boards import board_table
 from pokerbot.cards import COMBOS, DECK
 from pokerbot.solver import (
-    ACTS, RIVER_COMES, SHOWDOWN, SMALLEST_SHARE, Node, Sizes, Solution, build)
+    ACTS, RIVER_COMES, SHOWDOWN, SMALLEST_SHARE, BotSizes, Node, Sizes, Solution, build,
+    describe_habits)
 from pokerbot.table import STACK
 
 GROUPS = 64  # the last one is for hands that a card makes impossible
@@ -34,12 +36,13 @@ _COMBO_CARDS = np.array([[_NUMBER[a], _NUMBER[b]] for a, b in COMBOS], dtype=np.
 
 
 def build_flop(level: int, first: int, flop: Sizes, turn: Sizes, river: Sizes, extra=None,
-               stack: int = STACK) -> Node:
+               stack: int = STACK, bot: BotSizes | None = None) -> Node:
     """The betting from the flop on. The arguments are those of `solver.build`."""
-    root = build(level, first, flop, turn, extra, stack)
+    root = build(level, first, flop, turn, extra, stack, bot)
     for node in _in_order(root):
         if node.kind == RIVER_COMES:  # here: the turn
-            node.river = build(node.put_in[0], first, turn, river, stack=stack)
+            node.river = build(node.put_in[0], first, turn, river, stack=stack,
+                               bot=bot and bot.next)
     return root
 
 
@@ -146,7 +149,9 @@ class _Problem(ctypes.Structure):
         ("locks", _pointer), ("locked", _pointer), ("turn", _pointer), ("turn_starts", _pointer),
         ("turns", _whole), ("turn_slots", _whole), ("river", _pointer), ("river_starts", _pointer),
         ("river_amounts", _pointer), ("blocks", _whole), ("river_slots", _whole),
-        ("regrets", _pointer), ("sums", _pointer), ("turn_regrets", _pointer),
+        ("habit_shares", _pointer), ("habits", _pointer), ("turn_habit_shares", _pointer),
+        ("turn_habits", _pointer), ("regrets", _pointer), ("sums", _pointer),
+        ("turn_regrets", _pointer),
         ("turn_sums", _pointer), ("river_regrets", _pointer), ("river_sums", _pointer),
     ]
 
@@ -194,6 +199,19 @@ def usable_threads() -> int:
 
 
 # Cards.
+
+@dataclass(frozen=True)
+class FlopHabits:
+    """How a player tends to act on the flop and the turn, made by `FlopSolution.habits`.
+
+    It means the same as `solver.Habits`. On the river they are free to play as well as they can.
+    """
+
+    shares: np.ndarray
+    table: np.ndarray
+    turn_shares: np.ndarray
+    turn_table: np.ndarray
+
 
 @dataclass(frozen=True)
 class _Cards:
@@ -258,11 +276,13 @@ class FlopSolution(Solution):
     def __init__(self, board: tuple[str, ...], root: Node, ranges, rounds: int,
                  turn_cards: int = 8, river_cards: int = 6, river_kinds: int = 6,
                  locks: dict[tuple[int, ...], np.ndarray] | None = None,
-                 threads: int | None = None, keep_later: bool = False):
+                 threads: int | None = None, keep_later: bool = False,
+                 habits: FlopHabits | None = None):
         """`root` comes from `build_flop`, and `ranges` and `locks` are as for `Solution`.
 
         Each round uses `turn_cards` turn cards and `river_cards` river cards for each of them.
-        `keep_later` is only needed for `value` and `gain`, and uses more memory.
+        `keep_later` is only needed for `value`, `gain` and `habits`, and uses more memory. `habits`
+        must come from a solution of the same betting on the same flop.
         """
         check_library()
         if len(board) != 3:
@@ -292,6 +312,11 @@ class FlopSolution(Solution):
         turn_shape = len(cards.alive), turn_slots, hands
         river_shape = len(cards.alive), river_kinds, river_slots, GROUPS, _library.flop_lanes()
         self._sums = np.zeros((slots, hands), np.float32)
+        if habits and ((len(habits.shares), habits.table.shape, len(habits.turn_shares),
+                        habits.turn_table.shape) !=
+                       (len(layout.flop), self._sums.shape, len(layout.turn), turn_shape)):
+            raise ValueError("The habits belong to another situation")
+        self._board, self._layout = tuple(board), layout
         self._can_measure = keep_later
         self._arrays = {  # kept here so that the memory stays valid
             "cards": cards.cards, "ranges": self._ranges,
@@ -300,6 +325,9 @@ class FlopSolution(Solution):
             "locked": np.ascontiguousarray(np.concatenate(locked), np.float32) if locked else None,
             "turn": layout.turn, "turn_starts": layout.turn_starts, "river": layout.river,
             "river_starts": layout.river_starts, "river_amounts": layout.river_amounts,
+            "habit_shares": habits and habits.shares, "habits": habits and habits.table,
+            "turn_habit_shares": habits and habits.turn_shares,
+            "turn_habits": habits and habits.turn_table,
             "regrets": np.zeros((slots, hands), np.float32), "sums": self._sums,
             "turn_regrets": np.zeros(turn_shape, np.float32),
             "turn_sums": np.zeros(turn_shape, np.float32) if keep_later else None,
@@ -326,6 +354,30 @@ class FlopSolution(Solution):
         if not keep_later:
             self._problem = self._arrays = None  # frees the large tables
             self._cards = replace(cards, alive=None, groups=None)
+
+    def habits(self, player: int, ask) -> FlopHabits:
+        """Describe how `player` tends to act, as `Solution.habits` does.
+
+        `before` is None on the flop, and has the moves there if the node is on the turn. Then the
+        layers of `chances` and `strength` are the turn cards.
+        """
+        if not self._can_measure:
+            raise ValueError("Solve with keep_later to describe habits")
+        layout, combos = self._layout, self._cards.combos
+        turn_sums = self._arrays["turn_sums"]
+        result = FlopHabits(np.zeros(len(layout.flop), np.float32), np.zeros_like(self._sums),
+                            np.zeros(len(layout.turn), np.float32), np.zeros_like(turn_sums))
+        describe_habits(layout.nodes, None, player, ask, self._sums,
+                        board_table(self._board).strength[combos], result.shares, result.table)
+        left = [card for card in DECK if card not in self._board]
+        strength = np.array([board_table((*self._board, card)).strength[combos] for card in left])
+        comes = [node for node in layout.nodes if node.kind in (RIVER_COMES, SHOWDOWN)]
+        for number, node in enumerate(comes):
+            if node.kind == RIVER_COMES:
+                start = layout.turn_starts[number]
+                describe_habits(_in_order(node.river), node.path, player, ask, turn_sums, strength,
+                                result.turn_shares[start:], result.turn_table)
+        return result
 
     def _hand_values(self, seat: int, best: bool) -> np.ndarray:
         values = np.empty(len(self._cards.cards), np.float32)

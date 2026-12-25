@@ -311,6 +311,23 @@ class Habits:
     river: np.ndarray | None
 
 
+def describe_habits(nodes, before, player, ask, sums, strength, shares, table) -> None:
+    """Fill in `shares` and `table` for one street of `Solution.habits`, which explains the rest."""
+    for node in nodes:
+        if node.kind != ACTS or node.player != player:
+            continue
+        rows = slice(node.slot, node.slot + len(node.moves))
+        weights = np.moveaxis(sums[..., rows, :], -2, 0)
+        total = weights.sum(axis=0)
+        chances = np.where(total > 0, weights / np.where(total > 0, total, 1),
+                           np.float32(1 / len(node.moves)))
+        share, habit = ask(node, before, chances, strength)
+        if not np.allclose(habit.sum(axis=0), 1, atol=1e-3):
+            raise ValueError(f"The habit at {node.path} does not add up to 1")
+        shares[node.number] = share
+        table[..., rows, :] = np.moveaxis(habit, 0, -2)
+
+
 class Solution:
     """The solved strategy for one street."""
 
@@ -423,31 +440,17 @@ class Solution:
         shares = np.zeros(int(self._starts[-1]), np.float32)
         table = np.zeros_like(self._sums)
 
-        def fill(nodes, before, sums, out, strength):
-            for node in nodes:
-                if node.kind != ACTS or node.player != player:
-                    continue
-                rows = slice(node.slot, node.slot + len(node.moves))
-                weights = np.moveaxis(sums[..., rows, :], -2, 0)
-                total = weights.sum(axis=0)
-                chances = np.where(total > 0, weights / np.where(total > 0, total, 1),
-                                   np.float32(1 / len(node.moves)))
-                share, habit = ask(node, before, chances, strength)
-                if not np.allclose(habit.sum(axis=0), 1, atol=1e-3):
-                    raise ValueError(f"The habit at {node.path} does not add up to 1")
-                shares[node.number] = share
-                out[..., rows, :] = np.moveaxis(habit, 0, -2)
-
         cards = self._cards
         nodes = _in_order(self._root)
-        fill(nodes, None, self._sums, table, cards.strength)
+        describe_habits(nodes, None, player, ask, self._sums, cards.strength, shares, table)
         if cards.river_index is None:
             return Habits(shares, table, None)
         river_sums = self._arrays["river_sums"]
         river = np.zeros_like(river_sums)
         for node in nodes:
             if node.kind == RIVER_COMES:
-                fill(_in_order(node.river), node.path, river_sums, river, cards.river_strength)
+                describe_habits(_in_order(node.river), node.path, player, ask, river_sums,
+                                cards.river_strength, shares, river)
         return Habits(shares, table, river)
 
     def value(self, seat: int, best: bool = False) -> float:

@@ -12,10 +12,11 @@ import numpy as np
 import pytest
 
 from pokerbot import flop
+from pokerbot.boards import board_table
 from pokerbot.cards import COMBOS, DECK, EVAL7, compare
 from pokerbot.flop import GROUPS, FlopSolution, build_flop
 from pokerbot.solver import (
-    ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, Sizes)
+    ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, BotSizes, Sizes)
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
 FLOP = ("Jc", "Th", "8h")
@@ -228,9 +229,11 @@ class Plain:
 
     Every table belongs to one place: the flop, a turn card, or a turn card and a kind of river.
     `reach` is how likely the other player is to hold each hand and to have played this way.
+    `habits` has the share of the play that follows a habit, and the habit, by place and path.
     """
 
-    def __init__(self, solution, root, rounds, turn_cards, river_cards):
+    def __init__(self, solution, root, rounds, turn_cards, river_cards, habits=None):
+        self.habits = habits or {}
         self.root, self.cards = root, solution._cards
         self.kinds, self.ranges = solution._arrays["kinds"], solution._ranges.astype(float)
         self.locks = {path: table[self.cards.combos].T for path, table in solution._locks.items()}
@@ -280,7 +283,9 @@ class Plain:
         fixed = place == "flop" and node.path in self.locks
         if fixed:
             shares = self.locks[node.path]
+        share, habit = self.habits.get((place, path), (0, 0)) if mode == "learn" else (0, 0)
         if node.player != self.me:
+            shares = (1 - share) * shares + share * habit
             if mode == "learn":
                 sums += reach * shares
             return sum(self.walk(child, before, place, reach * share, mode, ending)
@@ -292,7 +297,7 @@ class Plain:
         value = (shares * below).sum(axis=0)
         if mode == "learn" and not fixed:
             regrets += below - value
-        return value
+        return (1 - share) * value + (share * habit * below).sum(axis=0)
 
     def fold(self, node):
         return min(node.put_in) * (-1 if node.player == self.me else 1)
@@ -359,6 +364,44 @@ def test_the_c_part_follows_the_method_exactly(fixed):
             # Rounding can decide a choice between two equally good moves, which changes a few hands.
             apart = solution._hand_values(seat, mode == "best") - plain.values(seat, mode)
             assert abs(apart).mean() < 0.2 and abs(apart).max() < 5
+
+
+@pytest.mark.parametrize("player", [0, 1])
+@pytest.mark.parametrize("level, paths, limit, chips", [
+    (4000, ((), (CALL_MOVE,), (6000,), (CALL_MOVE, 6000)), 1e-5, 0.01),
+    # With less in the pot, a bet on the flop leaves chips for the turn. There a rounding difference
+    # can decide what a hand does next when two moves are equally good.
+    (1000, ((), (CALL_MOVE,), (2000,), (CALL_MOVE, 2000)), 0.005, 5)])
+def test_the_c_part_follows_habits_exactly(player, level, paths, limit, chips):
+    # Every situation on the flop and on each turn card gets a habit of its own.
+    rounds, turn_cards, river_cards = 3, 49, 8
+    root = build_flop(level, 0, ONE_BET, ONE_BET, ONE_BET)
+    situation, rng = (FLOP, root, some_ranges(), rounds, turn_cards, river_cards), Random(2)
+    noise, expected = np.random.default_rng(2), {}
+
+    def ask(node, before, chances, strength):
+        share, habit = rng.random(), noise.random(chances.shape)
+        habit /= habit.sum(axis=0)
+        if before is None:
+            expected["flop", (node.path,)] = share, habit
+        else:
+            for turn in range(49):
+                expected[turn, (before, node.path)] = share, habit[:, turn]
+        return share, habit
+
+    habits = FlopSolution(*situation, keep_later=True).habits(player, ask)
+    solution = FlopSolution(*situation, keep_later=True, habits=habits)
+    assert len(expected) >= 100
+    plain = Plain(solution, root, rounds, turn_cards, river_cards, expected)
+    for path in paths:
+        sums = plain.sums["flop"][path,] + 1e-12
+        total = sums.sum(axis=0)
+        found = solution.strategy(path)[solution._cards.combos].T
+        apart = np.abs(found - sums / total)
+        assert (apart @ total).max() / total.sum() < limit
+    for seat in (0, 1):
+        apart = solution._hand_values(seat, False) - plain.values(seat, "average")
+        assert abs(apart).mean() < chips
 
 
 def test_hands_that_share_a_card_never_meet():
@@ -480,6 +523,78 @@ def test_a_fixed_strategy_stays_fixed_and_the_other_player_uses_it():
     assert fixed.value(0) > free.value(0) + 50
     strong = number("JhJd")  # better to bet than to wait for a bet, if it is always called
     assert fixed.strategy(())[strong, 1] > 0.98 > free.strategy(())[strong, 1]
+
+
+# Players with habits. The rest is tested above and with `Solution`.
+
+def test_the_bot_makes_the_most_of_someone_who_always_calls():
+    root = build_flop(1000, 0, ONE_BET, ONE_BET, NEVER)
+
+    def calls(node, before, chances, strength):
+        habit = np.zeros_like(chances)
+        habit[node.moves.index(CALL_MOVE)] = 1
+        return 1.0, habit
+
+    ranges = [only(("JhJd", 1), ("4c3d", 1)), only(("AcAd", 1), ("QcTd", 1))]
+    situation = FLOP, root, ranges, 200
+    habits = FlopSolution(*situation, keep_later=True).habits(1, calls)
+    first = FlopSolution(*situation, habits=habits).strategy(())
+    assert first[number("JhJd"), 1] > 0.98 and first[number("4c3d"), 1] < 0.02
+
+
+def test_no_habits_change_nothing():
+    situation = FLOP, build_flop(2000, 0, ONE_BET, ONE_BET, ONE_BET), some_ranges(), 5
+    plain = FlopSolution(*situation, keep_later=True)
+    same = FlopSolution(*situation, habits=plain.habits(
+        0, lambda node, before, chances, strength: (0.0, chances)))
+    assert (plain.strategy(()) == same.strategy(())).all()
+
+
+def test_habits_are_asked_for_with_each_hands_play_and_strength():
+    asked = []
+    solution = FlopSolution(FLOP, build_flop(1000, 0, ONE_BET, ONE_BET, ONE_BET), some_ranges(), 5,
+                            keep_later=True)
+    combos = solution._cards.combos
+
+    def ask(node, before, chances, strength):
+        asked.append((before, node.path))
+        assert chances.shape == (len(node.moves), *strength.shape)
+        assert chances.sum(axis=0) == pytest.approx(1)
+        if before is None:
+            assert chances == pytest.approx(solution.strategy(node.path)[combos].T, abs=1e-6)
+            assert (strength == board_table(FLOP).strength[combos]).all()
+        else:
+            left = [card for card in DECK if card not in FLOP]
+            assert strength.shape == (49, len(combos))
+            assert (strength[7] == board_table((*FLOP, left[7])).strength[combos]).all()
+        return 0.5, chances
+
+    solution.habits(0, ask)
+    assert (None, ()) in asked and (None, (CALL_MOVE,)) not in asked  # only the player's own
+    assert ((CALL_MOVE, CALL_MOVE), ()) in asked  # the turn after two checks
+
+
+def test_habits_of_another_situation_are_refused():
+    root = build_flop(1000, 0, ONE_BET, NEVER, NEVER)
+    with pytest.raises(ValueError, match="keep_later"):
+        FlopSolution(FLOP, root, some_ranges(), 1).habits(0, None)
+    habits = FlopSolution(FLOP, root, some_ranges(), 1, keep_later=True).habits(
+        0, lambda node, before, chances, strength: (0.5, chances))
+    for other in (build_flop(1000, 0, MANY, NEVER, NEVER),
+                  build_flop(1000, 0, ONE_BET, ONE_BET, NEVER)):
+        with pytest.raises(ValueError, match="another situation"):
+            FlopSolution(FLOP, other, some_ranges(), 1, habits=habits)
+
+
+def test_only_the_bot_gets_its_own_sizes_on_every_street():
+    own = BotSizes(1, Sizes((2.0,), (), 1, all_in_until=0), BotSizes(
+        1, Sizes((3.0,), (), 1, all_in_until=0), BotSizes(1, Sizes((0.1,), (), 1, all_in_until=0))))
+    root = build_flop(100, 0, ONE_BET, ONE_BET, ONE_BET, bot=own)
+    assert root.moves == (CALL_MOVE, 200) and root.children[0].moves == (CALL_MOVE, 400)
+    turn = root.children[0].children[0].river
+    assert turn.moves == (CALL_MOVE, 200) and turn.children[0].moves == (CALL_MOVE, 600)
+    river = turn.children[0].children[0].river
+    assert river.moves == (CALL_MOVE, 200) and river.children[0].moves == (CALL_MOVE, 100)
 
 
 def test_what_cannot_be_solved_is_refused():
