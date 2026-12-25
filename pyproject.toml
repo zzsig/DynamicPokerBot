@@ -11,7 +11,7 @@ license = { file = "LICENSE" }
 dependencies = ["eval7>=0.1.10", "numpy>=1.26", "orjson>=3.9"]
 
 [project.optional-dependencies]
-test = ["pokerkit>=0.6", "pytest>=8"]
+test = ["pokerkit>=0.6", "pytest>=8", "pytest-xdist>=3"]
 
 [tool.setuptools]
 packages = ["pokerbot"]

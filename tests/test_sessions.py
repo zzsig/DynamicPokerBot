@@ -14,7 +14,7 @@ from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.opponent_model import LearningSettings, OpponentModel, Prior
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.practice import (
-    CONFIRM, HELD_OUT, OPENINGS, PRACTICE, RETUNED, TUNING, LeakyBot, SwitchingBot)
+    CONFIRM, HELD_OUT, OPENINGS, PRACTICE, RETUNED, SOLVED, TUNING, LeakyBot, SwitchingBot)
 from pokerbot.search import SearchStrategy
 from pokerbot.search import Settings as SearchSettings
 from pokerbot.sessions import (
@@ -94,7 +94,8 @@ def test_practice_opponents_finish_hands(name, stub_strategy):
 
 
 def test_every_set_of_opponents_is_separate():
-    assert len(PRACTICE) == len(TUNING) + len(HELD_OUT) + len(CONFIRM) + len(OPENINGS) + len(RETUNED)
+    assert len(PRACTICE) == len(TUNING) + len(HELD_OUT) + len(CONFIRM) + len(OPENINGS) + len(
+        SOLVED) + len(RETUNED)
 
 
 @pytest.mark.parametrize("name, kind, streets", [
@@ -620,17 +621,28 @@ def test_players_saved_apart_are_reported_together(setup, tmp_path):
 
 
 @pytest.mark.parametrize("key", ["strategy_sha256", "seed", "hands", "learn_first",
-                                 "opponents_from", "solve", "gaps"])
+                                 "opponents_from", "solve", "solve_from", "gaps"])
 def test_results_that_differ_in_anything_are_not_compared(setup, tmp_path, key):
     for name, player in (("first", "adapting"), ("second", "candidate")):
         sessions.save(tmp_path / name, setup, compare(setup, ["maniac"], [player], 2, 1),
-                      opponents_from="own", solve=False, gaps="nearest")
+                      opponents_from="own", solve=False, solve_from=None, gaps="nearest")
     paths = [tmp_path / "first", tmp_path / "second"]
     sessions.load_together(paths)
     saved = json.loads(paths[1].read_text())
     saved[key] = 8 if key == "hands" else "another"
     paths[1].write_text(json.dumps(saved))
     with pytest.raises(ValueError, match=f"same cards.*: {key}"):
+        sessions.load_together(paths)
+
+
+def test_older_results_with_solving_were_solved_from_the_turn(setup, tmp_path):
+    paths = [tmp_path / "old", tmp_path / "new"]
+    for path, player, more in zip(paths, ("adapting", "candidate"), ({}, {"solve_from": "turn"})):
+        results = compare(setup, ["maniac"], [player], 2, 1)
+        sessions.save(path, setup, results, solve=True, **more)
+    sessions.load_together(paths)
+    sessions.save(paths[1], setup, results, solve=True, solve_from="flop")
+    with pytest.raises(ValueError, match="same cards.*: solve_from"):
         sessions.load_together(paths)
 
 
@@ -669,14 +681,15 @@ def test_learn_first_option(command, tmp_path, capsys):
     assert "cannot be negative" in capsys.readouterr().err
 
 
-def test_solving_sessions_load_the_stored_habits(command, tmp_path, monkeypatch):
-    quick = SearchSettings(turn_rounds=1, turn_cards=1, river_rounds=1)
-    monkeypatch.setattr(cli, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+@pytest.mark.parametrize("first", ["turn", "flop"])
+def test_solving_sessions_load_the_stored_habits(command, tmp_path, monkeypatch, first):
+    quick = SearchSettings(first, flop_rounds=1, turn_rounds=1, turn_cards=1, river_rounds=1)
+    monkeypatch.setattr(cli, "SearchStrategy", lambda base, _=None: SearchStrategy(base, quick))
     command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
     saved = tmp_path / "result.json"
-    command(sessions, *SHORT, *PUBLISHED, "--players", "adapting", "--solve",
+    command(sessions, *SHORT, *PUBLISHED, "--players", "adapting", "--solve", first,
             "--save", str(saved))
-    assert json.loads(saved.read_text())["solve"]
+    assert json.loads(saved.read_text())["solve_from"] == first
 
 
 def test_calibrating_a_trained_strategy_refuses_gaps(command, capsys):
@@ -688,9 +701,39 @@ def test_calibrating_a_trained_strategy_refuses_gaps(command, capsys):
 def test_the_current_folder_has_a_name_too(tmp_path, monkeypatch):
     (tmp_path / "ours").mkdir()
     monkeypatch.chdir(tmp_path / "ours")
-    args = Namespace(trained=Path("."), gaps=None, solve=True)
+    args = Namespace(trained=Path("."), gaps=None, solve="turn")
     assert cli.strategy_label(args) == "trained-ours-solve"
     assert cli.strategy_label(args, solve=False) == "trained-ours"
+
+
+def test_the_players_use_the_chosen_settings(stub_strategy):
+    chosen = AdaptSettings(cap=0.5)
+    setup = Setup(stub_strategy, make_prior(), hands=0, adapt=chosen)
+    setup.train_average_model()
+    for player in ("adapting", "average-model", "exploiting"):
+        assert sessions.PLAYERS[player](setup).settings == chosen
+    assert sessions.PLAYERS["exploiting"](setup).solver.reading.settings == chosen
+
+
+def test_slow_players_only_play_when_asked_for(stub_strategy, monkeypatch):
+    class Stop(Exception):
+        pass
+
+    chosen = []
+
+    def compare(setup, opponents, players, *rest):
+        chosen.append(list(players))
+        raise Stop
+
+    monkeypatch.setattr(sessions, "compare", compare)
+    monkeypatch.setattr(sessions, "make_strategy", lambda args: stub_strategy)
+    monkeypatch.setattr(sessions, "load_prior", lambda *args: Prior({}, np.zeros((4, 4))))
+    monkeypatch.setattr(sessions, "train", lambda model, *args: model)
+    for extra in ([], ["--players", "adapting", "exploiting"]):
+        monkeypatch.setattr("sys.argv", ["sessions", "--opponent", "maniac", "--workers", "1", *extra])
+        with pytest.raises(Stop):
+            sessions.main()
+    assert chosen == [["baseline", "adapting", "average-model"], ["adapting", "exploiting"]]
 
 
 def test_sessions_use_and_save_the_settings(command, tmp_path, monkeypatch):

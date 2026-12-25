@@ -7,7 +7,7 @@ import pytest
 from pokerbot import adaptive
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings, action_values, shift
 from pokerbot.match import play_hand
-from pokerbot.opponent_model import OpponentModel
+from pokerbot.opponent_model import Beliefs, HandReader, OpponentModel
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
@@ -19,7 +19,7 @@ MIX = np.array([0.3, 0.5, 0.2])
 PLENTY = np.full(3, 1e6)
 
 
-class Rates:
+class Rates(Beliefs):
     """Beliefs that every hand acts at the same rates."""
 
     def __init__(self, fold, call, up):
@@ -102,6 +102,22 @@ def test_a_short_stack_is_all_that_can_be_lost():
     even = action_values(shoved.view(), (FOLD, CALL), Rates(0, 0, 1),
                          AdaptSettings(behind_costs=0))
     assert called.chips[1] == even.chips[1] < 0
+
+
+def test_a_raise_is_valued_by_the_answers_of_the_reader():
+    """Types differ in the hands they hold, which only the reader's answers know."""
+    class Folds(HandReader):
+        def answers(self, state, table):
+            return self.weights[:, None] * np.array([1.0, 0, 0])
+
+    class Calls(Rates):
+        def read(self, *hand):
+            history, *hand = hand
+            return Folds(self, *hand).read(history)
+
+    view = river_view()
+    values = action_values(view, (view.raise_to(600),), Calls(0, 1, 0))
+    assert values.chips[0] == pytest.approx(300)
 
 
 def test_strong_hands_prefer_callers_and_weak_hands_prefer_folders():
@@ -323,6 +339,6 @@ def test_short_stacks_are_played_and_remembered_as_the_baseline_would(stub_strat
         bot.model.models["habits"].learn(record, [(PublicState(1), None, 0, 1.0)])
     view = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 0, stack).view()
     asked = []
-    bot.model.chances = lambda *args: asked.append(1) or bot.model.prior.chances(*args)
+    bot.model.read = lambda *args: asked.append(1) or bot.model.prior.read(*args)
     bot.adjust(view, stub_strategy.decide(view))
     assert bool(asked) == uses

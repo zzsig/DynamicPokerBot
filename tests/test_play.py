@@ -11,6 +11,7 @@ import pytest
 from pokerbot import cli, download, play
 from pokerbot.cards import DECK
 from pokerbot.play import BOT, YOU, Choice, Game, Refused
+from pokerbot.player_types import NEAR_BASELINE
 from pokerbot.public import PublicState
 from pokerbot.search import SearchStrategy, Settings
 from pokerbot.solver import Sizes
@@ -500,6 +501,18 @@ def test_the_read_says_how_far_the_play_moved(game, monkeypatch):
     assert read["moved"] == pytest.approx(np.mean(moves)) and read["moved"] > 0
 
 
+def test_the_read_names_the_type_you_look_like(game):
+    read = game.state()["read"]
+    assert read["model"] == "types" and read["type"] == NEAR_BASELINE and read["trust"] == 0
+    play_on(game, Random(1), (0, 1, 0))
+    for _ in range(12):
+        game.next_hand(game.number)
+        play_on(game, Random(1), (0, 1, 0))
+    read, likely = game.state()["read"], game.bot.model.models["types"].likely()
+    name = "calls nearly everything before the flop"
+    assert read["type"] == name and read["type_chance"] == likely[name] > 0.3
+
+
 def test_habits_are_counted_from_your_actions_only(game):
     act(game, "fold")
     (row,) = game.state()["habits"]
@@ -592,7 +605,7 @@ def test_the_bot_remembers_you_after_a_restart(game):
     again = reopen(game)
     before, after = game.state(), again.state()
     assert len(before["results"]) == 26 and again.number == 27 and again.hand.button == YOU
-    for part in ("trust", "model", "hands", "resets"):
+    for part in ("trust", "model", "type", "type_chance", "hands", "resets"):
         assert after["read"][part] == before["read"][part]
     for part in ("results", "adjusted", "recent", "habits", "rate", "adjusted_rate"):
         assert after[part] == before[part]

@@ -1,7 +1,7 @@
 import json
 import sys
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import pytest
 
@@ -171,6 +171,23 @@ def test_solve_option(run, tmp_path, monkeypatch):
                      f"match-always-calls-{OURS}-solve-seed-1": True}
 
 
+def test_solving_from_the_flop(run, tmp_path, monkeypatch):
+    seen = []
+
+    def make(base, settings):
+        seen.append(settings.first_street)
+        return SearchStrategy(base, replace(settings, flop_rounds=1, turn_rounds=1, turn_cards=1,
+                                            river_rounds=1))
+
+    monkeypatch.setattr(shared, "SearchStrategy", make)
+    output = run("match", "--hands", "4", "--opponent", "always-calls", "--workers", "1",
+                 "--solve", "flop", "--save", str(tmp_path))
+    assert seen == ["flop"] and "flop: solved 100.0%" in output
+    file, = tmp_path.iterdir()
+    assert file.stem == f"match-always-calls-{OURS}-solve-flop-seed-1"
+    assert json.loads(file.read_text())["solve_from"] == "flop"
+
+
 def test_attack(run):
     assert "over 4 hands" in run("attack", "--hands", "4", "--workers", "1")
 
@@ -240,6 +257,8 @@ def test_watching_the_adapting_bot(run, habits):
     output = run("watch", "--adapt", "--hands", "30", "--opponent", "always-calls")
     trust = [line.split()[-1] for line in output.splitlines() if "trust in what it" in line]
     assert len(trust) == 30 and trust[-1] != "0%" and len(set(trust)) > 3
+    looks = [line for line in output.splitlines() if "Opponent looks like a player who" in line]
+    assert len(looks) == 30 and "who calls nearly everything" in looks[-1]
     assert "trust" not in run("watch", "--hands", "1")
 
 
@@ -332,12 +351,13 @@ def test_shorter_stacks(run, tmp_path):
     assert saved["chips_per_hand_by_pair"] != measure(Attacker(strategy), 8)[1]
 
 
-def test_solving_with_shorter_stacks(run, monkeypatch):
-    quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
-    monkeypatch.setattr(shared, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+@pytest.mark.parametrize("first", ["turn", "flop"])
+def test_solving_with_shorter_stacks(run, monkeypatch, first):
+    quick = Settings(first, flop_rounds=1, turn_rounds=1, turn_cards=1, river_rounds=1)
+    monkeypatch.setattr(shared, "SearchStrategy", lambda base, _=None: SearchStrategy(base, quick))
     output = run("match", "--opponent", "always-calls", "--hands", "8", "--workers", "1",
-                 "--stack", "30", "--solve")
-    assert "river: solved 100.0%" in output
+                 "--stack", "30", "--solve", first)
+    assert f"{first}: solved 100.0%" in output and "river: solved 100.0%" in output
 
 
 @pytest.mark.parametrize("options", [["--stack", "0"], ["--stack", "101"],

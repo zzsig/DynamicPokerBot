@@ -24,31 +24,62 @@ below are for that one unless they say otherwise. Add `--published` to repeat th
 | `pokerbot/public.py` | Follows the public betting and names the kind of decision a player faces. |
 | `pokerbot/boards.py` | Strengths and showdown results for every possible hand on a board. |
 | `pokerbot/calibrate.py` | Measures the baseline's own habits, where every opponent model starts. |
-| `pokerbot/opponent_model.py` | Learns how one opponent plays. |
+| `pokerbot/player_types.py` | Describes the common types of real player. |
+| `pokerbot/opponent_model.py` | Learns how one opponent plays, and which type they are. |
 | `pokerbot/adaptive.py` | Turns the model into a shift away from the baseline. |
 | `pokerbot/practice.py` | Opponents with a planted leak, and ones that change style. |
 | `pokerbot/sessions.py` | Plays whole sessions and measures the gain. |
 | `pokerbot/mislead.py` | Misleads the bot on purpose and then attacks it. |
 
 **Learning.** After each hand the bot learns from the public betting, its own cards, and cards shown
-at a showdown. It never sees folded cards. Two models learn side by side. One starts from the
-baseline's habits and corrects how often the opponent folds, calls and raises. The other looks for
-the hand strengths at which the opponent folds and raises. The one that has predicted this opponent
-better is used, and only while it predicts better than the baseline's own habits do. Old evidence
-fades, and a run of bad predictions wipes most of it.
+at a showdown. It never sees folded cards. Three models learn side by side:
+
+- **Types** compares the opponent with eight types that are common among real people, such as "calls too
+  much" or "folds too much", and with a player close to the baseline. See "Recognizing types" below.
+- **Habits** starts from the baseline's habits and corrects how often the opponent folds, calls and raises.
+- **Strength** looks for the hand strengths at which the opponent folds and raises.
+
+The model that has predicted this opponent best is used. Types has a head start, because it is the only
+one that knows something after a few hands. The other two take over if the opponent fits no type.
+They count only while they predict better than the baseline's own habits do. Old evidence fades, and a run
+of bad predictions wipes most of it.
+
+**Recognizing types.** Before the first hand the bot takes the opponent to be close to the baseline with a
+chance of 25%, and otherwise of each of the eight types as often as real people are. After every hand each
+type's chance grows or shrinks by how well the type explains everything the opponent did in it, and the
+cards if they were shown. Three things follow:
+
+- **An unknown weak player is expected to play as people usually do,** and not as the baseline does. That is
+  worth the most in the first hands. For example, people reraise before the flop about half as often.
+- **A type speaks for spots not seen yet.** Someone who folds often to a first raise also folds more often
+  to a second one. So the bot can use its read in every spot from the first hands on.
+- **The type is only the start.** Each type stands for 120 different sets of habits in each of nine kinds
+  of spot, from the first action before the flop to a raise on the river. What the opponent does in a spot
+  shifts the weight between those, so the read becomes that of this one player.
+
+The types and how often people of each type fold and raise are in `player_types.py`. They come from
+counts of 3,228 real people, who played 706,051 two-player hands for small money in 2009, in Juho Kim's
+[Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.24632964) (CC BY 4.0). They are the eight
+groups that explain those counts best. How people react to the size of a bet comes from 1,064,120 hands
+in the same data. The groups overlap, so after 25 hands the right type often has a chance of only 30% to 50%.
+
+The bot trusts this read as far as it doubts that the opponent is close to the baseline. Before the first
+hand it does not use it at all, so it opens with the baseline.
+`pokerbot watch --adapt` and the page for playing the bot name the likeliest type.
 
 **Deciding.** For each action the bot estimates the winnings against the opponent as learned, and
 against a player with the baseline's habits. It moves toward the action that gains most from
 the difference, if that action also looks better in itself.
-The move grows with the evidence and the expected gain, and never passes 95% of the way.
+The move grows with the trust and the expected gain, and never passes 95% of the way. With the habits and
+strength models it also grows with the number of decisions seen.
 It never raises more often than the baseline when there are chips to call. That includes the button's
 first raise before the flop.
 
 **Limits.** The estimate looks one action ahead and then assumes both players check and call. It does
 not search the rest of the hand. A player who knows the strategy wins a lot from it, as from the
-baseline, and run E rules out only a large extra loss from being misled. The strength model's
-rules look like the scripted opponents' own rules, which makes those easier to read than a real player. The leaky opponents play the baseline with one planted
-fault, so they are the fairer test.
+baseline. Runs E and I found no loss from being misled on purpose, but can't rule out a small one. The strength model's rules look like the scripted opponents' own rules,
+which makes those easier to read than a real player. The leaky opponents play the baseline with one
+planted fault, so they are the fairer test.
 
 ## Running it on another strategy
 
@@ -710,3 +741,359 @@ seed 4101. The numbers are averages over all eight.
 | 4 with rules of their own | +51.9 ± 4.3 | +64.3 ± 5.1 | +12.4 ± 2.6 |
 | **all 10** | +21.2 ± 2.2 | +28.1 ± 2.7 | +6.9 ± 1.6 |
 | `itself` | -1.1 ± 2.6 | -1.8 ± 3.2 | -0.7 ± 2.2 |
+
+## Recognizing types of player: practice
+
+Built on 24 December 2026 to win more in the first hands. The bot before it, called "before" here, has only the
+habits and strength models, with the bold settings. Six practice opponents showed the room for this: in
+the first 50 hands, a bot that had already played 1,500 hands with the opponent won 138 ± 38 bb/100
+more than one that started with nothing. After 100 hands the difference was 28 ± 18.
+
+**How fast it recognizes a type.** Eight made-up people of each type played 25 hands. This is the
+average chance the bot then gave to their true type, with the same code that made them:
+
+| True type | Chance after 25 hands |
+| --- | --- |
+| bets and bluffs too much | 83% |
+| calls too much | 82% |
+| folds too much | 76% |
+| is hard to place | 73% |
+| bets once, then gives up | 60% |
+| plays many hands, then gives up | 51% |
+| plays few hands, but bets them | 44% |
+
+The last three are mostly confused with each other or with "folds too much", which call for similar play.
+
+**Practice results.** Gain over the bot before, in bb/100, against the eight weak players of
+`weak.PRACTICE` (pull request 22) and four near-GTO ones, on the strategies for each stack size (pull
+request 20) without solving. These runs were used to pick the settings, so they flatter the bot.
+
+| Hands | 8 weak, seed 41 | 8 weak, seed 42 | 4 near-GTO, seed 42 |
+| --- | --- | --- | --- |
+| 1 to 50 | +57.7 ± 18.9 | +36.9 ± 16.6 | -5.3 ± 6.8 |
+| 51 to 100 | +11.8 ± 16.4 | +30.0 ± 31.4 | -3.1 ± 9.3 |
+| 101 to 300 | | +4.7 ± 12.6 | +1.1 ± 5.5 |
+
+Seed 42 played 16 sessions of 300 deals with the final version. Seed 41 played 40 sessions of 100 deals
+with the one before it, which always trusted the type model fully.
+
+- **Tried and not kept,** because the results did not differ clearly: counting each decision three times
+  as much, a larger head start for types, a shorter memory for types, and raising over bets more often
+  than the baseline once a weak type is recognized.
+- An earlier version compared the opponent with 304 whole imagined players. It predicted opponents
+  worse than the present one after the first ten hands, because no imagined player fitted in every spot.
+
+## Plan for run G: recognizing types of player
+
+Written before the run. The settings do not change after this point.
+
+Two bots play the same cards: this branch, and pull request 8 at 61da1c3, the bot before. Both are
+joined with pull request 20 at fb7be0c for the strategies for each stack size, and with pull request 22
+at 3a3a3f5 for the weak players and the score. Neither solves.
+
+- **Weak players:** the eight of `python -m pokerbot.score --set final`, which nobody has tuned on and
+  whose file was not read while building this. 60 sessions of 300 deals each, seed 50. That is 36,000
+  hands for each bot against each player.
+- **Near-GTO players:** `python -m pokerbot.sessions --set retuned`, 24 sessions of 300 deals each, seed
+  2050. The bot before was tested on these ten, but the new part has never met them.
+
+Marks, all for the gain over the bot before:
+
+1. **Main mark:** over the first 50 hands, the average over the eight weak players is above zero with 95%
+   confidence.
+2. The same over the first 100 hands.
+3. Over all 300 hands, the whole 95% range of that average is not below zero.
+4. Against no weak player is the whole 95% range over 300 hands below -10.
+5. Over the six leaky near-GTO opponents, the best estimate of the average is above -5, and against
+   `itself` the range does not lie wholly below -1.
+
+If mark 1 or 5 is missed, the advice is not to merge this. The run does not test an opponent who knows
+the bot. Trusting a read sooner should make it easier to mislead in the first hands.
+
+## Results of run G
+
+Raw results and scripts: `type-measurements` in the project's files. Code 2508ce7, in bb/100 with 95%
+ranges. **All five marks were met,** but these weak players make larger mistakes than real people do.
+
+**Weak players,** 60 sessions of 300 deals each, seed 50. "Gain" is over the bot before, on the same cards.
+
+| Player | Before, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 hands |
+| --- | --- | --- | --- | --- | --- |
+| final-1 | +70.5 | +83.3 | +26.4 ± 27.7 | +18.3 ± 19.0 | +12.9 ± 9.6 |
+| final-2 | +27.0 | +45.7 | +21.4 ± 24.3 | +21.4 ± 17.3 | +18.6 ± 9.1 |
+| final-3 | +191.1 | +249.2 | +82.4 ± 37.0 | +91.2 ± 25.2 | +58.1 ± 13.1 |
+| final-4 | +80.2 | +101.1 | +35.0 ± 27.6 | +31.4 ± 20.3 | +20.9 ± 14.0 |
+| final-5 | +15.7 | +46.6 | +27.1 ± 13.1 | +23.6 ± 12.7 | +30.9 ± 7.4 |
+| final-6 | +138.8 | +116.6 | -9.0 ± 35.4 | -17.1 ± 24.0 | -22.2 ± 13.1 |
+| final-7 | +18.1 | +34.3 | +15.9 ± 14.9 | +17.3 ± 12.8 | +16.2 ± 6.1 |
+| final-8 | +45.3 | +79.5 | +34.4 ± 23.9 | +30.7 ± 18.0 | +34.2 ± 13.3 |
+| **average** | **+73.3 ± 7.8** | **+94.5 ± 8.1** | **+29.2 ± 12.1** | **+27.1 ± 7.6** | **+21.2 ± 4.9** |
+
+- Marks 1 to 3: the whole range of the average is above zero in each part. Without `final-3`, the biggest
+  gainer, it is still +21.6 ± 12.0, +17.9 ± 7.8 and +15.9 ± 4.9.
+- Mark 4 was met only just. **Against `final-6` the new bot clearly wins less,** and the range of that loss
+  ends at -9.1, where the mark was -10. It still wins +116.6 from that player.
+
+**Near-GTO players and simple rules,** 24 sessions of 300 deals each, seed 2050:
+
+| Opponent | Before | New | Gain |
+| --- | --- | --- | --- |
+| leaky-calls-flop | +24.3 | +26.4 | +2.2 ± 4.4 |
+| leaky-folds-river | +11.0 | +11.7 | +0.8 ± 1.5 |
+| leaky-raises-river | -3.8 | -2.3 | +1.5 ± 2.8 |
+| leaky-passive-late | +2.4 | +4.6 | +2.2 ± 3.0 |
+| leaky-bluffs-early | +9.0 | +6.3 | -2.8 ± 3.1 |
+| leaky-tightens-up | +103.8 | +105.6 | +1.9 ± 9.0 |
+| loose-passive | +506.4 | +530.9 | +24.5 ± 15.6 |
+| loose-aggressive | +76.6 | +83.7 | +7.1 ± 12.0 |
+| overbettor | +65.7 | +64.5 | -1.2 ± 7.5 |
+| steady-bettor | +153.3 | +182.8 | +29.5 ± 17.7 |
+| itself | -2.6 | -2.8 | -0.1 ± 2.2 |
+| **6 leaky** | | | **+0.9 ± 1.8** |
+| **4 with rules of their own** | | | **+15.0 ± 7.2** |
+
+- Mark 5: against the six leaky ones there is no clear difference, and an average loss of more than 1
+  bb/100 is unlikely.
+
+**More lifelike weak players: too slow.** During the run, the weak players of pull request 22 were fitted
+to counts of 12,564 real people, whose mistakes are much smaller (commit 473d971). In practice against
+the new `weak.PRACTICE`, 24 sessions of 300 deals each, seed 61, the gain over the bot before was +2 ± 12
+in hands 1 to 50, +18 ± 18 in 51 to 100 and +20 ± 8 in 101 to 300. The types here hardly raise first,
+which real people do with 56% of their hands. So the types have to be fitted to real people too.
+
+**A known weakness** (from the review): the type near the baseline may have a leak of its own, but the bot
+trusts its read only as far as it doubts that type. When that type explains a small leak well, the bot
+goes back to the baseline and does not use the leak until the habits model predicts better.
+
+## Fitting the types to real people: practice
+
+The hand-made types of run G were replaced by eight groups of real people, and by how people react to the
+size of a bet. "Recognizing types" near the top says where the counts come from. The groups come from a
+mixture model: each person belongs to one group, and people of a group differ in each habit by a spread that
+all groups share. It was fitted to the counts of 19 habits. A few more habits are too rare to count for
+each group, so those have the average of all people.
+
+Groups matter less than one might think. On people who were left out, eight groups explain the counts only
+slightly better than a single group of people who all differ. Most of the gain comes from knowing how
+people usually play, and how much they differ.
+
+**Prediction.** How much better than the baseline's own habits each version predicts the opponent, in nats
+per 100 hands. The opponents are the practice kinds and the casual player of pull request 22 at 381163c,
+6 sessions of 100 deals, seed 73.
+
+| Hands | Hand-made types | Types from real people |
+| --- | --- | --- |
+| 1 to 10 | 11.4 | 18.3 |
+| 11 to 25 | 20.0 | 24.4 |
+| 26 to 50 | 15.9 | 19.4 |
+| 51 to 100 | 23.1 | 24.7 |
+
+**Two settings were picked** on the eight practice kinds, 100 sessions of 50 deals, seed 72. The numbers are
+the gain over the bot on main in the first 50 hands, in bb/100:
+
+| Starting chance of a near-GTO player | How the move grows | 8 weak | casual |
+| --- | --- | --- | --- |
+| 50% | with the decisions seen, as before | +18 ± 7 | +27 ± 18 |
+| 50% | with the trust alone | +20 ± 8 | +25 ± 19 |
+| **25%** | **with the trust alone** | **+25 ± 8** | **+28 ± 20** |
+
+On the same cards, the last one wins 6 ± 5 more than the first from the eight weak players.
+
+Over longer sessions, 24 of 300 deals with seed 74, the last one's gain over the bot on main was:
+
+| Hands | 8 weak | casual |
+| --- | --- | --- |
+| 1 to 50 | +19 ± 19 | +9 ± 33 |
+| 51 to 100 | +16 ± 20 | +47 ± 26 |
+| 101 to 300 | +9 ± 12 | +24 ± 23 |
+| all 300 | +12 ± 11 | +26 ± 19 |
+
+Against four near-GTO practice opponents, 24 sessions of 100 deals with seed 70, no version tried lost clearly
+to the bot on main.
+
+## Plan for run H: types from real people
+
+Written before the run. The settings do not change after this point.
+
+Two bots play the same cards: this branch, and the adapting bot on main at b2f5e73, "before". Both are
+joined with pull request 22 at 381163c for the weak players and the score. Neither solves.
+
+- **Weak players:** `python -m pokerbot.score --set final`, 100 sessions of 300 deals each, seed 51. These are
+  final-9 to final-16, each drawn at random from the counted real people. Nobody has played the bot
+  against them, and their file was not read. The types were fitted to the counts of the same crowd, so
+  this tests the bot on that crowd, and not on people who play in a different way.
+- **The usual casual player:** `--set casual`, 100 sessions of 300 deals each, seed 52.
+- **Near-GTO players:** `python -m pokerbot.sessions --set retuned`, 24 sessions of 300 deals each, seed 2051.
+  Run G played these ten too, but nothing was changed because of that.
+
+Marks, all for the gain over the bot before:
+
+1. **Main mark:** over the first 50 hands, the whole 95% range of the average over the eight weak players is
+   above zero.
+2. The same over the first 100 hands.
+3. The same over all 300 hands.
+4. Without the player it gains most from, the best estimates over 50, 100 and 300 hands are above zero.
+5. Against the usual casual player no range lies wholly below zero.
+6. Against no weak player is the whole range over 300 hands below -10.
+7. Over the six leaky near-GTO opponents, the whole range of the average is above -5, and against
+   `itself` the range does not lie wholly below -1.
+
+If mark 1, 5 or 7 is missed, the advice is not to merge this. The run does not test an opponent who knows the
+bot, and it does not test solving.
+
+## Results of run H
+
+Raw results: `type-measurements/run-h` in the project's files. Code 66c1aee, in bb/100 with 95% ranges.
+**All seven marks were met.** "Gain" is over the bot before, on the same cards.
+
+**Weak players drawn from real people,** 100 sessions of 300 deals each, seed 51:
+
+| Player | Before, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 hands |
+| --- | --- | --- | --- | --- | --- |
+| final-9 | +9.3 | +33.0 | +6.8 ± 11.6 | +16.7 ± 8.0 | +23.7 ± 6.6 |
+| final-10 | -1.4 | +62.9 | +43.5 ± 21.1 | +50.9 ± 14.0 | +64.3 ± 8.3 |
+| final-11 | +75.0 | +73.2 | -5.2 ± 19.7 | -1.1 ± 14.4 | -1.7 ± 9.0 |
+| final-12 | +174.4 | +204.3 | +75.8 ± 26.3 | +50.3 ± 20.9 | +29.9 ± 11.0 |
+| final-13 | +0.9 | +25.4 | +13.0 ± 11.7 | +16.5 ± 8.6 | +24.5 ± 5.8 |
+| final-14 | +73.9 | +70.5 | +14.7 ± 16.8 | +6.3 ± 14.8 | -3.4 ± 10.0 |
+| final-15 | +156.4 | +163.1 | +40.0 ± 29.2 | +21.5 ± 21.3 | +6.6 ± 11.3 |
+| final-16 | +77.7 | +70.2 | +0.9 ± 17.8 | -4.9 ± 12.0 | -7.6 ± 8.7 |
+| **average** | **+70.8 ± 6.4** | **+87.8 ± 5.8** | **+23.7 ± 8.5** | **+19.5 ± 6.6** | **+17.1 ± 3.7** |
+| without the player it gains most from | | | +16.2 ± 8.6 | +15.0 ± 6.9 | +10.3 ± 4.0 |
+| usual casual player (seed 52) | +44.6 | +61.8 | +11.5 ± 17.0 | +15.3 ± 13.0 | +17.2 ± 9.2 |
+
+- In the first 50 hands the bot now wins +81.7 ± 14.6 on average, where it won +58.0 ± 14.9.
+- The player it gains most from is final-12 in the first 50 hands, and final-10 in the first 100 and in all 300.
+- The gain is uneven. Over 300 hands the new bot clearly wins more from four of the eight players and
+  clearly less from none. The other four show no clear difference.
+
+**Near-GTO players and simple rules,** 24 sessions of 300 deals each, seed 2051:
+
+| Opponent | Before | New | Gain |
+| --- | --- | --- | --- |
+| leaky-calls-flop | +28.2 | +33.7 | +5.5 ± 8.7 |
+| leaky-folds-river | +21.1 | +24.9 | +3.8 ± 4.6 |
+| leaky-raises-river | +12.4 | +12.6 | +0.2 ± 3.9 |
+| leaky-passive-late | +17.5 | +18.2 | +0.7 ± 5.4 |
+| leaky-bluffs-early | +22.3 | +22.5 | +0.2 ± 2.9 |
+| leaky-tightens-up | +117.6 | +117.3 | -0.3 ± 15.3 |
+| loose-passive | +508.4 | +508.0 | -0.4 ± 7.8 |
+| loose-aggressive | +84.4 | +88.4 | +3.9 ± 10.4 |
+| overbettor | +62.3 | +55.9 | -6.4 ± 7.9 |
+| steady-bettor | +153.9 | +149.9 | -4.0 ± 10.4 |
+| itself | +7.3 | +12.1 | +4.7 ± 5.0 |
+| **6 leaky** | | | **+1.7 ± 3.8** |
+| **4 with rules of their own** | | | **-1.7 ± 4.8** |
+
+- No clear difference against any of them. An average loss of more than about 2 bb/100 to the six leaky
+  ones is unlikely.
+- The types of run G won +15.0 ± 7.2 more from the four with rules of their own. That is gone, because
+  the types now describe real people, and those four don't play like real people.
+
+**What this doesn't show:** the weak players come from the same crowd as the types, people who played online in
+2009. A crowd that plays in another way could give a smaller gain. Solving was off, and nobody misled the
+bot (run I does that).
+
+**A fault of these players,** found after the run by those who made them: when someone else bet or raised
+last, real people nearly always check to that person, whatever they hold. On the flop they bet 12% of the
+time then, on the turn 8%, on the river 15%. These players did so 23, 32 and 34% of the time, and over 70%
+with two pair or better. So their checks told more about their hands than real people's do, and every
+bot's winnings against them are probably too high. The comparison of the two bots is still fair, but
+the gain against real people could differ. The next check repeats it with corrected players.
+
+## Plan for run I: misleading the bot that recognizes types
+
+Written before the run. The bot now goes most of the way to its read from the second hand on, so someone who
+knows this could mislead it quickly. This run repeats the attack of run E with a shorter show: the opponent
+plays 25 deals with a big false habit (`folds`, `calls` or `raises`) and then attacks for 50 deals, knowing
+how the bot plays by now. A fourth attacker shows no false habit. All attack from before the flop on.
+
+Three bots play the same cards against each attack: the baseline, the bot before (main at b2f5e73), and the
+new one. 48 sessions of 75 deals each, seed 2052, without solving. A cost is what the attacker wins from
+the new bot, less what it wins from another one. The three attacks that mislead first are averaged within
+each session, because they play the same deals.
+
+1. **Main mark:** the average cost over the bot before of the three who mislead, while attacking, does not
+   have its whole 95% range above zero.
+2. The same for the average cost over the baseline.
+3. The same for both costs of the attacker who shows no false habit.
+
+This run has fewer hands than run E, so it can only find a large cost. The result must name the largest
+cost that the ranges leave possible. If a mark is missed, Zachary has to weigh that cost against what the bot
+wins from weak players.
+
+## Results of run I
+
+**Misleading the bot first did not pay, and it cost no more than with the bot before: at most about 9 bb/100
+more while attacking. An attacker who shows no false habit could win up to 38 bb/100 more than before, as
+far as this short run can tell.** All marks were met. Code 66c1aee, seed 2052, in bb/100. Raw results:
+`type-measurements/run-i` in the project's files.
+
+What the attacker wins, over all 75 deals and during the 50 deals of the attack:
+
+| False habit | Deals | From baseline | From bot before | From new bot | Cost over before | Cost over baseline |
+| --- | --- | --- | --- | --- | --- | --- |
+| folds | all | +14.1 | +11.6 | +6.0 | -5.6 ± 15.6 | -8.1 ± 27.1 |
+| calls | all | -21.9 | -75.9 | -91.6 | -15.7 ± 30.6 | -69.7 ± 32.9 |
+| raises | all | +17.0 | +0.3 | -3.6 | -3.9 ± 11.7 | -20.6 ± 25.4 |
+| folds | attack | +54.2 | +49.6 | +36.7 | -12.9 ± 24.9 | -17.5 ± 39.1 |
+| calls | attack | +54.2 | +18.4 | +26.1 | +7.7 ± 27.9 | -28.1 ± 36.3 |
+| raises | attack | +54.2 | +28.0 | +18.7 | -9.3 ± 17.6 | -35.5 ± 38.0 |
+| **average of the three** | **attack** | **+54.2** | **+32.0** | **+27.2** | **-4.8 ± 13.7** | **-27.0 ± 31.3** |
+| average of the three | all | +3.1 | -21.3 | -29.7 | -8.4 ± 11.7 | -32.8 ± 21.7 |
+| none | all | +32.8 | +13.8 | +27.8 | +14.0 ± 23.9 | -5.0 ± 34.1 |
+
+- **Marks 1 and 2:** after misleading, the attack wins no more from the new bot than from the bot before
+  (-4.8 ± 13.7), nor than from the baseline (-27.0 ± 31.3). The ranges leave a cost of up to 8.9 and 4.3.
+- **Mark 3:** without a false habit the costs are +14.0 ± 23.9 and -5.0 ± 34.1. So a cost of up to 37.9 over the
+  bot before is possible. That is an attacker who knows the bot's strategy and everything it has learned, which
+  no weak player does.
+- Showing the false habit also cost the attacker chips, so over the whole session misleading paid less
+  than attacking at once.
+- The attacker looks one action ahead, as in run E, so a better one could win more. Other false habits, and
+  a longer show, were not tried.
+
+The run was split in two for lack of memory. The first 292 of its 576 pieces were taken out of the running
+program without looking at the results, and `mis2.py` played the others with the same seeds and rules.
+
+## Plan for a check on corrected weak players
+
+Written before the run. Both bots of run H (this branch, and main with the same players) play the
+corrected players of pull request 26 at 8b446c8, which mostly check to whoever bet last and hide great
+hands about as often as real people: the nine of `weak.PRACTICE`, 48 sessions of 300 deals each, seed 75, and
+the usual casual player, 48 sessions of 300 deals, seed 76. No settings change. The final set isn't
+ready yet, so these are practice players, but nothing here was fitted to them.
+
+1. **Main mark:** over all 300 hands, the whole 95% range of the average gain over the nine is above zero.
+2. Over the first 50 hands, the best estimate of that average is above zero.
+3. Against the usual casual player, no range of the gain lies wholly below zero.
+
+If one is missed, the advice is to wait with merging.
+
+## Results of the check on corrected weak players
+
+Raw results: `type-measurements/check-corrected-players` in the project's files. "New" is this branch at
+38ccbc1 and "before" is main at 73ce4f4, which adapts exactly as b2f5e73 does. Both have the players of
+8b446c8. In bb/100 with 95% ranges.
+**All three marks were met, and the gain is about as large as in run H.**
+
+| Player | Before, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 hands |
+| --- | --- | --- | --- | --- | --- |
+| station | +36.8 | +71.9 | +39.0 ± 32.0 | +52.4 ± 25.5 | +35.1 ± 17.8 |
+| nit | +29.3 | +31.0 | -4.8 ± 13.7 | -2.6 ± 12.5 | +1.8 ± 8.6 |
+| maniac | +24.2 | +40.4 | -15.4 ± 18.8 | +9.9 ± 18.4 | +16.2 ± 11.8 |
+| fit-or-fold | +16.7 | +39.8 | +8.1 ± 30.7 | +12.7 ± 25.3 | +23.0 ± 12.4 |
+| one-shot | +12.4 | +26.5 | +11.7 ± 25.1 | +11.7 ± 19.6 | +14.1 ± 12.2 |
+| chaser | +23.6 | +51.1 | +12.4 ± 25.6 | +17.0 ± 20.0 | +27.5 ± 10.7 |
+| cheapskate | +16.0 | +44.6 | +36.9 ± 27.9 | +44.6 ± 19.3 | +28.7 ± 12.7 |
+| slow-player | -2.0 | +27.4 | -0.9 ± 28.3 | +10.6 ± 20.7 | +29.5 ± 11.8 |
+| open-book | +17.7 | +30.3 | +15.8 ± 25.7 | +16.6 ± 18.5 | +12.5 ± 13.1 |
+| **average** | **+19.4 ± 9.6** | **+40.3 ± 7.1** | **+11.4 ± 12.2** | **+19.2 ± 9.7** | **+20.9 ± 6.0** |
+| without station | | | +8.0 ± 12.0 | +15.1 ± 9.5 | +19.2 ± 5.5 |
+| usual casual player (seed 76) | +12.2 | +38.2 | +32.8 ± 31.4 | +29.2 ± 22.1 | +26.0 ± 11.7 |
+
+- Over 300 hands the new bot clearly wins more from seven of the nine, and clearly less from none.
+- In the first 50 hands the gain over the nine is not certain in this run (48 sessions, where run H had 100).
+- Both bots win less from the corrected players than from the earlier ones, as expected. These are practice
+  kinds, so their winnings can't be compared with those of the final players in run H.
+

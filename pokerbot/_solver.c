@@ -36,6 +36,10 @@ typedef struct {
     float *regrets, *sums;
     const int64_t *locks; /* for each row of street 0, its first row in `locked`, or -1 */
     const float *locked;
+    /* The habits of a player, blended into what they learn: how much of their play follows the
+       habits at each row of `table`, and the habits themselves, laid out like the sums. These may
+       be missing. */
+    const float *habit_shares, *habits, *river_habits;
     /* Only used on the turn. */
     int64_t river_cards, river_hands, river_slots;
     const int64_t *river_index; /* for each river card, the hands left, from weak to strong */
@@ -136,10 +140,17 @@ typedef struct {
     int me, mode;
     Cards cards;
     float *reach, *values, *regrets, *sums;
+    const float *habits;
     int use_locks;
     Lanes *chance, *result;
 } Street;
 
+/* How much of the play at row `i` follows habits. The sums already include them. */
+static float habit_share(const Street *s, int64_t i) {
+    return s->mode == LEARN && s->habits ? s->p->habit_shares[i] : 0;
+}
+
+/* The strategy at row `i`, without any habits. */
 static const float *shares_at(const Street *s, int64_t i, const Row *row) {
     const Problem *p = s->p;
     if (s->use_locks && p->locks[i] >= 0) return p->locked + p->locks[i] * s->cards.hands;
@@ -164,9 +175,12 @@ static void go_down(const Street *s) {
         }
         const float *restrict shares = shares_at(s, i, row);
         const float *restrict before = s->reach + p->where[i] * n;
+        const float habit = habit_share(s, i);
+        const float *restrict habits = habit > 0 ? s->habits + row->slot * n : shares;
         for (int64_t a = 0; a < row->count; a++) {
             float *restrict after = s->reach + used * n;
-            for (int64_t h = 0; h < n; h++) after[h] = before[h] * shares[a * n + h];
+            for (int64_t h = 0; h < n; h++)
+                after[h] = before[h] * ((1 - habit) * shares[a * n + h] + habit * habits[a * n + h]);
             if (s->mode == LEARN && s->sums) {
                 float *restrict sum = s->sums + (row->slot + a) * n;
                 for (int64_t h = 0; h < n; h++) sum[h] += after[h];
@@ -226,9 +240,17 @@ static void go_up(const Street *s) {
         for (int64_t a = 0; a < row->count; a++)
             for (int64_t h = 0; h < n; h++) out[h] += shares[a * n + h] * below[a * n + h];
         if (s->mode != LEARN || locked) continue;
+        /* The free part of the player learns as if it were all of them. */
         float *restrict regrets = s->regrets + row->slot * n;
         for (int64_t a = 0; a < row->count; a++)
             for (int64_t h = 0; h < n; h++) regrets[a * n + h] += below[a * n + h] - out[h];
+        const float habit = habit_share(s, i);
+        if (habit <= 0) continue;
+        const float *restrict habits = s->habits + row->slot * n;
+        for (int64_t h = 0; h < n; h++) out[h] *= 1 - habit;
+        for (int64_t a = 0; a < row->count; a++)
+            for (int64_t h = 0; h < n; h++)
+                out[h] += habit * habits[a * n + h] * below[a * n + h];
     }
 }
 
@@ -238,7 +260,7 @@ static void one_side(const Problem *p, int me, int mode, const int64_t *picked,
     const int64_t n = p->hands, m = p->river_hands;
     const Cards cards = {n, p->cards, p->ends, p->end_count, p->equity};
     const Street now = {p,         0,         p->starts[1], me, mode,  cards,
-                        p->reach,  p->values, p->regrets,   p->sums, 1, space,
+                        p->reach,  p->values, p->regrets,   p->sums, p->habits, 1, space,
                         space + n};
     memcpy(p->reach, p->ranges + (1 - me) * n, n * sizeof(float));
     go_down(&now);
@@ -259,7 +281,8 @@ static void one_side(const Problem *p, int me, int mode, const int64_t *picked,
             const Street river = {p, p->starts[street], p->starts[street + 1], me, mode,
                                   river_cards, p->river_reach, p->river_values,
                                   p->river_regrets + offset,
-                                  p->river_sums ? p->river_sums + offset : NULL, 0, space,
+                                  p->river_sums ? p->river_sums + offset : NULL,
+                                  p->river_habits ? p->river_habits + offset : NULL, 0, space,
                                   space + n};
             for (int64_t h = 0; h < m; h++) p->river_reach[h] = before[index[h]];
             go_down(&river);

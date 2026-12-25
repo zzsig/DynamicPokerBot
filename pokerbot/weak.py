@@ -21,7 +21,7 @@ import eval7
 
 from pokerbot.cards import EVAL7, RANKS, preflop_class
 from pokerbot.strategy import Decision
-from pokerbot.table import BIG_BLIND, FOLD, PlayerActed, View
+from pokerbot.table import BIG_BLIND, FOLD, STREETS, PlayerActed, View
 
 HANDS_OF = {"pair": 6, "s": 4, "o": 12}  # how many ways to deal each sort of starting hand
 # How good a hand feels, from 0 to 1. Bets and calls start at some point on this scale.
@@ -30,6 +30,7 @@ LOW_PAIR, MIDDLE_PAIR, TOP_PAIR, OVERPAIR = 0.38, 0.48, 0.6, 0.72
 TWO_PAIR, TRIPS, SET, STRAIGHT, FLUSH, FULL_HOUSE = 0.82, 0.86, 0.91, 0.93, 0.95, 0.99
 ON_THE_BOARD = 0.45  # a straight or better that everyone has
 SURE = (OVERPAIR + TWO_PAIR) / 2  # better than this feels too good to fold to one bet
+LATE = {"flop": 0, "turn": 1, "river": 2}
 SHARE, POINT, FACTOR = "share", "point", "factor"  # how a habit differs between people
 
 
@@ -43,11 +44,11 @@ class Habits:
 
     # Before the flop: the share of all starting hands with which they do something.
     opens: float = habit(SHARE, 0.56)  # raise first, from the button
-    limps: float = habit(SHARE, 0.35)  # of the rest, only call the big blind from the button
+    limps: float = habit(SHARE, 0.36)  # of the rest, only call the big blind from the button
     raises_limps: float = habit(SHARE, 0.26)
-    defends: float = habit(SHARE, 0.61)  # do not fold to a first raise
+    defends: float = habit(SHARE, 0.6)  # do not fold to a first raise
     reraises: float = habit(SHARE, 0.15)
-    stands: float = habit(SHARE, 0.35)  # do not fold to a second raise
+    stands: float = habit(SHARE, 0.34)  # do not fold to a second raise
     all_in_with: float = habit(SHARE, 0.04)  # raise once more
     fears_raises: float = habit(FACTOR, 0.45)  # how fast those shares shrink with the price
     likes_aces: float = habit(FACTOR, 1.5)
@@ -55,26 +56,29 @@ class Habits:
     open_size: float = habit(FACTOR, 2.9)  # in big blinds
 
     # After the flop: how good a hand must feel, from 0 to 1.
-    calls_with: float = habit(POINT, 0.27)  # a bet of half the pot on the flop
-    raises_with: float = habit(POINT, 0.77)
-    bets_with: float = habit(POINT, 0.59)
+    calls_with: float = habit(POINT, 0.25)  # a bet of half the pot on the flop
+    raises_with: float = habit(POINT, 0.73)
+    bets_with: float = habit(POINT, 0.6)
     fears_size: float = habit(FACTOR, 0.11)  # added to `calls_with` each time the bet doubles
-    fears_later: float = habit(FACTOR, 0.05)  # added on the turn, and again on the river
-    fears_reraise: float = habit(FACTOR, 0.16)  # added when a bet is raised
+    fears_later: float = habit(FACTOR, 0.08)  # added on the turn, and again on the river
+    fears_reraise: float = habit(FACTOR, 0.1)  # added when a bet is raised
     chases: float = habit(FACTOR, 0.3)  # how much better a good draw makes a hand feel
 
     # The chance of betting with a hand too weak to call with.
-    continues: float = habit(SHARE, 0.48)  # on the flop, after raising last before it
-    barrels: float = habit(SHARE, 0.39)  # on the turn and river, after betting last before it
-    stabs: float = habit(SHARE, 0.1)  # otherwise
-    river_bluffs: float = habit(FACTOR, 1.2)  # times that, on the river
-    bluff_raises: float = habit(SHARE, 0.16)  # when facing a bet
-    traps: float = habit(SHARE, 0.15)  # the chance of only checking or calling with a great hand
+    continues: float = habit(SHARE, 0.5)  # on the flop, after raising last before it
+    barrels: float = habit(SHARE, 0.24)  # on the turn and river, after betting last before it
+    stabs: float = habit(SHARE, 0.22)  # when the other player has shown weakness
+    river_bluffs: float = habit(FACTOR, 1.28)  # times that, on the river
+    bluff_raises: float = habit(SHARE, 0.07)  # when facing a bet
 
-    bet_size: float = habit(FACTOR, 0.65)  # the usual bet, as a share of the pot
+    leads: float = habit(SHARE, 0.11)  # the chance of betting into whoever bet or raised last
+    traps: float = habit(SHARE, 0.11)  # the chance of checking a great hand
+    flat_calls: float = habit(SHARE, 0.42)  # the chance of only calling a bet with a great hand
+
+    bet_size: float = habit(FACTOR, 0.59)  # the usual bet, as a share of the pot
     raise_times: float = habit(FACTOR, 3.0)  # a raise, as a multiple of the bet
-    tell: float = habit(POINT, 0.6)  # how much bigger a bet is with a better hand
-    acts_like: float = habit(POINT, 0.64)  # how good a hand its bluffs show by their size
+    tell: float = habit(SHARE, 0.42)  # how much bigger a bet is with a better hand
+    acts_like: float = habit(POINT, 0.68)  # how good a hand its bluffs show by their size
     unsteady: float = habit(FACTOR, 0.05)  # how blurred all the limits are
 
     def vary(self, rng: Random, amount: float = 1.0) -> "Habits":
@@ -264,19 +268,11 @@ class Person:
 
     def _after_flop(self, view):
         h, hand = self.habits, feel(view.hole, view.board)
-        late = {"flop": 0, "turn": 1, "river": 2}[view.street]
+        late = LATE[view.street]
         need = h.calls_with + h.fears_later * late
-        great = 1 - h.traps * _likely(hand.made - 0.76, h.unsteady)
+        great = _likely(hand.made - 0.76, h.unsteady)
         if not view.to_call:
-            value = _likely(hand.made - h.bets_with, 2 * h.unsteady)
-            led = _led_before(view)
-            # Betting the flop after raising is a routine, whatever the hand. Later bluffs are not.
-            weak = 1 if led and not late else 1 - _likely(hand.made - need, h.unsteady)
-            bluff = h.stabs if not led else h.barrels if late else h.continues
-            if late == 2:
-                bluff *= h.river_bluffs
-            bluff = min(1.0, bluff * (1 + hand.draw)) * weak
-            return 1.0, value * great + (1 - value) * bluff, self._sizes(view, hand.made)
+            return 1.0, self._betting(view, hand, need, great), self._sizes(view, hand.made)
         before = view.pot - view.to_call
         size = max(-3.0, min(3.0, math.log2(view.to_call / before / 0.5)))
         if _raises(view) == 1:
@@ -291,22 +287,48 @@ class Person:
         draw = hand.draw * (0.6 if late else 1)  # with one card to come, half the chances are gone
         feels = max(hand.made, min(hand.made, 0.4) + h.chases * draw)
         going_on = _likely(feels - need, h.unsteady)
-        value = _likely(hand.made - h.raises_with - again / 2, h.unsteady) * great
-        # Most raises without a good hand are made with a draw, and few on the river.
-        often = h.bluff_raises * (1 + 2 * draw) * (1, 0.4, 0.15)[late]
-        bluff = min(1.0, often) * (1 - going_on)
-        # Calling chances leave out the raises, so that a bluff takes from hands that would fold.
-        raising = value * going_on + bluff
-        return going_on + bluff, raising, {max(view.street_bets) * h.raise_times: 1.0}
+        value = _likely(hand.made - h.raises_with - again / 2, h.unsteady)
+        value *= 1 - h.flat_calls * great
+        # Other raises come from all hands, more often from draws, and less often on later streets.
+        bluff = min(1.0, h.bluff_raises * (1 + hand.draw) * (1, 0.6, 0.3)[late])
+        raising = value * going_on
+        raising += (1 - raising) * bluff
+        return (going_on + (1 - going_on) * bluff, raising,
+                {max(view.street_bets) * h.raise_times: 1.0})
+
+    def _betting(self, view, hand, need, great):
+        """The chance of betting when nobody has bet yet on this street."""
+        h, late, first = self.habits, LATE[view.street], view.seat != view.button
+        last, fresh = _last_raise(view)
+        led = last == view.seat
+        value = _likely(hand.made - h.bets_with, 2 * h.unsteady)
+        if first and fresh and not led:
+            # Nearly everyone checks to the player who bet or raised last, whatever they hold. Only
+            # on the river great hands are bet more often.
+            return min(1.0, h.leads * (1 + 1.5 * great * (late == 2)))
+        # Great hands are checked more before the river, when first to act, and by those who did not
+        # bet or raise last.
+        hides = h.traps * (1.4, 1, 0.8)[late] * (1.5 if first else 1) * (1 if led else 1.8)
+        bluff = h.stabs if not led else h.barrels if late else h.continues
+        if first and last is None:
+            bluff /= 2  # nobody has shown weakness yet
+        if late == 2:  # hands that may win without a bet are not bluffs any more
+            bluff *= h.river_bluffs * (1 - _likely(hand.made - need, h.unsteady))
+        return (value * (1 - min(0.95, hides) * great)
+                + (1 - value) * min(1.0, bluff * (1 + hand.draw)))
 
     def _sizes(self, view, made):
         """Three bets around the usual one. A tell moves the choice between them."""
-        h = self.habits
+        h, late = self.habits, LATE[view.street]
         shown = made if made >= LOW_PAIR * 0.8 else h.acts_like
         weights = [weight * math.exp(6 * h.tell * step * (shown - 0.6))
                    for step, weight in ((-1, 0.25), (0, 0.5), (1, 0.25))]
-        return {h.bet_size * times * view.pot: weight / sum(weights)
-                for times, weight in zip((0.6, 1.0, 1.45), weights)}
+        # Sizes spread out on later streets. Without a raise before the flop the pot is so small
+        # that people bet more of it.
+        usual = h.bet_size * (1, 0.85, 0.85)[late] * (1.35 if view.pot < 3 * BIG_BLIND else 1)
+        apart = (0.45, 0.7, 0.8)[late]
+        return {usual * math.exp(step * apart) * view.pot: weight / sum(weights)
+                for step, weight in zip((-1, 0, 1), weights)}
 
 
 def _raises(view: View) -> int:
@@ -315,11 +337,13 @@ def _raises(view: View) -> int:
                and event.action.kind == "raise" for event in view.history)
 
 
-def _led_before(view: View) -> bool:
-    """Whether this player made the last bet or raise before this street."""
-    last = [event.seat for event in view.history if isinstance(event, PlayerActed)
-            and event.action.kind == "raise" and event.street != view.street]
-    return bool(last) and last[-1] == view.seat
+def _last_raise(view: View) -> tuple[int | None, bool]:
+    """Who bet or raised last when nobody has on this street, and whether it was on the one before."""
+    last = [event for event in view.history if isinstance(event, PlayerActed)
+            and event.action.kind == "raise"]
+    if not last:
+        return None, False
+    return last[-1].seat, STREETS.index(last[-1].street) == STREETS.index(view.street) - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,38 +398,42 @@ AVERAGE = Habits()
 # Fitted to real people with each mistake, except the two that say otherwise: see WEAK-PLAYERS.md.
 PRACTICE = {
     # Folds too little: calls with any pair, and often with less.
-    "station": Kind(replace(AVERAGE, opens=0.5, limps=0.45, defends=0.69, reraises=0.13,
-                            calls_with=0.15, raises_with=0.65, bets_with=0.53, fears_size=0.08,
-                            fears_later=0.04, fears_reraise=0.32, continues=0.35, barrels=0.46,
-                            stabs=0.02, river_bluffs=3.3, bluff_raises=0.1)),
+    "station": Kind(replace(AVERAGE, opens=0.5, limps=0.45, raises_limps=0.24, defends=0.69,
+                            reraises=0.13, stands=0.37, calls_with=0.15, fears_size=0.08,
+                            fears_later=0.06, fears_reraise=0.19, continues=0.41, barrels=0.22,
+                            stabs=0.16, river_bluffs=1.55, bluff_raises=0.05, leads=0.06,
+                            traps=0.13, flat_calls=0.47, acts_like=0.64)),
     # Waits for good hands, and folds to pressure without one.
-    "nit": Kind(replace(AVERAGE, opens=0.44, limps=0.07, raises_limps=0.2, defends=0.31,
-                        reraises=0.13, stands=0.28, calls_with=0.34, raises_with=0.8,
-                        fears_size=0.17, fears_reraise=0.14, barrels=0.26, stabs=0.03,
-                        river_bluffs=1.4, bluff_raises=0.14, tell=0.7)),
+    "nit": Kind(replace(AVERAGE, opens=0.43, limps=0.067, raises_limps=0.2, defends=0.31,
+                        reraises=0.13, stands=0.27, calls_with=0.38, raises_with=0.83,
+                        fears_size=0.15, fears_reraise=0.04, barrels=0.22, stabs=0.19,
+                        river_bluffs=1.07, bluff_raises=0.1, leads=0.07, flat_calls=0.3, tell=0.28,
+                        acts_like=0.75)),
     # Raises and bets with almost anything, and does not slow down.
-    "maniac": Kind(replace(AVERAGE, opens=0.83, limps=0.15, raises_limps=0.36, defends=0.56,
-                           reraises=0.35, stands=0.45, all_in_with=0.08, calls_with=0.34,
-                           raises_with=0.81, bets_with=0.58, fears_size=0.17, fears_reraise=0.06,
-                           continues=0.79, barrels=0.71, stabs=0.41, river_bluffs=0.7,
-                           bluff_raises=0.29, tell=1.0, acts_like=0.56)),
+    "maniac": Kind(replace(AVERAGE, opens=0.83, limps=0.15, raises_limps=0.36, defends=0.55,
+                           reraises=0.35, stands=0.45, all_in_with=0.077, calls_with=0.3,
+                           raises_with=0.77, fears_size=0.14, fears_reraise=0.05, continues=0.8,
+                           barrels=0.5, stabs=0.63, river_bluffs=1.13, bluff_raises=0.18,
+                           leads=0.22, traps=0.098, acts_like=0.64)),
     # Plays many hands, but gives up on the flop unless it helped.
     "fit-or-fold": Kind(replace(AVERAGE, opens=0.52, limps=0.56, raises_limps=0.31, defends=0.69,
-                                calls_with=0.34, raises_with=0.78, bets_with=0.57, fears_size=0.14,
-                                fears_later=0.02, fears_reraise=0.06, continues=0.44,
-                                barrels=0.35, stabs=0.13, bluff_raises=0.1, tell=0.85)),
+                                stands=0.36, all_in_with=0.024, calls_with=0.35, fears_later=0.04,
+                                fears_reraise=0.02, continues=0.46, barrels=0.28, stabs=0.24,
+                                river_bluffs=1.2, leads=0.16, bet_size=0.56, tell=0.48)),
     # Raises before the flop and bets it nearly every time, then stops without a real hand.
-    "one-shot": Kind(replace(AVERAGE, opens=0.72, limps=0.09, defends=0.51, reraises=0.18,
-                             stands=0.4, all_in_with=0.06, calls_with=0.32, raises_with=0.86,
-                             bets_with=0.67, fears_size=0.17, fears_later=0.04,
-                             fears_reraise=0.15, continues=0.79, barrels=0.15, stabs=0.12,
-                             river_bluffs=1.0, bluff_raises=0.2, tell=0.7)),
+    "one-shot": Kind(replace(AVERAGE, opens=0.73, limps=0.084, defends=0.5, reraises=0.18,
+                             stands=0.4, all_in_with=0.058, calls_with=0.3, fears_size=0.13,
+                             fears_later=0.06, continues=0.79, barrels=0.066, stabs=0.26,
+                             bluff_raises=0.1, leads=0.06, traps=0.087, bet_size=0.63, tell=0.3)),
     # Overrates draws: calls at nearly any price with one. Otherwise the average player.
     "chaser": Kind(replace(AVERAGE, defends=0.66, likes_suited=4.5, chases=0.7)),
     # Calls small bets with nearly anything and folds to big ones.
-    "cheapskate": Kind(replace(AVERAGE, opens=0.61, limps=0.31, defends=0.57, stands=0.43,
-                               calls_with=0.23, fears_size=0.23, continues=0.5, barrels=0.42,
-                               tell=0.9)),
-    # Checks and calls with great hands, and bets poor ones. Otherwise the average player.
-    "slow-player": Kind(replace(AVERAGE, traps=0.75, stabs=0.2, barrels=0.5)),
+    "cheapskate": Kind(replace(AVERAGE, opens=0.61, limps=0.3, stands=0.43, calls_with=0.23,
+                               fears_size=0.19, barrels=0.22, stabs=0.18, river_bluffs=1.18,
+                               traps=0.097)),
+    # Checks and only calls with great hands, and bets poor ones. Otherwise the average player.
+    "slow-player": Kind(replace(AVERAGE, bets_with=0.66, continues=0.55, barrels=0.28, stabs=0.26,
+                                leads=0.14, traps=0.18, flat_calls=0.74)),
+    # Bets much with great hands and little with weak ones. Otherwise the average player.
+    "open-book": Kind(replace(AVERAGE, tell=0.92, acts_like=0.61)),
 }

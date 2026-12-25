@@ -264,7 +264,9 @@ class Game:
 
     def _read(self) -> dict:
         model = self.bot.model
+        likeliest, chance = next(iter(model.models["types"].likely().items()))
         return {"trust": model.trust, "model": model.best, "hands": model.hands,
+                "type": likeliest, "type_chance": chance,
                 "resets": model.resets, "smallest_stack": self.bot.settings.smallest_stack,
                 "decisions": len(self.moves),
                 "moved": sum(self.moves) / len(self.moves) if self.moves else 0.0}
@@ -507,7 +509,7 @@ def main():
     parser = argparse.ArgumentParser(description="Play against the adapting bot in your browser.")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-browser", action="store_true", help="do not open the page")
-    parser.add_argument("--no-solve", dest="solve", action="store_false",
+    parser.add_argument("--no-solve", dest="solve", action="store_const", const=None, default="turn",
                         help="look up the turn and river too, for a computer that is too slow or "
                              "has no C compiler")
     add_strategy_options(parser, solve=False)

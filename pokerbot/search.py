@@ -1,15 +1,16 @@
-"""Work out the turn and river while playing, instead of looking them up.
+"""Work out the later streets while playing, instead of looking them up.
 
-Before the turn the bot follows a stored strategy. From then on, `SearchStrategy` solves the hand
-it is in, with the real board, pot and bets:
+Before the turn, or before the flop with `Settings.first_street`, the bot follows a stored
+strategy. From then on, `SearchStrategy` solves the hand it is in, with the real board, pot and bets:
 
 1. It works out how likely each player is to hold every hand, from what the stored strategy does
    with that hand in the betting so far.
-2. It solves the rest of the hand from the start of the street (see `solver`).
+2. It solves the rest of the hand from the start of the street (see `solver` and `flop`).
 3. If a player then makes a bet that was not considered, it adds that bet and solves the street
    again. What the bot itself could have done before that bet stays as it was, because that is
    how it really played.
-4. When the river comes, the hands are weighed by the turn's solution and the river is solved.
+4. When the next street comes, the hands are weighed by the solution of the last one, and the new
+   street is solved.
 
 The answer depends only on the public cards and betting, never on the bot's own cards, and the
 same situation always gives the same answer. It does not depend on who the opponent is. The other
@@ -25,20 +26,27 @@ import numpy as np
 
 from pokerbot.boards import HOLDS, combo_index
 from pokerbot.cards import COMBOS, DECK
+from pokerbot.flop import FlopSolution, build_flop
+from pokerbot.flop import check_library as check_flop_library
 from pokerbot.solver import (
-    CALL_MOVE, FOLD_MOVE, Node, Sizes, Solution, build, check_library)
+    CALL_MOVE, FOLD_MOVE, BotSizes, Node, Sizes, Solution, build, check_library)
 from pokerbot.strategy import Decision
-from pokerbot.table import FOLD, Action, BoardDealt, Hand, PlayerActed, View
-
-SOLVED_STREETS = ("turn", "river")
+from pokerbot.table import (
+    BOARD_SIZE, FOLD, STREETS, Action, BoardDealt, Hand, PlayerActed, View)
 
 
 @dataclass(frozen=True, slots=True)
 class Settings:
+    first_street: str = "turn"  # the first one to solve: "flop" or "turn"
+    flop: Sizes = Sizes((0.33, 0.75), (1.0,), 2, all_in_until=4)
+    # The later bets considered during the flop.
+    turn_on_flop: Sizes = Sizes((0.75,), (), 1, all_in_until=4)
+    river_on_flop: Sizes = Sizes((0.75,), (), 1, all_in_until=4)
     turn: Sizes = Sizes((0.5, 1.0), (1.0,), 2, all_in_until=4)
     # The river bets considered during the turn.
     river_on_turn: Sizes = Sizes((0.75,), (), 1, all_in_until=4)
     river: Sizes = Sizes((0.33, 0.75, 1.5), (1.0,), 3, all_in_until=4)
+    flop_rounds: int = 500
     turn_rounds: int = 200
     turn_cards: int = 12  # river cards used in each round
     river_rounds: int = 300
@@ -59,6 +67,9 @@ class _Cache:
 
     def __init__(self, size: int):
         self._size, self._items = size, OrderedDict()
+
+    def clear(self) -> None:
+        self._items.clear()
 
     def get(self, key, make):
         if key not in self._items:
@@ -94,14 +105,17 @@ def _split(history) -> tuple[tuple, tuple[tuple[int, int], ...]]:
 
 
 class SearchStrategy:
-    """Can be used wherever `base` can. `base` decides before the turn.
+    """Can be used wherever `base` can. `base` decides before the first solved street.
 
     Solving works for every stack that `base` can play.
     """
 
     def __init__(self, base, settings: Settings = Settings()):
         check_library()  # now, and not in the middle of a hand
+        if settings.first_street == "flop":
+            check_flop_library()
         self.base, self.settings = base, settings
+        self.solved_streets = STREETS[STREETS.index(settings.first_street):]
         self._ranges, self._solutions = _Cache(64), _Cache(64)
         self._tables, self._roots = _Cache(64), _Cache(256)
 
@@ -114,16 +128,16 @@ class SearchStrategy:
 
     def card_group(self, hole, board):
         """On a solved street every hand is its own group."""
-        if len(board) < 4:
+        if len(board) < BOARD_SIZE[self.solved_streets[0]]:
             return self.base.card_group(hole, board)
         return combo_index(hole)
 
     def spot(self, view: View):
         """The actions to choose from. Nothing is solved until `decide_for` needs it."""
-        if view.street not in SOLVED_STREETS:
+        if view.street not in self.solved_streets:
             return self.base.spot(view)
         start, moves = _split(view.history)
-        node, _ = self._follow(view.button, view.stack, start, moves)
+        node, _ = self._follow(view.seat, view.button, view.stack, start, moves)
         return SolvedSpot(view, tuple(
             FOLD if move == FOLD_MOVE else view.passive if move == CALL_MOVE
             else Action("raise", move) for move in node.moves))
@@ -139,35 +153,38 @@ class SearchStrategy:
 
     def _table(self, seat: int, button: int, stack: int, history) -> np.ndarray:
         start, moves = _split(history)
-        node, extra = self._follow(button, stack, start, moves)
+        node, extra = self._follow(seat, button, stack, start, moves)
         return self._solve(seat, button, stack, start, extra).strategy(node.path)
 
     # The betting on a solved street. `extra` lists the (path, seat, move) of every bet that was
     # not considered, in the order they were made.
 
-    def _root(self, button: int, stack: int, start, extra) -> Node:
+    def _root(self, seat: int, button: int, stack: int, start, extra) -> Node:
         def make():
             level = sum(event.paid for event in start
                         if isinstance(event, PlayerActed) and event.seat == button)
             level += Hand(DECK[:9], button, stack).contributed[button]
-            sizes = self.settings
-            on_turn = start[-1].street == "turn"
-            added = {}
+            sizes, added = self.settings, {}
             for path, _, move in extra:
                 added[path] = (*added.get(path, ()), move)
+            if start[-1].street == "flop":
+                return build_flop(level, 1 - button, sizes.flop, sizes.turn_on_flop,
+                                  sizes.river_on_flop, added, stack)
+            on_turn = start[-1].street == "turn"
             return build(level, 1 - button, sizes.turn if on_turn else sizes.river,
-                         sizes.river_on_turn if on_turn else None, added, stack)
+                         sizes.river_on_turn if on_turn else None, added, stack,
+                         self._bot_sizes(seat, stack, on_turn))
 
-        return self._roots.get((button, stack, start, extra), make)
+        return self._roots.get((seat, button, stack, start, extra), make)
 
-    def _follow(self, button: int, stack: int, start, moves) -> tuple[Node, tuple]:
+    def _follow(self, seat: int, button: int, stack: int, start, moves) -> tuple[Node, tuple]:
         """The situation after `moves`, and the bets that had to be added to get there."""
         extra, path = (), ()
-        node = self._root(button, stack, start, extra)
-        for seat, move in moves:
+        node = self._root(seat, button, stack, start, extra)
+        for player, move in moves:
             if move not in node.moves:
-                extra = (*extra, (path, seat, move))
-                node = self._root(button, stack, start, extra)
+                extra = (*extra, (path, player, move))
+                node = self._root(seat, button, stack, start, extra)
                 for step in path:
                     node = node.children[node.moves.index(step)]
             node = node.children[node.moves.index(move)]
@@ -178,22 +195,34 @@ class SearchStrategy:
         """The solution that `seat` plays by from `start`, once the `extra` bets were made."""
         def make():
             settings, locks = self.settings, {}
-            root = self._root(button, stack, start, extra)
+            root = self._root(seat, button, stack, start, extra)
             if extra:
                 before = self._solve(seat, button, stack, start, extra[:-1])
-                node = self._root(button, stack, start, extra[:-1])
+                node = self._root(seat, button, stack, start, extra[:-1])
                 for move in extra[-1][0]:
                     if node.player == seat:
                         locks[node.path] = before.strategy(node.path)
                     node = node.children[node.moves.index(move)]
             board = tuple(card for event in start if isinstance(event, BoardDealt)
                           for card in event.cards)
+            if len(board) == 3:
+                return FlopSolution(board, root, self.ranges(seat, button, stack, start),
+                                    settings.flop_rounds, locks=locks)
             on_turn = len(board) == 4
-            return Solution(board, root, self.ranges(seat, button, stack, start),
-                            settings.turn_rounds if on_turn else settings.river_rounds,
-                            settings.turn_cards, locks, stack=stack)
+            return self._solution(button, stack, start, 1 - seat, board, root,
+                                  self.ranges(seat, button, stack, start),
+                                  settings.turn_rounds if on_turn else settings.river_rounds,
+                                  settings.turn_cards, locks)
 
         return self._solutions.get((seat, button, stack, start, extra), make)
+
+    def _bot_sizes(self, seat: int, stack: int, on_turn: bool) -> BotSizes | None:
+        """Bets that only the bot, in `seat`, considers."""
+        return None
+
+    def _solution(self, button: int, stack: int, start, other: int, *situation) -> Solution:
+        """Solve one situation against the player in seat `other`."""
+        return Solution(*situation, stack=stack)
 
     # Which hands the players can have.
 
@@ -206,10 +235,10 @@ class SearchStrategy:
             seat, button, stack, start))
 
     def _find_ranges(self, seat, button, stack, start) -> np.ndarray:
-        if start[-1].street == "river":
+        if start[-1].street in self.solved_streets[1:]:
             earlier, moves = _split(start[:-1])
             result = self.ranges(seat, button, stack, earlier).copy()
-            _, extra = self._follow(button, stack, earlier, moves)
+            _, extra = self._follow(seat, button, stack, earlier, moves)
             solution = self._solve(seat, button, stack, earlier, extra)
             path = ()
             for player, move in moves:
@@ -220,7 +249,8 @@ class SearchStrategy:
         else:
             result = np.ones((2, len(COMBOS)))
             for view, action in views(button, stack, start):
-                chances, options = self._base_chances(view, action, start[-1].cards)
+                chances, options = self._chances(view, action, start[-1].cards,
+                                                 view.seat != seat)
                 self._narrow(result, view.seat, view.seat != seat, chances, options)
         for event in start:
             if isinstance(event, BoardDealt):
@@ -236,22 +266,32 @@ class SearchStrategy:
         if weights.sum() > 0:
             ranges[player] = weights / weights.sum()
 
+    def _chances(self, view: View, action: Action, dead,
+                 is_other: bool) -> tuple[np.ndarray, int]:
+        """The chance of `action` with each hand, and how many options there were."""
+        return self._base_chances(view, action, dead)
+
     def _base_chances(self, view: View, action: Action, dead) -> tuple[np.ndarray, int]:
         """The chance that the stored strategy takes `action` with each hand, and its options."""
-        spot = self.base.spot(view)
-        chances, by_group = np.zeros(len(COMBOS)), {}
-        taken = _closest(spot.actions, action)
+        actions, table = self._base_table(view, dead)
+        taken = _closest(actions, action)
         if taken is None:
-            return np.ones(len(COMBOS)), len(spot.actions)
+            return np.ones(len(COMBOS)), len(actions)
+        return table[actions.index(taken)], len(actions)
+
+    def _base_table(self, view: View, dead) -> tuple[tuple[Action, ...], np.ndarray]:
+        """The stored strategy's chance of each action (rows) with each hand (columns)."""
+        spot = self.base.spot(view)
+        table, by_group = np.zeros((len(spot.actions), len(COMBOS))), {}
         used = {*view.board, *dead}
         for i, hole in enumerate(COMBOS):
             if hole[0] in used or hole[1] in used:
                 continue
             group = self.base.card_group(hole, view.board)
             if group not in by_group:
-                by_group[group] = self.base.decide_for(spot, group).probability(taken)
-            chances[i] = by_group[group]
-        return chances, len(spot.actions)
+                by_group[group] = self.base.decide_for(spot, group).probabilities
+            table[:, i] = by_group[group]
+        return spot.actions, table
 
 
 def _closest(actions, action: Action) -> Action | None:
