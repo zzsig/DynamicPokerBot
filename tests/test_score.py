@@ -99,7 +99,7 @@ def test_reachable_meets_new_people_and_averages_them(monkeypatch):
 
     def attack_hand(attacker, seed, index):
         met.append((attacker.strategy.person.habits, seed, index))
-        return 100.0 if attacker.strategy.person.habits.calls_with < 0.27 else 20.0 + index % 2
+        return 100.0 if attacker.strategy.person.habits.calls_with < 0.2 else 20.0 + index % 2
 
     monkeypatch.setattr(score, "attack_hand", attack_hand)
     results = score.reachable(TWO, 6, seed=9)
@@ -183,7 +183,7 @@ def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_p
     code, copy = Path(weak.__file__).read_text(), tmp_path / "weak.py"
     monkeypatch.setattr(weak, "__file__", str(copy))
     for text, same in ((code + "\n# a comment\n", True), (code.replace("  # ", "  # So: "), True),
-                       (code.replace("traps=0.18", "traps=0.19"), False)):
+                       (code.replace("NO_HOPE = 0.18", "NO_HOPE = 0.19"), False)):
         assert text != code
         copy.write_text(text)
         assert (score.people_version("practice") == before) == same
