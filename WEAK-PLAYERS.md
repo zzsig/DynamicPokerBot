@@ -73,26 +73,44 @@ folder; `groups_table.py` there prints the real numbers from them.
 
 | | casual | station | nit | maniac | fit-or-fold | one-shot | cheapskate |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Raises first on the button | 56 / 56 | 50 / 50 | 50 / 43 | 76 / 81 | 52 / 52 | 72 / 72 | 60 / 60 |
-| Folds to that raise | 44 / 45 | 37 / 37 | 61 / 69 | 48 / 49 | 36 / 37 | 53 / 53 | 47 / 44 |
-| Raises it again | 14 / 14 | 12 / 12 | 12 / 13 | 25 / 33 | 13 / 13 | 17 / 17 | 14 / 13 |
-| Bets the flop after raising | 63 / 64 | 56 / 58 | 62 / 66 | 76 / 85 | 61 / 61 | 75 / 85 | 65 / 64 |
-| Bets the turn after betting | 49 / 49 | 46 / 48 | 46 / 46 | 54 / 69 | 50 / 51 | 43 / 32 | 46 / 46 |
-| Bets into whoever bet or raised last | 12 / 12 | 7 / 7 | 9 / 8 | 16 / 24 | 18 / 18 | 7 / 7 | 10 / 12 |
-| Bets the flop when the other player seems weak | 31 / 30 | 25 / 26 | 21 / 24 | 36 / 51 | 35 / 31 | 27 / 29 | 26 / 26 |
-| Folds to a bet on the flop | 45 / 45 | 37 / 29 | 49 / 59 | 44 / 46 | 51 / 58 | 47 / 49 | 47 / 45 |
-| on the turn | 42 / 42 | 33 / 26 | 46 / 56 | 44 / 44 | 45 / 52 | 46 / 43 | 40 / 41 |
-| on the river | 52 / 54 | 46 / 36 | 54 / 65 | 54 / 53 | 55 / 56 | 55 / 55 | 53 / 54 |
-| Folds to small bets (up to 0.4 pot) | 26 / 26 | 21 / 13 | 27 / 33 | 26 / 29 | 27 / 38 | 27 / 26 | 23 / 14 |
-| Folds to about the pot | 56 / 57 | 46 / 39 | 66 / 71 | 60 / 61 | 58 / 63 | 63 / 63 | 63 / 63 |
-| Raises a bet on the flop | 13 / 13 | 10 / 10 | 15 / 14 | 19 / 26 | 12 / 13 | 17 / 17 | 14 / 13 |
-| Folds when its bet is raised after the flop | 39 / 38 | 36 / 34 | 39 / 44 | 43 / 44 | 38 / 40 | 43 / 40 | 36 / 36 |
-| Of shown hands: bets two pair or better | 67 / 68 | 61 / 62 | 69 / 73 | 75 / 75 | 65 / 68 | 71 / 72 | 70 / 67 |
-| raises a bet with those | 43 / 44 | 41 / 40 | 45 / 38 | 44 / 45 | 43 / 42 | 41 / 47 | 46 / 43 |
-| bets with nothing or a draw | 21 / 26 | 18 / 18 | 17 / 22 | 38 / 69 | 20 / 28 | 24 / 31 | 20 / 22 |
-| Shown river bets that were bluffs | 25 / 27 | 26 / 24 | 18 / 20 | 28 / 37 | 25 / 24 | 21 / 17 | 23 / 21 |
+| Raises first on the button | 56 / 57 | 50 / 50 | 50 / 44 | 76 / 82 | 52 / 51 | 72 / 70 | 60 / 60 |
+| Folds to that raise | 44 / 45 | 37 / 38 | 61 / 70 | 48 / 48 | 36 / 37 | 53 / 54 | 47 / 46 |
+| Raises it again | 14 / 14 | 12 / 12 | 12 / 13 | 25 / 32 | 13 / 14 | 17 / 17 | 14 / 14 |
+| Bets the flop after raising | 63 / 64 | 56 / 56 | 62 / 65 | 76 / 84 | 61 / 61 | 75 / 85 | 65 / 63 |
+| Bets the turn after betting | 49 / 49 | 46 / 47 | 46 / 47 | 54 / 69 | 50 / 47 | 43 / 32 | 46 / 47 |
+| Bets into whoever bet or raised last | 12 / 11 | 7 / 6 | 9 / 9 | 16 / 24 | 18 / 18 | 7 / 7 | 10 / 11 |
+| Bets the flop when the other player seems weak | 31 / 29 | 25 / 24 | 21 / 23 | 36 / 47 | 35 / 33 | 27 / 28 | 26 / 27 |
+| Folds to a bet on the flop | 45 / 45 | 37 / 29 | 49 / 57 | 44 / 44 | 51 / 56 | 47 / 49 | 47 / 45 |
+| on the turn | 42 / 42 | 33 / 29 | 46 / 54 | 44 / 40 | 45 / 51 | 46 / 46 | 40 / 42 |
+| on the river | 52 / 54 | 46 / 40 | 54 / 63 | 54 / 53 | 55 / 56 | 55 / 59 | 53 / 50 |
+| Folds to small bets (up to 0.4 pot) | 26 / 25 | 21 / 15 | 27 / 32 | 26 / 26 | 27 / 34 | 27 / 28 | 23 / 16 |
+| Folds to about the pot | 56 / 57 | 46 / 41 | 66 / 70 | 60 / 59 | 58 / 66 | 63 / 64 | 63 / 66 |
+| Raises a bet on the flop | 13 / 13 | 10 / 12 | 15 / 15 | 19 / 24 | 12 / 13 | 17 / 17 | 14 / 14 |
+| Folds when its bet is raised after the flop | 39 / 37 | 36 / 36 | 39 / 43 | 43 / 41 | 38 / 36 | 43 / 45 | 36 / 32 |
+| Of shown hands: bets two pair or better | 67 / 68 | 61 / 58 | 69 / 70 | 75 / 75 | 65 / 69 | 71 / 72 | 70 / 69 |
+| raises a bet with those | 43 / 46 | 41 / 43 | 45 / 47 | 44 / 41 | 43 / 47 | 41 / 46 | 46 / 49 |
+| bets with nothing or a draw | 21 / 28 | 18 / 18 | 17 / 27 | 38 / 67 | 20 / 28 | 24 / 32 | 20 / 27 |
+| Shown river bets that were bluffs | 25 / 25 | 26 / 25 | 18 / 21 | 28 / 40 | 25 / 24 | 21 / 15 | 23 / 25 |
 
-Three things that the shown hands say, and that the players do too:
+The first two cards of the casual player are like real people's too. This is how strong the hands were with
+which people did something before the flop, as the share of all hands that each beats against a random one,
+real people first (64,237 choices with hands that had to be shown):
+
+| | A tenth are below | A quarter | Half | Three quarters |
+| --- | --- | --- | --- | --- |
+| Raises first on the button | 26 / 27 | 49 / 48 | 73 / 72 | 88 / 88 |
+| Only calls first on the button | 18 / 17 | 35 / 32 | 57 / 54 | 76 / 73 |
+| Calls a raise after that | 19 / 19 | 38 / 36 | 62 / 56 | 78 / 74 |
+| Raises in the big blind after a call | 42 / 47 | 69 / 69 | 85 / 85 | 93 / 94 |
+| Calls a first raise | 24 / 26 | 47 / 44 | 69 / 66 | 83 / 82 |
+| Raises a first raise | 54 / 58 | 78 / 76 | 92 / 89 | 97 / 96 |
+| Calls a second raise | 28 / 38 | 53 / 64 | 76 / 79 | 89 / 92 |
+
+Four things that the shown hands say, and that the players do too:
+
+- **People choose hands by looks, not only by strength.** They play suited and connected cards far more often
+  than equally strong others, and they mix near their limits. They also only call with good hands on the
+  button about as often as with middling ones.
 
 - **A check to whoever bet or raised last says nearly nothing.** First to act against that player, real
   people bet 12% of the time on the flop, 8% on the turn and 15% on the river. With two pair or better
@@ -105,13 +123,14 @@ Three things that the shown hands say, and that the players do too:
 
 People also react to the size of a bet, and the bot bets other sizes than they do. So the casual player
 was also compared with the bot as its opponent, at the sizes that the bot uses (pooled counts of all
-1,064,120 hands, regulars included). It folds 39% to a first raise (real people 43%), 21% when raised after
-only calling (17%), 44% to a second raise (44%), 47%, 47% and 63% to a bet on the flop, turn and river (48%,
-46% and 59%), 49% when its bet is raised after the flop (54%), and 40% when its raise is raised (39%).
+1,064,120 hands, regulars included). It folds 39% to a first raise (real people 43%), 13% when raised after
+only calling (16%), 41% to a second raise (44%), 48%, 47% and 60% to a bet on the flop, turn and river (48%,
+46% and 59%), 49% when its bet is raised after the flop (54%), and 39% when its raise is raised (40%).
 
-In pots of 6 big blinds or more, it folds 73% to 78% to bets of two pots and more on the turn (casual people
-69% to 80%), and 80% to 86% on the river (75% to 84%). To a bet of about one pot it folds 49% on the turn (51%)
-and 56% on the river (60%). The counts by size and of shown hands are in the same folder.
+In pots of 6 big blinds or more, it folds 72% to 78% to bets of two pots and more on the turn (casual people
+69% to 80%), and 77% to 88% on the river (75% to 84%). To a bet of about one pot it folds 54% on the turn
+(51%) and 56% on the river (60%). The counts by size, of shown hands and of first cards are in the same
+folder.
 
 ## Rules for the final set
 
@@ -123,11 +142,11 @@ poor ones, as far as their hands show. They only prove something while nobody tu
   tunes on the practice set.
 - Write the settings and the pass marks down first. Then run the final set once, with a seed that
   nobody has used on it.
-- The players are called final-17 to final-24. Results may be shared, but not how they play.
+- The players are called final-25 to final-32. Results may be shared, but not how they play.
 - The set compares two bots fairly, but its average doesn't say how much the bot would win from real casual
   people, because nearly half of the people were picked for one habit.
-- After a final test has been used to change the bot, the next one needs new players. final-1 to final-16
-  were used on 2026-12-24 and are gone.
+- After a final test has been used to change the bot, the next one needs new players. final-1 to final-24
+  were used on 2026-12-24 and 25 and are gone.
 
 ## How the score is worked out
 
