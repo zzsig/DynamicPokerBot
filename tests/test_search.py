@@ -264,13 +264,13 @@ def test_the_flop_has_its_own_sizes_for_each_street():
     hand = play(*TO_FLOP)
     assert strategy.spot(hand.view()).actions[1] == raise_to(300)
     start, _ = _split(hand.history)
-    turn = strategy._root(0, STACK, start, ()).children[0].children[0].river
+    turn = strategy._root(1, 0, STACK, start, ()).children[0].children[0].river
     assert turn.moves[1] == 420 and turn.children[0].children[0].river.moves[1] == 540
 
 
 def test_the_usual_sizes_on_the_flop():
     strategy = SearchStrategy(StubStrategy(), Settings(first_street="flop"))
-    root = strategy._root(0, STACK, _split(play(*TO_FLOP).history)[0], ())  # the pot is 600
+    root = strategy._root(1, 0, STACK, _split(play(*TO_FLOP).history)[0], ())  # the pot is 600
     assert root.moves == (CALL_MOVE, 198, 450)
     check, small, large = root.children
     assert small.moves == (FOLD_MOVE, CALL_MOVE, 198 + 996)
@@ -331,7 +331,7 @@ def test_flop_bets_fit_the_real_stack():
     flop = play(*TO_FLOP, stack=2000)  # 300 each, and 1700 left
     assert strategy.spot(flop.view()).actions == (CHECK, raise_to(600), raise_to(1700))
     # During the flop, the turn and river are planned for the same stack.
-    root = strategy._root(0, 2000, _split(flop.history)[0], ())
+    root = strategy._root(1, 0, 2000, _split(flop.history)[0], ())
     turn = root.children[0].children[0].river
     assert turn.moves == (CALL_MOVE, 600, 1700)
     assert turn.children[0].children[0].river.moves == (CALL_MOVE, 1700)

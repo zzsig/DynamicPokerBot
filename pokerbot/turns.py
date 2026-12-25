@@ -43,7 +43,7 @@ from pokerbot.late import _rate
 from pokerbot.match import play_hand, run_parallel
 from pokerbot.opponent_model import OpponentModel
 from pokerbot.score import SETS
-from pokerbot.search import SOLVED_STREETS, SearchStrategy, Settings, views
+from pokerbot.search import SearchStrategy, Settings, views
 from pokerbot.sessions import record_hand
 from pokerbot.table import Hand, PlayerActed
 from pokerbot.weak import KnownPerson
@@ -225,7 +225,7 @@ def play_spot(strategy, prior, person, players, hands: int, name: str,
     reached = []
     for number in range(TRIES):
         hand = Hand.deal(rng, number % 2)
-        while not hand.finished and hand.street not in SOLVED_STREETS:
+        while not hand.finished and hand.street in ("preflop", "flop"):
             hand.act((bots["adapting"], person)[hand.actor].act(hand.view(), rng))
         if not hand.finished:
             reached.append(hand)

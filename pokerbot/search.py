@@ -115,7 +115,7 @@ class SearchStrategy:
         if settings.first_street == "flop":
             check_flop_library()
         self.base, self.settings = base, settings
-        self._solved = STREETS[STREETS.index(settings.first_street):]
+        self.solved_streets = STREETS[STREETS.index(settings.first_street):]
         self._ranges, self._solutions = _Cache(64), _Cache(64)
         self._tables, self._roots = _Cache(64), _Cache(256)
 
@@ -128,13 +128,13 @@ class SearchStrategy:
 
     def card_group(self, hole, board):
         """On a solved street every hand is its own group."""
-        if len(board) < BOARD_SIZE[self._solved[0]]:
+        if len(board) < BOARD_SIZE[self.solved_streets[0]]:
             return self.base.card_group(hole, board)
         return combo_index(hole)
 
     def spot(self, view: View):
         """The actions to choose from. Nothing is solved until `decide_for` needs it."""
-        if view.street not in self._solved:
+        if view.street not in self.solved_streets:
             return self.base.spot(view)
         start, moves = _split(view.history)
         node, _ = self._follow(view.seat, view.button, view.stack, start, moves)
@@ -235,7 +235,7 @@ class SearchStrategy:
             seat, button, stack, start))
 
     def _find_ranges(self, seat, button, stack, start) -> np.ndarray:
-        if start[-1].street in self._solved[1:]:
+        if start[-1].street in self.solved_streets[1:]:
             earlier, moves = _split(start[:-1])
             result = self.ranges(seat, button, stack, earlier).copy()
             _, extra = self._follow(seat, button, stack, earlier, moves)

@@ -44,7 +44,7 @@ from pokerbot.mislead import HABITS
 from pokerbot.opponent_model import OpponentModel
 from pokerbot.opponents import GtoBot
 from pokerbot.practice import PRACTICE, LeakyBot, PickyLeakyBot
-from pokerbot.search import SOLVED_STREETS, SearchStrategy, Settings
+from pokerbot.search import SearchStrategy, Settings
 from pokerbot.sessions import record_hand, summary, train
 from pokerbot.table import Hand
 
@@ -117,7 +117,7 @@ def play_session(strategy, prior, make_opponent, learn: int, deals: int, repeats
         rng = Random(name)
         hand = Hand.deal(rng, number % 2)
         opponent.new_hand()
-        while not hand.finished and hand.street not in SOLVED_STREETS:
+        while not hand.finished and hand.street in ("preflop", "flop"):
             hand.act((adapting, opponent)[hand.actor].act(hand.view(), rng))
         if number >= learn and not hand.finished:
             both.forget()
