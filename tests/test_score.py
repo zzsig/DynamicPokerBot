@@ -99,7 +99,7 @@ def test_reachable_meets_new_people_and_averages_them(monkeypatch):
 
     def attack_hand(attacker, seed, index):
         met.append((attacker.strategy.person.habits, seed, index))
-        return 100.0 if attacker.strategy.person.habits.calls_with < 0.27 else 20.0 + index % 2
+        return 100.0 if attacker.strategy.person.habits.calls_with < 0.2 else 20.0 + index % 2
 
     monkeypatch.setattr(score, "attack_hand", attack_hand)
     results = score.reachable(TWO, 6, seed=9)
@@ -179,18 +179,19 @@ def test_different_players_are_not_compared(tmp_path):
 
 def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_path):
     before = score.people_version("practice")
-    assert before == score.people_version("practice") != score.people_version("final")
+    assert before == score.people_version("practice") == score.people_version("casual")
+    assert len({before, score.people_version("extreme"), score.people_version("final")}) == 3
     code, copy = Path(weak.__file__).read_text(), tmp_path / "weak.py"
     monkeypatch.setattr(weak, "__file__", str(copy))
     for text, same in ((code + "\n# a comment\n", True), (code.replace("  # ", "  # So: "), True),
-                       (code.replace("traps=0.18", "traps=0.19"), False)):
+                       (code.replace("NO_HOPE = 0.18", "NO_HOPE = 0.19"), False)):
         assert text != code
         copy.write_text(text)
         assert (score.people_version("practice") == before) == same
 
 
 @pytest.mark.parametrize("args", [
-    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-25"), ("--deals", 75),
+    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-41"), ("--deals", 75),
     ("--set", "final", "--player", "nit"), ("--reachable", 2)])
 def test_bad_options(run, args):
     with pytest.raises(SystemExit):
@@ -208,6 +209,11 @@ def test_the_casual_player_has_no_mistake_of_its_own(run):
     assert "casual" in run("--set", "casual", *SMALL[4:])
 
 
+def test_the_extreme_set(run):
+    output = run("--set", "extreme", "--player", "extreme-2", *SMALL[4:])
+    assert "extreme-2" in output and "adapting over baseline" in output
+
+
 def test_one_bot_and_the_final_set(run):
-    output = run("--set", "final", "--player", "final-25", *SMALL[4:], "--bots", "baseline")
-    assert "final-25" in output and "adapting" not in output
+    output = run("--set", "final", "--player", "final-41", *SMALL[4:], "--bots", "baseline")
+    assert "final-41" in output and "adapting" not in output
