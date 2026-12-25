@@ -509,7 +509,7 @@ def main():
     parser = argparse.ArgumentParser(description="Play against the adapting bot in your browser.")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-browser", action="store_true", help="do not open the page")
-    parser.add_argument("--no-solve", dest="solve", action="store_false",
+    parser.add_argument("--no-solve", dest="solve", action="store_const", const=None, default="turn",
                         help="look up the turn and river too, for a computer that is too slow or "
                              "has no C compiler")
     add_strategy_options(parser, solve=False)

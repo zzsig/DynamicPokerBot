@@ -1,4 +1,4 @@
-"""The strategy that works out the turn and river while playing."""
+"""The strategy that works out the later streets while playing."""
 
 from dataclasses import replace
 from random import Random
@@ -13,18 +13,26 @@ from pokerbot.cards import COMBOS
 from pokerbot.match import play_match
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.search import SearchStrategy, Settings, _closest, _split, views
-from pokerbot.solver import CALL_MOVE, Sizes, Solution
+from pokerbot.solver import CALL_MOVE, FOLD_MOVE, Sizes, Solution
 from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
                  river=Sizes((1.0,), (), 1), turn_rounds=16, turn_cards=12, river_rounds=30)
+FROM_FLOP = replace(QUICK, first_street="flop", flop=Sizes((1.0,), (), 1),
+                    turn_on_flop=Sizes((1.0,), (), 1), river_on_flop=Sizes((), (), 0),
+                    flop_rounds=14)
 CARDS = ("Ac", "Kc", "7d", "7s", "Ah", "9c", "4d", "2h", "Js")
 
 
 @pytest.fixture
 def strategy():
     return SearchStrategy(StubStrategy(), QUICK)
+
+
+@pytest.fixture
+def from_flop():
+    return SearchStrategy(StubStrategy(), FROM_FLOP)
 
 
 def play(*actions, cards=CARDS, button=0, stack=STACK):
@@ -38,7 +46,8 @@ def raise_to(amount):
     return Action("raise", amount)
 
 
-TO_TURN = (raise_to(300), CALL, CHECK, CHECK)  # 300 each, and seat 1 acts first
+TO_FLOP = (raise_to(300), CALL)
+TO_TURN = (*TO_FLOP, CHECK, CHECK)  # 300 each, and seat 1 acts first
 TO_RIVER = (*TO_TURN, CHECK, CHECK)
 
 
@@ -210,6 +219,97 @@ def test_replaying_shows_each_decision():
     assert seen[-1][0].board == CARDS[4:8]
 
 
+# Solving from the flop.
+
+def test_the_flop_is_only_solved_when_asked_for(strategy, from_flop):
+    view = play(*TO_FLOP).view()
+    assert strategy.decide(view) == strategy.base.decide(view)
+    decision = from_flop.decide(view)
+    assert decision.source == "solved" and decision.actions == (CHECK, raise_to(600), raise_to(9700))
+    assert from_flop.card_group(view.hole, view.board) == combo_index(view.hole)
+    before = play(raise_to(300)).view()
+    assert from_flop.decide(before) == from_flop.base.decide(before)
+    assert from_flop.card_group(before.hole, ()) == from_flop.base.card_group(before.hole, ())
+
+
+@pytest.mark.parametrize("actions", [TO_FLOP, (*TO_FLOP, raise_to(600)), (*TO_FLOP, raise_to(777)),
+                                     (*TO_FLOP, CHECK, raise_to(9700)), TO_TURN,
+                                     (*TO_FLOP, raise_to(777), CALL, CHECK), TO_RIVER])
+def test_every_street_from_the_flop_on_is_solved(from_flop, actions):
+    view = play(*actions).view()
+    decision = from_flop.decide(view)
+    assert decision.source == "solved" and sum(decision.probabilities) == pytest.approx(1)
+    for action in decision.actions:
+        play(*actions).act(action)  # raises an error if it is not legal
+
+
+def test_turn_hands_are_weighed_by_the_flops_solution(from_flop):
+    flop = play(*TO_FLOP)
+    turn = play(*TO_FLOP, raise_to(600), CALL)
+    before = from_flop.ranges(1, 0, STACK, tuple(flop.history))
+    after = from_flop.ranges(1, 0, STACK, tuple(turn.history))
+    a, b = combo_index(("As", "Ad")), combo_index(("8c", "8d"))
+    bet = [from_flop.decide(replace(flop.view(), hole=COMBOS[i])).probability(raise_to(600))
+           for i in (a, b)]
+    assert min(bet) > 0
+    assert after[1, a] / after[1, b] == pytest.approx(
+        before[1, a] * bet[0] / (before[1, b] * bet[1]))
+    assert before.sum() > 0 and not after[:, combo_index(("4d", "Qs"))].any()  # the turn card
+
+
+def test_the_flop_has_its_own_sizes_for_each_street():
+    settings = replace(FROM_FLOP, flop=Sizes((0.5,), (), 1), turn_on_flop=Sizes((0.7,), (), 1),
+                       river_on_flop=Sizes((0.9,), (), 1))
+    strategy = SearchStrategy(StubStrategy(), settings)
+    hand = play(*TO_FLOP)
+    assert strategy.spot(hand.view()).actions[1] == raise_to(300)
+    start, _ = _split(hand.history)
+    turn = strategy._root(0, STACK, start, ()).children[0].children[0].river
+    assert turn.moves[1] == 420 and turn.children[0].children[0].river.moves[1] == 540
+
+
+def test_the_usual_sizes_on_the_flop():
+    strategy = SearchStrategy(StubStrategy(), Settings(first_street="flop"))
+    root = strategy._root(0, STACK, _split(play(*TO_FLOP).history)[0], ())  # the pot is 600
+    assert root.moves == (CALL_MOVE, 198, 450)
+    check, small, large = root.children
+    assert small.moves == (FOLD_MOVE, CALL_MOVE, 198 + 996)
+    # All in comes in once it is at most four pots, and is the only third raise.
+    assert small.children[2].moves == (FOLD_MOVE, CALL_MOVE, 9700)
+    # Later there is one bet, no raise, and all in under the same rule.
+    turn = check.children[0].river
+    river = turn.children[0].children[0].river
+    for street in (turn, river):
+        assert street.moves == (CALL_MOVE, 450)
+        assert street.children[1].moves == (FOLD_MOVE, CALL_MOVE)
+    assert small.children[2].children[1].river.moves == (CALL_MOVE, 2241, 10000 - 1494)
+
+
+def test_the_bots_earlier_flop_play_stays_fixed_after_an_unknown_bet(from_flop):
+    # Seat 1 is the bot. It checks, and seat 0 makes an unknown bet.
+    first, later = play(*TO_FLOP), play(*TO_FLOP, CHECK, raise_to(777))
+    decision = from_flop.decide(first.view())
+    from_flop.decide(later.view())
+    solution = from_flop._solve(1, 0, STACK, tuple(first.history),
+                                (((CALL_MOVE,), 0, 777),))
+    assert 777 in solution.node((CALL_MOVE,)).moves
+    kept = solution.strategy(())[combo_index(first.view().hole)]
+    assert kept.tolist() == list(decision.probabilities)
+
+
+def test_a_whole_match_from_the_flop_runs(from_flop):
+    played = play_match(GtoBot(from_flop), OPPONENTS["maniac"](), deals=3, seed=3)
+    assert ("flop", "solved") in played.sources
+    assert {source for street, source in played.sources if street != "preflop"} == {"solved"}
+
+
+def test_the_attacker_can_measure_it_from_the_flop(from_flop):
+    again = SearchStrategy(StubStrategy(), FROM_FLOP)
+    results = [[attack_hand(Attacker(strategy, "flop"), 1, i) for i in range(4)]
+               for strategy in (from_flop, again)]
+    assert results[0] == results[1] and np.isfinite(results).all()
+
+
 # Shorter stacks.
 
 def test_the_bets_fit_the_real_stack():
@@ -226,12 +326,26 @@ def test_the_bets_fit_the_real_stack():
     assert ending.river.moves == (CALL_MOVE, 1700)
 
 
-def test_the_same_betting_with_another_stack_is_solved_again():
-    strategy = SearchStrategy(AnyStack(StubStrategy()), QUICK)
+def test_flop_bets_fit_the_real_stack():
+    strategy = SearchStrategy(AnyStack(StubStrategy()), FROM_FLOP)
+    flop = play(*TO_FLOP, stack=2000)  # 300 each, and 1700 left
+    assert strategy.spot(flop.view()).actions == (CHECK, raise_to(600), raise_to(1700))
+    # During the flop, the turn and river are planned for the same stack.
+    root = strategy._root(0, 2000, _split(flop.history)[0], ())
+    turn = root.children[0].children[0].river
+    assert turn.moves == (CALL_MOVE, 600, 1700)
+    assert turn.children[0].children[0].river.moves == (CALL_MOVE, 1700)
+    after_a_bet = root.children[1].children[1].river  # 900 each, and 1100 left
+    assert after_a_bet.moves == (CALL_MOVE, 1100)
+
+
+@pytest.mark.parametrize("settings, start", [(QUICK, TO_TURN), (FROM_FLOP, TO_FLOP)])
+def test_the_same_betting_with_another_stack_is_solved_again(settings, start):
+    strategy = SearchStrategy(AnyStack(StubStrategy()), settings)
     for stack in (STACK, 1000, STACK):
-        decision = strategy.decide(play(*TO_TURN, stack=stack).view())
-        fresh = SearchStrategy(AnyStack(StubStrategy()), QUICK)
-        assert decision == fresh.decide(play(*TO_TURN, stack=stack).view())
+        decision = strategy.decide(play(*start, stack=stack).view())
+        fresh = SearchStrategy(AnyStack(StubStrategy()), settings)
+        assert decision == fresh.decide(play(*start, stack=stack).view())
         assert decision.actions[-1] == raise_to(stack - 300)
 
 
@@ -250,16 +364,17 @@ def test_with_full_stacks_the_order_of_the_wrappers_does_not_matter():
     assert SearchStrategy(AnyStack(StubStrategy()), QUICK).decide(view) == inside
 
 
+@pytest.mark.parametrize("settings", [QUICK, FROM_FLOP], ids=["turn", "flop"])
 @pytest.mark.parametrize("stack", [120, 350, 1000, 2700, 9900])
-def test_whole_hands_with_any_stack(stack):
-    strategy = SearchStrategy(AnyStack(StubStrategy()), QUICK)
+def test_whole_hands_with_any_stack(stack, settings):
+    strategy = SearchStrategy(AnyStack(StubStrategy()), settings)
     rng = Random(stack)
     for number in range(6):
         hand = Hand.deal(rng, number % 2, stack)
         while not hand.finished:
             view = hand.view()
             decision = strategy.decide(view)
-            if view.street in ("turn", "river"):
+            if view.street in (settings.first_street, "turn", "river"):
                 assert decision.source == "solved"
             likely = [a for a in decision.actions if a.kind != "fold"]
             if view.can_raise and rng.random() < 0.3:  # sizes that were not considered
@@ -272,6 +387,13 @@ def test_without_the_c_part_it_says_so_before_playing(monkeypatch):
     monkeypatch.setattr("pokerbot.solver._library", None)
     with pytest.raises(RuntimeError, match="pip install"):
         SearchStrategy(StubStrategy(), QUICK)
+
+
+def test_without_the_flops_c_part_only_solving_from_the_flop_is_refused(monkeypatch):
+    monkeypatch.setattr("pokerbot.flop._library", None)
+    SearchStrategy(StubStrategy(), QUICK)
+    with pytest.raises(RuntimeError, match="pip install"):
+        SearchStrategy(StubStrategy(), FROM_FLOP)
 
 
 # Whole hands.

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pokerbot import download
 from pokerbot.depths import DepthStrategy, has_sizes
-from pokerbot.search import SearchStrategy
+from pokerbot.search import SearchStrategy, Settings
 from pokerbot.stacks import AnyStack
 from pokerbot.strategy import GAPS, GtoStrategy
 from pokerbot.table import BIG_BLIND, STACK
@@ -27,8 +27,10 @@ def add_strategy_options(parser: argparse.ArgumentParser, solve: bool = True) ->
     choice.add_argument("--gaps", choices=GAPS,
                         help="the same, and what to do in situations it does not cover")
     if solve:
-        parser.add_argument("--solve", action="store_true",
-                            help="work out the turn and river while playing (seconds per hand)")
+        parser.add_argument("--solve", nargs="?", const="turn", choices=("flop", "turn"),
+                            metavar="FROM",
+                            help="work out the turn and river while playing (seconds per hand), "
+                                 "or with `--solve flop` the flop as well (slower)")
 
 
 def trained_folder(args) -> Path | None:
@@ -52,19 +54,24 @@ def make_strategy(args) -> AnyStack | DepthStrategy | SearchStrategy:
                              "each. Pack it into a folder of sizes first: "
                              f"python -m pokerbot.depths SIZES --add {shlex.quote(str(folder))}")
         strategy = AnyStack(trained)
-    return SearchStrategy(strategy) if getattr(args, "solve", False) else strategy
+    first = getattr(args, "solve", None)
+    if first == "flop":
+        return SearchStrategy(strategy, Settings(first_street=first))
+    return SearchStrategy(strategy) if first else strategy
 
 
 def strategy_label(args, solve: bool = True) -> str:
     """A name for the chosen strategy in file names, with or without the solving on top."""
     label = args.gaps or f"trained-{trained_folder(args).resolve().name}"
-    return f"{label}-solve" if solve and getattr(args, "solve", False) else label
+    first = getattr(args, "solve", None) if solve else None
+    return label + {None: "", "turn": "-solve", "flop": "-solve-flop"}[first]
 
 
 def strategy_details(args) -> dict:
     """The same choice, to be kept with a result."""
     chosen = {"gaps": args.gaps} if args.gaps else {"trained": str(trained_folder(args))}
-    return {**chosen, "solve": getattr(args, "solve", False)}
+    first = getattr(args, "solve", None)
+    return {**chosen, "solve": first is not None, "solve_from": first}
 
 
 def check_folder(folder: Path) -> None:

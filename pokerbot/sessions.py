@@ -273,8 +273,10 @@ def load(path: Path) -> dict:
 def load_together(paths) -> dict:
     """Saved results of different players on the same cards, as if they had been one run."""
     alike = ("strategy_sha256", "seed", "hands", "learn_first", "opponents_from", "solve",
-             "gaps")
+             "solve_from", "gaps")
     details = [json.loads(path.read_text()) for path in paths]
+    for detail in details:  # older files only say whether hands were solved, always from the turn
+        detail.setdefault("solve_from", "turn" if detail.get("solve") else None)
     commits = {detail["commit"] for detail in details}
     if len(commits) > 1:
         print(f"Warning: these results come from different code: {', '.join(map(str, commits))}",
