@@ -11,7 +11,7 @@ To compare two versions of the bot, save each with `--save`, using the same seed
 are like the practice kinds, so this says more about whom the bot will mostly meet.
 
 `--set final` plays the kinds in `weak_final` instead. They are for one last test of a finished
-change: the bot must never be tuned on them, so they are only called final-17, final-18 and so on.
+change: the bot must never be tuned on them, so they are only called final-25, final-26 and so on.
 
 `--reachable HANDS` shows how much there is to win: what someone wins who knows every person's exact
 habits from the first hand (see `attack`). That is not perfect play, so even more may be possible.
