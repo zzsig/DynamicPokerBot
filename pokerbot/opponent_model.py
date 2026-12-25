@@ -26,9 +26,10 @@ import numpy as np
 
 from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
 from pokerbot.cards import COMBOS
-from pokerbot.player_types import LEAKS, SAMPLES, SPOTS, STEPS, TYPES, player_types, size_step, spot_of
+from pokerbot.player_types import (LEAKS, SAMPLES, SPOTS, STEPS, kind_of, player_types, size_bin,
+                                   spot_of)
 from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price
-from pokerbot.table import STACK, BoardDealt
+from pokerbot.table import STACK, Action, BoardDealt
 
 GROUPS = ("free", "facing a bet")
 # The candidate shares of raises, and of calls, made without regard to the cards.
@@ -104,7 +105,7 @@ class HandReader:
             if isinstance(event, BoardDealt):
                 self._remove(event.cards)
             elif event.seat != self.hand[1]:
-                self._opponent_acted(KIND[event.action.kind])
+                self._opponent_acted(event.action)
             self._state.apply(event)
         self.history = tuple(history)
         return self
@@ -120,7 +121,8 @@ class HandReader:
             joint = np.where(HOLDS[card], 0, joint)
         self._keep(joint, self._total(joint))
 
-    def _opponent_acted(self, action: int) -> None:
+    def _opponent_acted(self, act: Action) -> None:
+        action = KIND[act.kind]
         joint = self._joint * self._chances(action)
         chance = self._total(joint)
         if chance <= 0:
@@ -419,7 +421,7 @@ def _rounded_price(state: PublicState, seat: int) -> float:
 
 
 class TypeModel(Beliefs):
-    """Which of `player_types.TYPES` the opponent is and, within each type, which habits they have.
+    """Which type of `player_types` the opponent is and, within each type, which habits they have.
 
     What a type expects in one spot follows from its habits there, weighed by how well they explain what
     was seen. How well its expectations come true decides how likely the type is. So a few hands in some
@@ -430,11 +432,11 @@ class TypeModel(Beliefs):
         self.settings = settings
         self.types = player_types(prior)
         near = settings.near_baseline
-        common = np.array(list(TYPES.values()))
+        common = self.types.common
         self._start = np.log([*(1 - near) * common / common.sum(), near])
         self._logs = self._start.copy()  # log weights of the types, the baseline's last
         # Log weights of the habits in each spot, one row for each type.
-        self._habits = {spot: np.zeros((len(TYPES), SAMPLES)) for spot in SPOTS}
+        self._habits = {spot: np.zeros((len(common), SAMPLES)) for spot in SPOTS}
         self._leaks = {spot: np.zeros(LEAKS) for spot in SPOTS}
         self.seen = 0.0
         self._cache = {}
@@ -464,8 +466,7 @@ class TypeModel(Beliefs):
 
         `weights` says how likely each type (row) is to hold each hand.
         """
-        situation = state.situation(seat)
-        rules, near = self._expected(situation, price(state, seat))
+        rules, near = self._expected(state, seat)
         result = np.empty((len(rules) + 1, len(COMBOS), 3))
         result[:-1] = rules[:, _steps(table.strength)]
         baseline = self.types.prior
@@ -475,27 +476,28 @@ class TypeModel(Beliefs):
     def by_strength(self, state: PublicState, seat: int, strength: np.ndarray) -> np.ndarray:
         """The three chances, along a new last axis, for hands of any strengths.
 
-        This is for an opponent who is of one of `TYPES`. If they are close to the baseline instead,
+        This is for an opponent who is of one of the types. If they are close to the baseline instead,
         they act at `near_rates`. The last of `shares` is the chance of that.
         """
-        rules = self._expected(state.situation(seat), price(state, seat))[0]
+        rules = self._expected(state, seat)[0]
         # Not taken from `shares`, which can all be 0 for the weak types after a long session.
         return np.einsum("t,txa->xa", _softmax(self._logs[:-1]), rules)[_steps(strength)]
 
-    def near_rates(self, situation: str) -> np.ndarray:
+    def near_rates(self, state: PublicState, seat: int) -> np.ndarray:
         """How often the opponent folds, plays passively and raises if close to the baseline."""
-        # These do not depend on the price.
-        return self._expected(situation, 0.0)[1]
+        return self._expected(state, seat)[1]
 
-    def _expected(self, situation, cost):
+    def _expected(self, state, seat):
         """What each type does by step of strength, and how often the baseline type acts each way."""
-        key = situation, size_step(cost)
+        kind, size = kind_of(state, seat)
+        situation, can_raise = state.situation(seat), state.can_raise(seat)
+        key = kind, size, can_raise, situation
         if key not in self._cache:
-            spot = spot_of(situation)
+            spot = spot_of(kind)
             habits = np.array([_softmax(row) for row in self._habits[spot]])
             self._cache[key] = (
-                np.einsum("th,athx->txa", habits, self.types.rules(situation, cost)),
-                _softmax(self._leaks[spot]) @ self.types.near_rates(situation))
+                np.einsum("th,athx->txa", habits, self.types.rules(kind, size, can_raise)),
+                _softmax(self._leaks[spot]) @ self.types.near_rates(kind, situation))
         return self._cache[key]
 
     def chances(self, state, seat, weights, table):
@@ -506,18 +508,19 @@ class TypeModel(Beliefs):
         reader = self.read(record.history, record.button, record.seat, record.hole, record.stack)
         self._logs = self._logs + np.log(reader.explained(record.shown))
         self._logs -= self._logs.max()
+        seat, types = 1 - record.seat, len(self.types.common)
         for (state, _, action, _), weights in zip(reader.decisions, reader.by_type):
-            situation = state.situation(1 - record.seat)
-            spot, steps = spot_of(situation), _steps(board_table(state.board).strength)
+            kind, size = kind_of(state, seat)
+            spot, steps = spot_of(kind), _steps(board_table(state.board).strength)
             if record.shown is not None:  # now the hand is known, not just its likely range
-                strengths = np.zeros((len(TYPES), STEPS))
+                strengths = np.zeros((types, STEPS))
                 strengths[:, steps[combo_index(record.shown)]] = 1
             else:
                 strengths = np.array([np.bincount(steps, weights=row, minlength=STEPS)
                                       for row in weights[:-1]])
-            rules = self.types.rules(situation, price(state, 1 - record.seat))[action]
+            rules = self.types.rules(kind, size, state.can_raise(seat))[action]
             self._habits[spot] += np.log(np.einsum("thx,tx->th", rules, strengths))
-            self._leaks[spot] += np.log(self.types.near_rates(situation)[:, action])
+            self._leaks[spot] += np.log(self.types.near_rates(kind, state.situation(seat))[:, action])
         self.seen += len(reader.decisions)
         self._cache = {}
 
@@ -561,6 +564,18 @@ class TypeReader(HandReader):
         super()._opponent_acted(action)
         if len(self.decisions) > count:
             self.by_type.append(before)
+            if action.kind == "raise" and self._state.street != "preflop":
+                self._saw_size(action.raise_to)
+
+    def _saw_size(self, raise_to: int) -> None:
+        """Take in what the size of a bet or raise says about the hand and the type.
+
+        This is not part of the chance in `decisions`, as the other models don't foresee sizes.
+        """
+        state, seat = self._state, 1 - self.hand[1]
+        sizes = self.beliefs.types.bet_sizes(*kind_of(state, seat))[:, :, size_bin(state, seat, raise_to)]
+        joint = self._joint * sizes[:, _steps(board_table(state.board).strength)]
+        self._keep(joint, self._total(joint))
 
     def _chances(self, action):
         return self.beliefs.by_type(self._state, 1 - self.hand[1], self._rows(),

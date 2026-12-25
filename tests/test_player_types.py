@@ -7,182 +7,195 @@ import pytest
 from pokerbot.match import play_hand
 from pokerbot.opponents import OPPONENTS
 from pokerbot.player_types import (
-    BET, BET_AGAIN, BLIND, FOLDS, FREE, HELD, KEEPS_ON, LEADS, LIMPED, MOST_BLUFFS, NEAR_BASELINE,
-    RAISED, RAISES, RERAISED, SAMPLES, SIZES, SPOTS, STABS, STEPS, TYPES, PlayerTypes, player_types,
-    size_step, spot_of)
-from pokerbot.public import FOLD_, PASSIVE_, RAISE_, price, walk
-from pokerbot.table import Hand, PlayerActed
+    BET, BET_AGAIN, BLIND, INTO, KEEPS_ON, LEADS, LIMPED, NEAR_BASELINE, ODD_TIMES, RAISED, RERAISED,
+    SAMPLES, SPOTS, SPREAD, STABS, STEPS, PlayerTypes, kind_of, player_types, size_bin, spot_of)
+from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
+from pokerbot.table import CALL, CHECK, Action, Hand, PlayerActed
 from test_opponent_model import make_prior
 
 
-def situations_in_play(hands=300):
-    """Every (situation, price) that random players get into."""
-    met, players = set(), (OPPONENTS["random"](), OPPONENTS["maniac"]())
+@pytest.fixture(scope="module")
+def types():
+    return PlayerTypes(make_prior())
+
+
+def bet(amount):
+    return Action("raise", amount)
+
+
+@pytest.mark.parametrize("actions, kind, size", [
+    ([], "pre blind", 0), ([CALL], "pre limped", 0), ([bet(300)], "pre raised", 0),
+    ([CALL, bet(500)], "pre limp-raised", 1), ([bet(300), bet(900)], "pre reraised", 0),
+    ([bet(300), CALL], "flop free other first", 0),
+    ([bet(300), CALL, CHECK], "flop free self second", 0),
+    ([CALL, CHECK], "flop free nobody first", 0), ([CALL, CHECK, CHECK], "flop free nobody second", 0),
+    ([CALL, bet(300), CALL], "flop free self first", 0),
+    ([CALL, bet(300), CALL, CHECK], "flop free other second", 0),
+    ([bet(300), CALL, bet(300)], "flop bet by other", -1),
+    ([bet(300), CALL, CHECK, bet(600)], "flop bet by leader", 0),
+    ([bet(300), CALL, CHECK, bet(300), bet(1200)], "raised", -0.5),
+    ([bet(300), CALL, CHECK, CHECK], "turn free other first quiet", 0),
+    ([bet(300), CALL, CHECK, bet(300), CALL], "turn free other first", 0),
+    ([CALL, CHECK, CHECK, CHECK], "turn free nobody first", 0),
+    ([bet(300), CALL, CHECK, bet(300), CALL, CHECK, CHECK, CHECK], "river free self second quiet", 0)])
+def test_the_kind_of_a_decision(actions, kind, size):
+    hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
+    for action in actions:
+        hand.act(action)
+    state = PublicState(1)
+    for event in hand.history:
+        state.apply(event)
+    name, step = kind_of(state, hand.view().seat)
+    assert name == kind and step == pytest.approx(size, abs=0.13)
+
+
+@pytest.mark.parametrize("kind, spot", [
+    ("pre blind", BLIND), ("pre limped", LIMPED), ("pre raised", RAISED), ("pre limp-raised", RAISED),
+    ("pre reraised", RERAISED), ("flop free self first", LEADS), ("turn free self second", KEEPS_ON),
+    ("river free self first quiet", KEEPS_ON), ("flop free other first", INTO),
+    ("river free other first", INTO), ("turn free other first quiet", STABS),
+    ("flop free other second", STABS), ("flop free nobody first", STABS), ("river bet by other", BET),
+    ("raised", BET_AGAIN)])
+def test_every_kind_belongs_to_a_spot(kind, spot):
+    assert spot_of(kind) == spot
+
+
+def decisions_in_play(hands=400):
+    """The state before every decision that random players make."""
+    players = (OPPONENTS["random"](), OPPONENTS["maniac"](), OPPONENTS["always-calls"]())
     for number in range(hands):
         rng = Random(number)
         hand = Hand.deal(rng, number % 2)
-        play_hand(hand, players, (rng, rng))
-        met |= {(state.situation(event.seat), round(price(state, event.seat), 1))
-                for state, event in walk(hand.history, hand.button)
-                if isinstance(event, PlayerActed)}
-    return met
+        play_hand(hand, rng.sample(players, 2), (rng, rng))
+        for state, event in walk(hand.history, hand.button):
+            if isinstance(event, PlayerActed):
+                yield state, event
 
 
-@pytest.mark.parametrize("situation, spot", [
-    ("preflop blind", BLIND), ("preflop free", LIMPED), ("preflop bet medium", RAISED),
-    ("preflop limped, bet large", RAISED), ("preflop raised all-in", RERAISED),
-    ("flop free after raising", LEADS), ("turn free after raising", KEEPS_ON),
-    ("river free after raising", KEEPS_ON), ("flop free after calling", STABS),
-    ("river free after no raise", STABS), ("flop bet small", BET), ("river bet all-in", BET),
-    ("turn raised large", BET_AGAIN)])
-def test_every_situation_belongs_to_a_spot(situation, spot):
-    assert spot_of(situation) == spot
-
-
-def test_every_type_has_sensible_habits_in_every_spot():
-    assert sum(TYPES.values()) == pytest.approx(100, abs=2) and NEAR_BASELINE not in TYPES
-    assert {spot for spot, _ in RAISES} == set(HELD) == set(MOST_BLUFFS) == set(SPOTS)
-    assert {spot for spot, _ in FOLDS} == {*SIZES, BLIND} == set(SPOTS) - set(FREE)
-    for spread, *percent in (*RAISES.values(), *FOLDS.values()):
-        assert 0.2 < spread < 1.5 and len(percent) == len(TYPES)
-        assert all(0 <= value <= 100 for value in percent)
-
-
-def test_all_types_only_do_what_is_legal():
-    types, met = PlayerTypes(make_prior()), situations_in_play()
-    assert {spot_of(situation) for situation, _ in met} == set(SPOTS)
-    for situation, cost in met:
-        rules = types.rules(situation, cost)
-        assert rules.shape == (3, len(TYPES), SAMPLES, STEPS)
+def test_all_types_only_do_what_is_legal(types):
+    met = {}
+    for state, event in decisions_in_play():
+        kind, size = kind_of(state, event.seat)
+        met[kind, size, state.can_raise(event.seat)] = state.situation(event.seat)
+    assert {kind for kind, *_ in met} == set(types._first)  # so every kind is played here
+    for (kind, size, can_raise), situation in met.items():
+        rules = types.rules(kind, size, can_raise)
+        assert rules.shape == (3, len(types.common), SAMPLES, STEPS)
         assert rules.min() >= 0 and rules.sum(axis=0) == pytest.approx(1, abs=1e-5)
-        near = types.near_rates(situation)
+        near = types.near_rates(kind, situation)
         assert near.min() >= 0 and near.sum(axis=1) == pytest.approx(1)
-        legal = {FOLD_: " free" not in situation, PASSIVE_: True, RAISE_: "all-in" not in situation}
+        legal = {FOLD_: " free" not in situation, PASSIVE_: True, RAISE_: can_raise}
         for action, allowed in legal.items():
             assert ((rules[action] > 0) == allowed).all()
             assert ((near[:, action] > 0) == allowed).all()
 
 
-def average(situation, size=None):
-    """How often each type folds and raises with the hands that people hold there.
-
-    `size` is what a call costs as a share of the pot before it, by default the usual share there.
-    """
-    spot = spot_of(situation)
-    if size is None:
-        size = 2 ** SIZES[spot][0] if spot in SIZES else 0
-    held = np.diff(np.linspace(0, 1, STEPS + 1) ** HELD[spot])
-    rules = PlayerTypes(make_prior()).rules(situation, size / (1 + 2 * size)).mean(axis=2) @ held
-    return ({name: float(value) for name, value in zip(TYPES, rules[action])}
-            for action in (FOLD_, RAISE_))
+def average(types, kind, size=0.0, part=slice(None)):
+    """How often the average person folds and raises there, with all hands or with a part of them."""
+    rules = np.einsum("t,atxs->as", types.common, types.rules(kind, size)) / SAMPLES
+    return rules[FOLD_, part].mean(), rules[RAISE_, part].mean()
 
 
-@pytest.mark.parametrize("situation", [
-    "preflop free", "preflop bet medium", "preflop raised medium", "flop free after raising",
-    "turn free after raising", "river free after calling", "flop bet medium", "turn bet medium",
-    "river bet medium", "flop raised medium"])
-def test_types_act_as_often_as_real_people(situation):
-    spot, street = spot_of(situation), situation.split()[0]
-    folds, raises = average(situation)
-    _, *counted = RAISES[spot, street]
-    assert list(raises.values()) == pytest.approx([value / 100 for value in counted], abs=0.07)
-    if spot not in FREE:
-        _, *counted = FOLDS[spot, street]
-        assert list(folds.values()) == pytest.approx([value / 100 for value in counted], abs=0.07)
+@pytest.mark.parametrize("kind, counted", [
+    # In %, from showing.json and population.json: real people of 2009.
+    ("flop free self first", 67), ("flop free self second", 62), ("flop free other first", 12),
+    ("flop free other second", 33), ("flop free nobody first", 20), ("flop free nobody second", 40),
+    ("turn free self first", 58), ("turn free other first", 8), ("turn free other first quiet", 41),
+    ("turn free self second quiet", 36), ("river free self second", 56), ("river free other first", 15),
+    ("river free nobody second", 31)])
+def test_types_bet_as_often_as_real_people(types, kind, counted):
+    # They hold better or worse hands than any two cards there, so this is only roughly the same.
+    assert 100 * average(types, kind)[1] == pytest.approx(counted, abs=12)
 
 
-def test_types_open_as_often_as_real_people():
-    folds, raises = average("preflop blind")
-    for i, name in enumerate(TYPES, 1):
-        up, rest = RAISES[BLIND, "preflop"][i] / 100, FOLDS[BLIND, "preflop"][i] / 100
-        assert raises[name] == pytest.approx(up, abs=0.1) or name == "raises nearly every hand"
-        assert folds[name] == pytest.approx((1 - up) * rest, abs=0.12)
-    assert raises["raises nearly every hand"] == max(raises.values())
+def test_a_check_to_whoever_raised_says_little_about_the_hand(types):
+    best, worst = slice(int(0.9 * STEPS), None), slice(0, STEPS // 2)
+    for street in ("flop", "turn"):
+        assert average(types, f"{street} free other first", 0, best)[1] < 0.3
+    for kind in ("turn free self second", "turn free other first quiet", "river free nobody first"):
+        assert average(types, kind, 0, best)[1] > average(types, kind, 0, worst)[1] + 0.2
 
 
-@pytest.mark.parametrize("situation, counted", [
-    # Folds and raises in %, by the price of a call as a share of the pot, of 1,064,120 real hands.
-    ("flop bet medium", {0.26: (32, 20), 0.5: (46, 14), 1.0: (57, 9), 1.62: (72, 6), 5.76: (80, 4)}),
-    ("turn bet medium", {0.26: (20, 18), 0.5: (45, 9), 0.99: (58, 7), 1.63: (73, 3), 4.96: (76, 2)}),
-    ("river bet medium", {0.26: (34, 14), 0.49: (52, 9), 0.99: (66, 6), 1.66: (79, 3), 6.3: (83, 1)}),
-    ("flop raised medium", {0.28: (30, 16), 0.48: (40, 13), 0.99: (55, 10), 5.16: (58, 1)}),
-    ("preflop bet medium", {0.5: (40, 18), 1.0: (49, 15), 1.5: (58, 9), 3.55: (72, 6)}),
-    ("preflop limped, bet medium", {1.0: (24, 5), 1.5: (38, 5), 2.1: (49, 4)}),
-    ("preflop raised medium", {1.0: (45, 7), 1.45: (50, 8), 15.7: (82, 3)})])
-def test_types_react_to_sizes_as_real_people_do(situation, counted):
-    share = np.array(list(TYPES.values())) / sum(TYPES.values())
-    for size, (folds, raises) in counted.items():
-        ours = [100 * share @ list(rates.values()) for rates in average(situation, size)]
-        assert ours[0] == pytest.approx(folds, abs=11) and ours[1] == pytest.approx(raises, abs=5), size
+def test_types_react_to_the_size_of_a_bet(types):
+    for kind in ("flop bet by leader", "turn bet by leader", "river bet by leader", "pre raised"):
+        small, pot, large = (average(types, kind, size) for size in (-1.5, 0, 1.5))
+        assert small[0] < pot[0] < large[0] and large[1] < small[1], kind
+        assert average(types, kind, 0.25)[0] == pytest.approx(pot[0], abs=0.1)
 
 
-def test_the_names_fit_how_the_types_play():
-    (first_folds, _), (folds, raises), (_, opens), (_, leads) = (
-        average(situation) for situation in (
-            "preflop bet medium", "flop bet medium", "preflop blind", "turn free after calling"))
-    assert first_folds["calls too much"] == min(first_folds.values())
-    assert folds["folds too much"] == max(folds.values())
-    assert folds["raises often and rarely folds"] < np.mean(list(folds.values()))
-    assert raises["checks and calls, but rarely raises"] < np.mean(list(raises.values()))
-    assert opens["calls nearly everything before the flop"] == min(opens.values())
-    assert leads["only calls at first, then bets"] == max(leads.values())
+def test_great_hands_bet_larger_than_middling_ones(types):
+    for kind in ("river free self first", "river free self second", "turn free other first quiet"):
+        large = np.einsum("t,tsa->s", types.common, types.bet_sizes(kind, 0.0)[:-1, :, 2:])
+        assert large[-2:].mean() > large[STEPS // 2:int(0.8 * STEPS)].mean() + 0.1
 
 
-@pytest.mark.parametrize("situation, action, table", [
-    ("flop bet medium", FOLD_, FOLDS), ("turn bet medium", FOLD_, FOLDS),
-    ("flop free after calling", RAISE_, RAISES), ("preflop bet medium", RAISE_, RAISES)])
-def test_people_of_a_type_differ_as_much_as_counted(situation, action, table):
-    spot, street = spot_of(situation), situation.split()[0]
-    size = 2 ** SIZES[spot][0] if spot in SIZES else 0
-    held = np.diff(np.linspace(0, 1, STEPS + 1) ** HELD[spot])
-    rates = PlayerTypes(make_prior()).rules(situation, size / (1 + 2 * size))[action] @ held
-    odds = np.sort(np.log(rates / (1 - rates)), axis=1)
-    spread = table[spot, street][0]
-    # The middle two thirds lie within one standard deviation, and a few lie far outside.
-    middle = (odds[:, SAMPLES * 5 // 6] - odds[:, SAMPLES // 6]) / 2
-    assert middle == pytest.approx(np.full(len(TYPES), spread), rel=0.5)
-    assert ((odds[:, -1] - odds[:, 0]) / 2 > 2.7 * spread).mean() > 0.5
+def test_the_player_near_the_baseline_bets_the_sizes_of_the_average_person(types):
+    sizes = types.bet_sizes("river bet by leader", 0.5)
+    assert sizes.shape == (len(types.common) + 1, STEPS, 4) and sizes.min() > 0.01
+    assert sizes.sum(axis=2) == pytest.approx(1)
+    assert (sizes[-1] <= sizes[:-1].max(axis=0) + 1e-9).all()
+    assert (sizes[-1] >= sizes[:-1].min(axis=0) - 1e-9).all()
 
 
-def test_people_do_not_keep_to_a_sharp_limit():
-    """They sometimes only call with a great hand, and near a limit they go either way."""
-    folds, _, raises = PlayerTypes(make_prior()).rules("turn bet medium", 0.27)
-    assert 0.6 < raises[:, :, -1].mean() < 0.9
-    steps = np.abs(np.diff(folds, axis=2)).max(axis=2)
-    assert steps.max() < 0.5
+@pytest.mark.parametrize("share, expected", [(0.3, 0), (0.5, 1), (1.0, 2), (1.2, 3), (4, 3)])
+def test_sizes_of_bets_and_raises(share, expected):
+    state = PublicState(1)
+    state.street, state.bets, state.paid = "flop", [0, 0], [500, 500]
+    assert size_bin(state, 0, round(share * 1000)) == expected
+    state = state.after_raise(0, 500)  # calling makes the pot 2000
+    assert size_bin(state, 1, 500 + round(share * 2000)) == expected
 
 
-def test_a_higher_price_never_makes_a_type_fold_less():
-    types = PlayerTypes(make_prior())
-    cheap, dear = (types.rules("river bet medium", cost)[FOLD_] for cost in (0.15, 0.4))
-    assert (dear >= cheap - 0.02).all() and dear.mean() > cheap.mean() + 0.2
+def test_the_names_fit_how_the_types_play(types):
+    def every(kind, action, size=0.0):
+        rates = types.rules(kind, size)[action].mean(axis=(1, 2))
+        return dict(zip(types.names, rates.tolist()))
+
+    first = every("pre blind", FOLD_)
+    assert first["folds too much before the flop"] == max(first.values())
+    raises = every("pre blind", RAISE_)
+    assert raises["raises often, but folds to raises"] == max(raises.values())
+    assert every("pre reraised", FOLD_)["raises often, but folds to raises"] == max(
+        every("pre reraised", FOLD_).values())
+    assert raises["calls nearly everything before the flop"] == min(raises.values())
+    calls = every("pre raised", FOLD_)
+    assert calls["calls too many raises before the flop"] == min(calls.values())
+    kind = "turn free other first quiet"
+    large = types.bet_sizes(kind, 0.0)[:-1, STEPS // 2:, 2:].sum(axis=2).mean(axis=1)
+    large = dict(zip(types.names, large.tolist()))
+    assert min(large, key=large.get) == "bets often, but small"
+    assert max(large, key=large.get) == "raises often and always bets large"
+    assert every(kind, RAISE_)["bets often, but small"] > np.mean(list(every(kind, RAISE_).values()))
+    poor = np.mean([types.rules(name, 0.0)[RAISE_][:, :, :STEPS // 3].mean(axis=(1, 2)) for name in (
+        "flop free self second", "turn free self second", "turn free self second quiet")], axis=0)
+    assert types.names[poor.argmin()] == "bets good hands, but rarely bluffs"
 
 
-def test_sizes_are_on_a_scale_of_doublings():
-    pot, twice, half = (size_step(size / (1 + 2 * size)) for size in (1, 2, 0.5))
-    assert (half, pot, twice) == (-1, 0, 1)
-    assert size_step(0) == 0 and size_step(0.5) == 2.5 and size_step(0.001) == -3
+def test_people_of_a_type_differ(types):
+    odds = types._habits[STABS]
+    for habit, spread in SPREAD.items():
+        middle = np.sort(np.abs(odds[habit]), axis=1)[:, int(0.6 * SAMPLES)]
+        assert middle == pytest.approx(np.full(len(types.common), spread), rel=0.35)
+        assert np.abs(odds[habit]).max() > (ODD_TIMES - 1) * spread
+    # An honest player bets good hands more and poor ones less than others of the type.
+    bets = types.rules("turn free other first quiet", 0.0)[RAISE_][0]
+    tilt = (bets[:, -4:].mean(axis=1) - bets[:, :10].mean(axis=1))
+    assert np.corrcoef(tilt, odds["honest"][0])[0, 1] > 0.6
 
 
-def test_people_sometimes_fold_great_hands_and_call_with_nothing():
-    types = PlayerTypes(make_prior())
-    folds, _, raises = types.rules("flop bet medium", 0.27)
-    folds = (folds / (1 - raises)).mean(axis=1)  # among the hands that do not raise
-    assert ((0.02 < folds[:, -1]) & (folds[:, -1] < 0.1)).all()
-    assert ((0.8 < folds[:, 0]) & (folds[:, 0] < 0.97)).all()
-
-
-def test_half_of_the_players_near_the_baseline_have_no_leak():
-    prior = make_prior()
-    for situation in ("preflop blind", "flop bet medium"):
-        rates = PlayerTypes(prior).near_rates(situation)
-        same = np.isclose(rates, prior.rates(situation)).all(axis=1)
+def test_half_of_the_players_near_the_baseline_have_no_leak(types):
+    for kind, situation in (("pre blind", "preflop blind"), ("flop bet by leader", "flop bet medium")):
+        usual, rates = types.prior.rates(situation), types.near_rates(kind, situation)
+        same = np.isclose(rates, usual).all(axis=1)
         assert same.mean() == 0.5
-        assert rates[~same, FOLD_].min() < prior.rates(situation)[FOLD_] < rates[:, FOLD_].max()
+        assert rates[~same, FOLD_].min() < usual[FOLD_] < rates[:, FOLD_].max()
 
 
 def test_types_are_shared_and_always_the_same():
     prior = make_prior()
     types = player_types(prior)
     assert player_types(prior) is types and copy.deepcopy(types) is types
-    assert (PlayerTypes(prior).rules("flop bet small", 0.2) == types.rules("flop bet small", 0.2)).all()
+    kind = "flop bet by leader", 0.25
+    assert (PlayerTypes(prior).rules(*kind) == types.rules(*kind)).all()
+    assert types.common.sum() == pytest.approx(1) and set(types._habits) == set(SPOTS)
+    assert types.names[-1] == NEAR_BASELINE and len(set(types.names)) == len(types.common) + 1

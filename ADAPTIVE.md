@@ -24,7 +24,7 @@ below are for that one unless they say otherwise. Add `--published` to repeat th
 | `pokerbot/public.py` | Follows the public betting and names the kind of decision a player faces. |
 | `pokerbot/boards.py` | Strengths and showdown results for every possible hand on a board. |
 | `pokerbot/calibrate.py` | Measures the baseline's own habits, where every opponent model starts. |
-| `pokerbot/player_types.py` | Describes the common types of real player. |
+| `pokerbot/player_types.py` | Describes the common types of real player, from the numbers in `people.npz`. |
 | `pokerbot/opponent_model.py` | Learns how one opponent plays, and which type they are. |
 | `pokerbot/adaptive.py` | Turns the model into a shift away from the baseline. |
 | `pokerbot/practice.py` | Opponents with a planted leak, and ones that change style. |
@@ -34,8 +34,8 @@ below are for that one unless they say otherwise. Add `--published` to repeat th
 **Learning.** After each hand the bot learns from the public betting, its own cards, and cards shown
 at a showdown. It never sees folded cards. Three models learn side by side:
 
-- **Types** compares the opponent with eight types that are common among real people, such as "calls too
-  much" or "folds too much", and with a player close to the baseline. See "Recognizing types" below.
+- **Types** compares the opponent with eight types that are common among real people, such as "raises
+  often, but folds to raises", and with a player close to the baseline. See "Recognizing types" below.
 - **Habits** starts from the baseline's habits and corrects how often the opponent folds, calls and raises.
 - **Strength** looks for the hand strengths at which the opponent folds and raises.
 
@@ -46,22 +46,26 @@ of bad predictions wipes most of it.
 
 **Recognizing types.** Before the first hand the bot takes the opponent to be close to the baseline with a
 chance of 25%, and otherwise of each of the eight types as often as real people are. After every hand each
-type's chance grows or shrinks by how well the type explains everything the opponent did in it, and the
-cards if they were shown. Three things follow:
+type's chance grows or shrinks by how well the type explains everything the opponent did in it, the sizes of
+their bets included, and the cards if they were shown. Four things follow:
 
 - **An unknown weak player is expected to play as people usually do,** and not as the baseline does. That is
   worth the most in the first hands. For example, people reraise before the flop about half as often.
-- **A type speaks for spots not seen yet.** Someone who folds often to a first raise also folds more often
-  to a second one. So the bot can use its read in every spot from the first hands on.
-- **The type is only the start.** Each type stands for 120 different sets of habits in each of nine kinds
+- **A type speaks for spots not seen yet.** Someone who keeps limping in also calls more raises. So the bot
+  can use its read in every spot from the first hands on.
+- **The type is only the start.** Each type stands for 120 different sets of habits in each of ten kinds
   of spot, from the first action before the flop to a raise on the river. What the opponent does in a spot
-  shifts the weight between those, so the read becomes that of this one player.
+  shifts the weight between those, so the read becomes that of this one player. One of these habits is how
+  much more often they bet good hands than poor ones, which the bot learns from the cards they show.
+- **Checks, bets and their sizes are read as people mean them.** For example, people nearly always check to
+  whoever raised last, so that check says little about their hand. After the flop, great hands
+  bet larger on average than middling ones.
 
-The types and how often people of each type fold and raise are in `player_types.py`. They come from
-counts of 3,228 real people, who played 706,051 two-player hands for small money in 2009, in Juho Kim's
-[Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.24632964) (CC BY 4.0). They are the eight
-groups that explain those counts best. How people react to the size of a bet comes from 1,064,120 hands
-in the same data. The groups overlap, so after 25 hands the right type often has a chance of only 30% to 50%.
+Each type is a table of how often its people fold, check or call, and bet or raise in each of four sizes,
+for 38 kinds of decision and every strength of hand. The tables were fitted to 330,328 hands of 3,843 real
+people, who played for small money in 2009, in Juho Kim's
+[Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.24632964) (CC BY 4.0). See "Tables of what
+people do with each hand" below.
 
 The bot trusts this read as far as it doubts that the opponent is close to the baseline. Before the first
 hand it does not use it at all, so it opens with the baseline.
