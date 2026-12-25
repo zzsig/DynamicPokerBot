@@ -223,9 +223,9 @@ does it by default. `pokerbot/flop.py` describes the method.
   at random otherwise. The stored strategy's mistakes before the flop stay, and an opponent who starts with very
   different hands can gain from that.
 - As on the turn, each street is solved on its own terms ("unsafe" solving).
-- It makes the bot harder to beat, but no gain is shown against weak players. Once the bot had adapted to the first,
-  exaggerated version of the weak test players, it won less with it than without
-  ([The default strategies](#the-default-strategies)). So the play page does not do it.
+- It makes the bot harder to beat, but once the bot has adapted to a weak player it wins less with it than without,
+  because the solution has no very big bets
+  ([players fitted to real hands](#the-same-with-players-fitted-to-real-hands)). So the play page does not do it.
 
 ## How good its flop play is
 
@@ -395,7 +395,8 @@ So `--solve flop` is for playing against strong opponents, and the play page kee
 Three things about this measurement. The turn and river cards came from the same deal as the hands that led to the
 flop, which makes cards that the players often hold a little too rare. The reviewer found this, and the numbers above are
 corrected for it by weighing each flop. Without that the changes are 2.1 and -36.6. The adapted bot was looked at with 40
-of its hands on each flop, which adds some luck but no bias. And the reason given above is likely, not proven.
+of its hands on each flop, which adds some luck but no bias. And the reason given above was only likely at this
+point. Measurement 7 tests it.
 
 ### The same with players fitted to real hands
 
@@ -409,3 +410,30 @@ Plan, written before the run, for the code of commit bf7f82b and the new seed 20
    players. The second is the same for the bot with bigger bets. If the 95% range of either is above zero, that way of
    solving the flop is worth suggesting for the play page. Otherwise the page stays as it is. The casual player is
    reported apart.
+
+**Results** for the bot that has adapted to the player, in big blinds per 100 hands from the flop on. "Change" is against
+solving from the turn, as the play page does:
+
+| Player | Turn | Flop | Flop, bigger bets | Change, flop | Change, bigger bets |
+| --- | --- | --- | --- | --- | --- |
+| `station` | +103.3 ± 52.2 | +43.9 ± 33.9 | +107.1 ± 57.5 | -59.4 ± 29.7 | +3.8 ± 8.9 |
+| `nit` | -15.6 ± 28.7 | -11.9 ± 26.5 | -11.3 ± 29.1 | +3.7 ± 10.2 | +4.3 ± 11.9 |
+| `maniac` | +67.7 ± 32.8 | +45.8 ± 30.3 | +77.9 ± 31.7 | -21.9 ± 21.5 | +10.2 ± 15.0 |
+| `fit-or-fold` | +43.4 ± 60.3 | +39.0 ± 34.2 | +52.8 ± 42.5 | -4.4 ± 33.9 | +9.4 ± 24.3 |
+| `one-shot` | +4.7 ± 38.0 | -6.5 ± 50.3 | +2.4 ± 53.0 | -11.2 ± 19.4 | -2.3 ± 19.3 |
+| `chaser` | +47.9 ± 45.9 | +10.6 ± 35.8 | +52.8 ± 43.3 | -37.3 ± 23.1 | +4.9 ± 10.0 |
+| `cheapskate` | +70.9 ± 41.0 | +21.0 ± 35.3 | +64.7 ± 42.6 | -49.9 ± 24.9 | -6.3 ± 13.6 |
+| `slow-player` | +67.4 ± 39.0 | +47.6 ± 27.3 | +86.3 ± 35.7 | -19.8 ± 39.3 | +18.9 ± 22.5 |
+| **Average of the eight** | +48.7 ± 14.4 | +23.7 ± 11.6 | +54.1 ± 14.2 | -25.0 ± 8.8 | +5.4 ± 5.5 |
+| `casual` | +41.6 ± 61.1 | +31.0 ± 38.4 | +43.6 ± 63.1 | -10.6 ± 48.2 | +2.0 ± 10.7 |
+
+- **Solving the flop as `--solve flop` does wins clearly less, also against these players: 25.0 ± 8.8 less.**
+- **The bigger bets win all of that back.** With them the bot wins 30.4 ± 6.6 more than without. So the missing very
+  big bets were the reason.
+- Against solving from the turn, the bot with bigger bets wins 5.4 ± 5.5 more. That is just not clear, so by the rule
+  of the plan the play page stays as it is.
+- The bot that has not adapted wins 0.3 ± 4.3 less with flop solving, which is not clear.
+
+The bigger bets were only tried in this measurement and are not in the bot. They have a chance of zero in the solution, and
+only adapting moves toward them. A time limit stopped the run after 137 flops, and the other 25 were done afterwards
+with the same code and seed. The scripts are with the project's files, in `flop-solving/weak`.
