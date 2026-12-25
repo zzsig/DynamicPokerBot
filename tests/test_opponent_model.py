@@ -609,21 +609,22 @@ def test_each_type_judges_the_size_of_a_bet_by_its_own_sizes():
     assert usual.max() > 2 * usual.min()  # so it matters whose sizes they are
 
 
-@pytest.mark.parametrize("share, first", [(0.3, 0), (0.6, 1)])
-def test_going_all_in_for_little_is_no_sign_of_a_small_bet(share, first):
+@pytest.mark.parametrize("before, raise_to, size", [
+    ([CHECK], 180, 0), ([CHECK], 360, 1), ([CHECK, Action("raise", 200), Action("raise", 600)], 1100, 0)])
+def test_going_all_in_for_little_is_no_sign_of_a_small_bet(before, raise_to, size):
     """Who has no more chips might have bet more, so only smaller bets are ruled out."""
-    model, bet, joints = TypeModel(make_prior()), round(share * 600), []
-    for stack in (300 + bet, STACK):
+    model, joints = TypeModel(make_prior()), []
+    for stack in (300 + raise_to, STACK):
         hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1, stack)
-        for action in [Action("raise", 300), CALL, CHECK, Action("raise", bet)]:
+        for action in [Action("raise", 300), CALL, *before, Action("raise", raise_to)]:
             hand.act(action)
-        before = model.read(hand.history[:-1], 1, 0, ("As", "Ah"), stack)
+        reader = model.read(hand.history[:-1], 1, 0, ("As", "Ah"), stack)
         joints.append(model.read(hand.history, 1, 0, ("As", "Ah"), stack)._joint)
-    state, steps = before._state, hand_steps(("Kc", "8d", "9h"))
+    state, steps = reader._state, hand_steps(("Kc", "8d", "9h"))
     sizes = model.types.bet_sizes(*kind_of(state, 1))[:, steps]
     # The chips behind change nothing else, so the two reads differ only by what the size says.
-    all_in, chosen = (joint * (1 / part) for joint, part in zip(
-        joints, (sizes[:, :, first:].sum(axis=2), sizes[:, :, first])))
+    all_in = joints[0] / sizes[:, :, size:].sum(axis=2)
+    chosen = joints[1] / sizes[:, :, size]
     assert all_in / all_in.sum() == pytest.approx(chosen / chosen.sum())
     assert abs(joints[0] - joints[1]).max() > 1e-5
 
