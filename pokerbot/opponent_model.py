@@ -26,8 +26,8 @@ import numpy as np
 
 from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
 from pokerbot.cards import COMBOS
-from pokerbot.player_types import (LEAKS, SAMPLES, SPOTS, STEPS, kind_of, player_types, size_bin,
-                                   spot_of)
+from pokerbot.player_types import (LEAKS, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types,
+                                   size_bin, spot_of, steps_of)
 from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price
 from pokerbot.table import STACK, Action, BoardDealt
 
@@ -468,7 +468,7 @@ class TypeModel(Beliefs):
         """
         rules, near = self._expected(state, seat)
         result = np.empty((len(rules) + 1, len(COMBOS), 3))
-        result[:-1] = rules[:, _steps(table.strength)]
+        result[:-1] = rules[:, hand_steps(state.board)]
         baseline = self.types.prior
         result[-1] = habit_chances(weights[-1], table.order, near, baseline.bluff, baseline.loose)
         return result
@@ -481,7 +481,7 @@ class TypeModel(Beliefs):
         """
         rules = self._expected(state, seat)[0]
         # Not taken from `shares`, which can all be 0 for the weak types after a long session.
-        return np.einsum("t,txa->xa", _softmax(self._logs[:-1]), rules)[_steps(strength)]
+        return np.einsum("t,txa->xa", _softmax(self._logs[:-1]), rules)[steps_of(strength)]
 
     def near_rates(self, state: PublicState, seat: int) -> np.ndarray:
         """How often the opponent folds, plays passively and raises if close to the baseline."""
@@ -511,7 +511,7 @@ class TypeModel(Beliefs):
         seat, types = 1 - record.seat, len(self.types.common)
         for (state, _, action, _), weights in zip(reader.decisions, reader.by_type):
             kind, size = kind_of(state, seat)
-            spot, steps = spot_of(kind), _steps(board_table(state.board).strength)
+            spot, steps = spot_of(kind), hand_steps(state.board)
             if record.shown is not None:  # now the hand is known, not just its likely range
                 strengths = np.zeros((types, STEPS))
                 strengths[:, steps[combo_index(record.shown)]] = 1
@@ -574,7 +574,7 @@ class TypeReader(HandReader):
         """
         state, seat = self._state, 1 - self.hand[1]
         sizes = self.beliefs.types.bet_sizes(*kind_of(state, seat))[:, :, size_bin(state, seat, raise_to)]
-        joint = self._joint * sizes[:, _steps(board_table(state.board).strength)]
+        joint = self._joint * sizes[:, hand_steps(state.board)]
         self._keep(joint, self._total(joint))
 
     def _chances(self, action):
@@ -586,10 +586,6 @@ class TypeReader(HandReader):
 
     def _total(self, joint):
         return float(self._shares @ joint.sum(axis=1))
-
-
-def _steps(strength: np.ndarray) -> np.ndarray:
-    return np.minimum((strength * STEPS).astype(int), STEPS - 1)
 
 
 class OpponentModel(Beliefs):

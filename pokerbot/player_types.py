@@ -13,6 +13,8 @@ from statistics import NormalDist
 
 import numpy as np
 
+from pokerbot.boards import board_table
+from pokerbot.cards import COMBOS, RANKS
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState
 
 FILE = Path(__file__).with_name("people.npz")
@@ -31,6 +33,9 @@ ODD_TIMES = 3
 SPREAD = {"raises": 0.5, "folds": 0.4, "honest": 0.5}
 STEPS = 40  # strengths, from 0 to 1, are rounded to this many steps
 _MIDDLE = (np.arange(STEPS) + 0.5) / STEPS
+# Before the flop people like some hands better than their strength says. Each number says how large a share
+# of all hands it puts such a hand above: two of a suit, neighbours (less with each rank between), a pair.
+SUITED, CONNECTED, PAIRED = 0.2, 0.3, 0.15
 SIZE_CUTS = (0.42, 0.7, 1.15)  # between the four sizes of bets, as a share of the pot
 RARELY = 0.004  # nobody is certain to take or avoid a legal action
 LEAKS = 60  # sets of habits in each spot for players near the baseline
@@ -79,6 +84,27 @@ def size_bin(state: PublicState, seat: int, raise_to: int) -> int:
     owed = state.to_call(seat)
     pots = (raise_to - max(state.bets)) / (sum(state.paid) + owed)
     return int(np.searchsorted(SIZE_CUTS, pots))
+
+
+def steps_of(strength: np.ndarray) -> np.ndarray:
+    return np.minimum((strength * STEPS).astype(int), STEPS - 1)
+
+
+@lru_cache(maxsize=1024)
+def hand_steps(board: tuple[str, ...]) -> np.ndarray:
+    """The step of strength of each hand, as people see it. Impossible hands have step 0."""
+    strength = board_table(board).strength
+    if board:
+        return steps_of(strength)
+    liked = np.empty(len(COMBOS))
+    for i, (first, second) in enumerate(COMBOS):
+        gap = abs(RANKS.index(first[0]) - RANKS.index(second[0]))
+        liked[i] = (strength[i] + SUITED * (first[1] == second[1])
+                    + (CONNECTED * max(5 - gap, 0) / 4 if gap else PAIRED))
+    liked = liked.round(9)
+    ordered = np.sort(liked)
+    return steps_of((np.searchsorted(ordered, liked, "left")
+                     + np.searchsorted(ordered, liked, "right")) / 2 / len(liked))
 
 
 class PlayerTypes:
