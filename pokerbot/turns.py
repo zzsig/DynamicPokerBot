@@ -53,7 +53,7 @@ from pokerbot.opponents import GtoBot
 from pokerbot.score import SETS
 from pokerbot.search import SearchStrategy, Settings, views
 from pokerbot.sessions import record_hand
-from pokerbot.table import STREETS, Hand, PlayerActed
+from pokerbot.table import BIG_BLIND, STACK, STREETS, Hand, PlayerActed
 from pokerbot.weak import KnownPerson
 
 PLAYERS = ("adapting", "solving", "adapting-solved", "small-bets", "both", "from-flop")
@@ -239,7 +239,8 @@ class Spot:
 
 
 def play_spot(strategy, prior, person, players, hands: int, name: str,
-              solving: Settings = Settings(), street: str = "turn") -> np.ndarray:
+              solving: Settings = Settings(), street: str = "turn",
+              stack: int = STACK) -> np.ndarray:
     """Chips won from `street` on per hand dealt, by each of `players`, after 0 to `hands` hands.
 
     `person` is someone from `weak`, or one of `NEAR_GTO`.
@@ -259,7 +260,7 @@ def play_spot(strategy, prior, person, players, hands: int, name: str,
     bots = make_players(strategy, model, solving)
     reached = []
     for number in range(TRIES):
-        hand = Hand.deal(rng, number % 2)
+        hand = Hand.deal(rng, number % 2, stack)
         while not hand.finished and STREETS.index(hand.street) < STREETS.index(street):
             hand.act((bots["adapting"], person)[hand.actor].act(hand.view(), rng))
         if not hand.finished:
@@ -305,6 +306,8 @@ def main():
                         help="the most hands that the bot has learned from")
     parser.add_argument("--street", choices=("flop", "turn"), default="turn",
                         help="where the players start to play apart")
+    parser.add_argument("--stack", type=int, default=STACK // BIG_BLIND, metavar="BIG_BLINDS",
+                        help="in the hands that are compared. The bot always learns at 100")
     parser.add_argument("--seed", type=int, default=1)
     add_strategy_options(parser, solve=False)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -312,6 +315,8 @@ def main():
     args = parser.parse_args()
     if args.spots < 2 or args.hands < 0:
         parser.error("needs at least 2 spots, and no negative number of hands")
+    if not 1 <= args.stack <= STACK // BIG_BLIND:
+        parser.error(f"--stack must be from 1 to {STACK // BIG_BLIND} big blinds")
     if not set(args.over) <= set(args.players):
         parser.error("--over must be among --players")
     if args.save:
@@ -326,7 +331,8 @@ def main():
         kind, index = jobs[number]
         name = f"{args.seed}-{index}-{kind}"
         return play_spot(strategy, prior, kind if args.set == "gto" else kinds[kind].meet(name),
-                         args.players, args.hands, name, street=args.street)
+                         args.players, args.hands, name, street=args.street,
+                         stack=args.stack * BIG_BLIND)
 
     played = dict(zip(jobs, run_parallel(job, len(jobs), args.workers)))
     results = {kind: {player: np.array([played[kind, i][row] for i in range(args.spots)])
@@ -336,6 +342,7 @@ def main():
         args.save.write_text(json.dumps({
             "commit": commit(), "strategy_sha256": strategy.checksums(), "seed": args.seed,
             **strategy_details(args), "set": args.set, "hands": args.hands, "street": args.street,
+            "stack": args.stack,
             "chips_by_spot": {kind: {player: values.round(3).tolist()
                                      for player, values in rows.items()}
                               for kind, rows in results.items()}}) + "\n")

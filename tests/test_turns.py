@@ -438,6 +438,23 @@ def test_a_near_gto_player_is_followed_like_anyone_else(prior):
     assert np.isfinite(value).all() and abs(value).max() < STACK
 
 
+def test_other_stacks_are_only_compared_after_learning_with_full_ones(prior, monkeypatch):
+    compared, learned = [], []
+
+    class Quick:
+        def __init__(self, hand, bot, known, rng):
+            compared.append(hand.stack)
+
+        def value(self, decide):
+            return 1.0
+
+    monkeypatch.setattr(turns, "Spot", Quick)
+    monkeypatch.setattr(OpponentModel, "learn", lambda self, record: learned.append(record.stack))
+    for i in range(5):
+        turns.play_spot(StubStrategy(), prior, MANIAC, ("adapting",), 5, str(i), QUICK, stack=2500)
+    assert set(compared) == {2500} and set(learned) == {STACK}
+
+
 def test_players_do_not_affect_each_other(prior):
     def values(*players):
         return turns.play_spot(StubStrategy(), prior, MANIAC, players, 3, "b", QUICK)
@@ -461,24 +478,24 @@ def test_the_command_saves_every_spot(prior, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(turns, "load_prior", lambda strategy, label: prior)
     met = []
 
-    def play_spot(strategy, prior, person, players, hands, name, street):
+    def play_spot(strategy, prior, person, players, hands, name, street, stack):
         met.append(person.habits)
-        assert hands == 50 and street == "turn"
+        assert hands == 50 and street == "turn" and stack == 3000
         return np.arange(len(players), dtype=float)
 
     monkeypatch.setattr(turns, "play_spot", play_spot)
     path = tmp_path / "new" / "turns.json"
     common = ["turns", "--workers", "1", "--players", "solving", "both", "--over", "solving"]
     monkeypatch.setattr("sys.argv", [*common, "--spots", "3", "--hands", "50", "--seed", "9",
-                                     "--save", str(path)])
+                                     "--stack", "30", "--save", str(path)])
     turns.main()
     assert len(set(met)) == 3 * len(weak.PRACTICE)
     saved = json.loads(path.read_text())
-    assert saved["seed"] == 9 and saved["hands"] == 50 and saved["set"] == "practice"
+    assert saved["stack"] == 30 and saved["seed"] == 9 and saved["hands"] == 50 and saved["set"] == "practice"
     assert list(saved["chips_by_spot"]) == list(weak.PRACTICE)
     assert saved["chips_by_spot"]["nit"] == {"solving": [0.0] * 3, "both": [1.0] * 3}
     assert "both over solving: +1.0 ± 0.0" in capsys.readouterr().out
-    for wrong in (["--spots", "1"], ["--hands", "-1"], ["--over", "adapting"]):
+    for wrong in (["--spots", "1"], ["--hands", "-1"], ["--stack", "101"], ["--over", "adapting"]):
         monkeypatch.setattr("sys.argv", [*common, *wrong])
         with pytest.raises(SystemExit):
             turns.main()
