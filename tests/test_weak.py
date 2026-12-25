@@ -309,6 +309,9 @@ def test_raising_a_bet():
     sly = replace(SOMEONE, raises_with=0.5, flat_calls=0.6, bluff_raises=0.0)
     great = facing_flop_bet("9h 9s", "Kc 9d 4s", 400)
     assert raising(sly, great) == pytest.approx(0.4, abs=0.04) and folding(sly, great) < 0.01
+    # Half of the hands that would not be raised for their value are raised all the same.
+    wild = raising(replace(sly, bluff_raises=0.5), great)
+    assert 1 - wild == pytest.approx((1 - raising(sly, great)) / 2)
     decision = Person(replace(SOMEONE, raise_times=2.0)).decide(good)
     assert raise_to(800) in decision.actions
 
@@ -551,6 +554,7 @@ def test_people_of_a_kind_vary_around_its_habits():
     odds = [math.log(person.opens / (1 - person.opens)) for person in people]
     assert np.std(odds) == pytest.approx(0.5, abs=0.05)
     assert np.std([person.calls_with for person in people]) == pytest.approx(0.04, abs=0.004)
+    assert max(PRACTICE["open-book"].meet(str(number)).habits.tell for number in range(400)) < 1
     assert {(person.limps, person.reraises) for person in people} == {(1.0, 0.0)}
     for entry in fields(Habits):
         values = [getattr(person, entry.name) for person in people]
