@@ -131,6 +131,11 @@ def test_raises_once_more_with_more_hands(unmoved):
     for stack, times in ((10_000, 1), (5_900, 1), (3_000, 1.5), (1_500, 3)):
         assert every_hand(eager, actions, 0, stack).expected[2] == pytest.approx(
             0.2 * times, abs=0.02)
+    # Also after raising a raise, where people raise 1.3 times as many.
+    actions = [raise_to(300), raise_to(700), raise_to(1_200)]
+    for stack, times in ((10_000, 1.3), (3_000, 1.3 * 1.5), (2_250, 1.3 * 2)):
+        assert every_hand(eager, actions, 1, stack).expected[2] == pytest.approx(
+            0.2 * times, abs=0.02)
     # Not in the first two raises.
     for actions, button in (([], 0), ([raise_to(250)], 1)):
         few, many = (every_hand(SOMEONE, actions, button, stack).expected[2]

@@ -14,7 +14,7 @@ are like the practice kinds, so this says more about whom the bot will mostly me
 of the practice kinds are. They are for practice too: see `weak_extreme`.
 
 `--set final` plays the kinds in `weak_final` instead. They are for one last test of a finished
-change: the bot must never be tuned on them, so they are only called final-33, final-34 and so on.
+change: the bot must never be tuned on them, so they are only called final-41, final-42 and so on.
 
 `--reachable HANDS` shows how much there is to win: what someone wins who knows every person's exact
 habits from the first hand (see `attack`). That is not perfect play, so even more may be possible.

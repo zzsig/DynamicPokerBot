@@ -18,12 +18,14 @@ def test_every_choice_is_legal_and_never_folds_for_free(name):
 def test_the_same_name_is_the_same_person():
     for kind in FINAL.values():
         assert kind.meet("a").habits == kind.meet("a").habits != kind.meet("b").habits
+        # The name also says how someone's habits move with few big blinds.
+        assert kind.meet("a").name == "a"
 
 
 def test_no_player_is_in_two_sets():
     everyone = [*PRACTICE.values(), *EXTREME.values(), *FINAL.values()]
     assert len({kind.habits for kind in everyone}) == len(everyone) == 25
-    assert all(name == f"final-{number}" for number, name in enumerate(FINAL, 33))
+    assert all(name == f"final-{number}" for number, name in enumerate(FINAL, 41))
 
 
 def test_a_moody_player_changes_for_a_stretch_of_hands():
