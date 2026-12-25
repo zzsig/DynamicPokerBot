@@ -12,7 +12,7 @@ from conftest import StubStrategy
 from pokerbot import turns, weak
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.cards import COMBOS, DECK
-from pokerbot.exploit import ExploitStrategy
+from pokerbot.exploit import ExploitingBot
 from pokerbot.opponent_model import LOOSENESS, OpponentModel, Prior
 from pokerbot.search import SearchStrategy, Settings
 from pokerbot.solver import Sizes
@@ -294,10 +294,12 @@ def test_every_player_is_what_its_name_says(prior):
     assert players["adapting"].strategy is strategy
     for solved in (players["solving"], players["adapting-solved"].strategy):
         assert type(solved) is SearchStrategy and solved.settings == QUICK
-    for name, bigger in (("both", True), ("small-bets", False)):
-        assert type(players[name]) is ExploitStrategy
-        assert players[name].bigger_bets == bigger and players[name].reading.model is model
-        assert players[name].settings == QUICK
+    for name, bigger, street in (("both", True, "turn"), ("small-bets", False, "turn"),
+                                 ("from-flop", True, "flop")):
+        bot = players[name]
+        assert type(bot) is ExploitingBot and bot.model is model and not bot.learning
+        assert bot.solver.bigger_bets == bigger and bot.solver.reading.model is model
+        assert bot.solver.settings == replace(QUICK, first_street=street)
 
 
 def test_a_spot_meets_a_bot_that_has_learned_some_hands(prior, monkeypatch):
@@ -359,9 +361,9 @@ def test_the_command_saves_every_spot(prior, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(turns, "load_prior", lambda strategy, label: prior)
     met = []
 
-    def play_spot(strategy, prior, person, players, hands, name):
+    def play_spot(strategy, prior, person, players, hands, name, street):
         met.append(person.habits)
-        assert hands == 50
+        assert hands == 50 and street == "turn"
         return np.arange(len(players), dtype=float)
 
     monkeypatch.setattr(turns, "play_spot", play_spot)

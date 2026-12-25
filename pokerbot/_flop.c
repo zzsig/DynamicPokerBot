@@ -62,6 +62,10 @@ typedef struct {
     const int64_t *river_starts;
     const float *river_amounts; /* LANES per river row */
     int64_t blocks, river_slots;
+    /* The habits of a player, blended into what they learn on the flop and the turn: how much of
+       their play follows the habits at each row, and the habits themselves, laid out like the
+       sums. These may be missing. */
+    const float *habit_shares, *habits, *turn_habit_shares, *turn_habits;
     float *regrets, *sums, *turn_regrets, *turn_sums, *river_regrets, *river_sums;
     /* `turn_sums` and `river_sums` may be missing. */
 } Problem;
@@ -101,7 +105,13 @@ typedef struct {
     int64_t *where;
     const int64_t *locks;
     const float *locked;
+    const float *habit_shares, *habits;
 } Street;
+
+/* How much of the play at row `i` follows habits. The sums already include them. */
+INLINE float habit_share(const Street *s, int64_t i) {
+    return s->mode == LEARN && s->habits ? s->habit_shares[i] : 0;
+}
 
 INLINE const float *shares_at(const Street *s, int64_t i, int64_t n) {
     if (s->locks && s->locks[i] >= 0) return s->locked + s->locks[i] * n;
@@ -124,9 +134,12 @@ INLINE void go_down(const Street *s, int64_t n) {
         }
         const float *restrict shares = shares_at(s, i, n);
         const float *restrict before = s->reach + s->where[i] * n;
+        const float habit = habit_share(s, i);
+        const float *restrict habits = habit > 0 ? s->habits + row->slot * n : shares;
         for (int64_t a = 0; a < row->count; a++) {
             float *restrict after = s->reach + used * n;
-            for (int64_t h = 0; h < n; h++) after[h] = before[h] * shares[a * n + h];
+            for (int64_t h = 0; h < n; h++)
+                after[h] = before[h] * ((1 - habit) * shares[a * n + h] + habit * habits[a * n + h]);
             if (s->mode == LEARN && s->sums) {
                 float *restrict sum = s->sums + (row->slot + a) * n;
                 for (int64_t h = 0; h < n; h++) sum[h] += after[h];
@@ -161,9 +174,17 @@ INLINE void go_up(const Street *s, int64_t n) {
         for (int64_t a = 0; a < row->count; a++)
             for (int64_t h = 0; h < n; h++) out[h] += shares[a * n + h] * below[a * n + h];
         if (s->mode != LEARN || locked) continue;
+        /* The free part of the player learns as if it were all of them. */
         float *restrict regrets = s->regrets + row->slot * n;
         for (int64_t a = 0; a < row->count; a++)
             for (int64_t h = 0; h < n; h++) regrets[a * n + h] += below[a * n + h] - out[h];
+        const float habit = habit_share(s, i);
+        if (habit <= 0) continue;
+        const float *restrict habits = s->habits + row->slot * n;
+        for (int64_t h = 0; h < n; h++) out[h] *= 1 - habit;
+        for (int64_t a = 0; a < row->count; a++)
+            for (int64_t h = 0; h < n; h++)
+                out[h] += habit * habits[a * n + h] * below[a * n + h];
     }
 }
 
@@ -218,7 +239,7 @@ static void play_river(const Problem *p, const Space *s, int me, int mode, int64
     const int64_t *where = s->river_where;
     const Street river = {p->river + first, p->river_starts[block + 1] - first, me, mode,
                           s->river_reach, s->river_values, regrets, sums, s->shares,
-                          s->river_where, NULL, NULL};
+                          s->river_where, NULL, NULL, NULL, NULL};
     go_down(&river, WIDE);
     for (int64_t i = 0; i < river.count; i++) {
         const Row *row = river.rows + i;
@@ -250,10 +271,12 @@ static void visit_turn(const Problem *p, const Space *s, int me, int mode, int64
     const float *restrict alive = p->alive + card * n;
     float *regrets = p->turn_regrets + card * p->turn_slots * n;
     float *sums = p->turn_sums ? p->turn_sums + card * p->turn_slots * n : NULL;
+    const float *habits = p->turn_habits ? p->turn_habits + card * p->turn_slots * n : NULL;
 #define TURN(t)                                                                                    \
     {p->turn + p->turn_starts[t], p->turn_starts[(t) + 1] - p->turn_starts[t], me, mode,           \
      s->reach + (p->turn_starts[t] + (t)) * n, s->values + p->turn_starts[t] * n, regrets, sums,   \
-     s->shares, s->where + p->turn_starts[t], NULL, NULL}
+     s->shares, s->where + p->turn_starts[t], NULL, NULL,                                          \
+     habits ? p->turn_habit_shares + p->turn_starts[t] : NULL, habits}
     /* Places for the endings: first the blocks of rivers, then the folds as they come. */
     int64_t folds = p->blocks * LANES;
     memset(s->rows, 0, s->blocks * LANES * sizeof(float *));
@@ -441,7 +464,8 @@ static void one_side(Crew *c, int me, int mode, float *reach, float *values, flo
     const Space *s = c->spaces;
     const int64_t n = p->hands;
     const Street flop = {p->flop, p->flop_rows, me, mode, reach, values, p->regrets, p->sums,
-                         s->shares, where, p->locks, p->locked};
+                         s->shares, where, p->locks, p->locked, p->habit_shares,
+                         p->habits};
     memcpy(reach, p->ranges + (1 - me) * n, n * sizeof(float));
     go_down(&flop, n);
     for (int64_t i = 0; i < flop.count; i++)

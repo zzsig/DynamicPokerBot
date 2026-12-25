@@ -25,6 +25,7 @@ play are alike there, so those hands add nothing to the difference.
 import argparse
 import copy
 import json
+import math
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -38,31 +39,40 @@ from pokerbot.calibrate import load_prior
 from pokerbot.cards import COMBOS, DECK
 from pokerbot.cli import (
     add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
-from pokerbot.exploit import ExploitStrategy
+from pokerbot.exploit import ExploitingBot
 from pokerbot.late import _rate
 from pokerbot.match import play_hand, run_parallel
 from pokerbot.opponent_model import OpponentModel
 from pokerbot.score import SETS
-from pokerbot.search import SOLVED_STREETS, SearchStrategy, Settings, views
+from pokerbot.search import SearchStrategy, Settings, views
 from pokerbot.sessions import record_hand
-from pokerbot.table import Hand, PlayerActed
+from pokerbot.table import STREETS, Hand, PlayerActed
 from pokerbot.weak import KnownPerson
 
-PLAYERS = ("adapting", "solving", "adapting-solved", "small-bets", "both")
+PLAYERS = ("adapting", "solving", "adapting-solved", "small-bets", "both", "from-flop")
 HOLES = 40  # hands of the bot in each spot
 TRIES = 25  # hands dealt to find one that reaches the turn
 LEAST = 0.08  # lines with a smaller chance than this, times their pot, are not all followed
-FACTOR = 48 / 44  # one river card was drawn from 48, but the players' own cards leave 44
+# The turn card was drawn from 49 and the river from 48, but the players' own cards leave 45 and 44.
+FACTORS = {3: 1.0, 4: 49 / 45, 5: 48 / 44}
+RUNOUTS = 200  # pairs of cards to come that stand for all of them after an all in on the flop
 
 
 def make_players(strategy, model: OpponentModel, solving: Settings = Settings()) -> dict:
     """Everything here has `decide(view)`."""
     solved = SearchStrategy(strategy, solving)
+
+    def exploiting(settings, bigger_bets=True):
+        bot = ExploitingBot(strategy, model, learning=False, solving=settings)
+        bot.solver.bigger_bets = bigger_bets
+        return bot
+
     return {"adapting": AdaptiveBot(strategy, model, learning=False),
             "solving": solved,
             "adapting-solved": AdaptiveBot(solved, model, learning=False),
-            "small-bets": ExploitStrategy(strategy, model, solving, bigger_bets=False),
-            "both": ExploitStrategy(strategy, model, solving)}
+            "small-bets": exploiting(solving, bigger_bets=False),
+            "both": exploiting(solving),
+            "from-flop": exploiting(replace(solving, first_street="flop"))}
 
 
 def chance_table(view, decide, holes) -> dict:
@@ -106,16 +116,16 @@ class KnownPlayer:
 
 
 class Spot:
-    """A hand that has reached the turn, with the hands that both players can have there.
+    """A hand that has reached the flop or the turn, with the hands that both players can have there.
 
     The bot is in seat 0. `ours` and `theirs` say how likely it is to have each of `holes` and the
     person each of `COMBOS`, so that together they add up to 1 over all pairs without a shared card.
     """
 
     def __init__(self, hand: Hand, bot, known: KnownPerson, rng: Random):
-        self.person, turn = KnownPlayer(known), hand.board
+        self.person, board = KnownPlayer(known), hand.board
         possible = np.ones(len(COMBOS))
-        for card in turn:
+        for card in board:
             possible[HOLDS[card]] = 0
         ours, theirs = possible.copy(), possible.copy()
         for view, action in views(hand.button, hand.stack, tuple(hand.history)):
@@ -131,13 +141,14 @@ class Spot:
         self.ours, self.theirs = 1 / (HOLES * met[chosen]), theirs
         self.apart = np.array([~np.any([HOLDS[card] for card in hole], axis=0)
                                for hole in self.holes], dtype=float)
-        river = rng.choice([card for card in DECK if card not in turn])
-        spare = [card for card in DECK if card not in (*turn, river)]
-        self.hand = Hand([*spare[:4], *turn, river], hand.button, hand.stack)
+        runout = (*board, *rng.sample([card for card in DECK if card not in board],
+                                      5 - len(board)))
+        spare = [card for card in DECK if card not in runout]
+        self.hand = Hand([*spare[:4], *runout], hand.button, hand.stack)
         for event in hand.history:
             if isinstance(event, PlayerActed):
                 self.hand.act(event.action)
-        self.name = f"{turn}{river}{rng.random()}"
+        self.name = f"{runout}{rng.random()}"
         self._showdowns = {}
 
     def value(self, decide) -> float:
@@ -165,7 +176,7 @@ class Spot:
             if len(after.board) > len(hand.board):
                 gone = HOLDS[after.board[-1]]
                 mine = mine * [after.board[-1] not in hole for hole in self.holes]
-                their = np.where(gone, 0, their) * FACTOR
+                their = np.where(gone, 0, their) * FACTORS[len(after.board)]
             size = mine @ self.apart @ their * sum(after.contributed) / sum(self.hand.contributed)
             kept = min(1.0, size / LEAST)
             # Every way to play draws the same number for the same line.
@@ -194,27 +205,33 @@ class Spot:
     def _showdown(self, cards: int) -> np.ndarray:
         """The share of the matched chips that each of `holes` wins from each of `COMBOS`.
 
-        With all chips in on the turn, that is the average over every river.
+        With all chips in on the turn, that is the average over every river, and on the flop over
+        `RUNOUTS` pairs of cards.
         """
         if cards not in self._showdowns:
             board = self.hand.runout[:cards]
-            rivers = [()] if cards == 5 else [(card,) for card in DECK if card not in board]
+            rest = [card for card in DECK if card not in board]
+            if cards == 3:
+                draw = Random(f"{self.name}-runouts")
+                runouts = [draw.sample(rest, 2) for _ in range(RUNOUTS)]
+            else:
+                runouts = [()] if cards == 5 else [(card,) for card in rest]
             total = np.zeros((len(self.holes), len(COMBOS)))
             places = [COMBOS.index(hole) for hole in self.holes]
-            for river in rivers:
-                full = (*board, *river)
+            for runout in runouts:
+                full = (*board, *runout)
                 live = ~np.any([HOLDS[card] for card in full], axis=0)
                 values = np.zeros(len(COMBOS))
                 values[live] = hand_values(full, np.flatnonzero(live))
                 total += np.sign(values[places, None] - values) * live * live[places, None]
-            self._showdowns[cards] = total * self.apart * (
-                FACTOR if cards == 4 else 1) / len(rivers)
+            factor = math.prod(FACTORS[count] for count in range(cards + 1, 6))
+            self._showdowns[cards] = total * self.apart * factor / len(runouts)
         return self._showdowns[cards]
 
 
 def play_spot(strategy, prior, person, players, hands: int, name: str,
-              solving: Settings = Settings()) -> np.ndarray:
-    """Chips won from the turn on per hand dealt, by each of `players`, after 0 to `hands` hands."""
+              solving: Settings = Settings(), street: str = "turn") -> np.ndarray:
+    """Chips won from `street` on per hand dealt, by each of `players`, after 0 to `hands` hands."""
     model, rng = OpponentModel(prior), Random(f"turns-{name}")
     learner = AdaptiveBot(strategy, model)
     for number in range(rng.randrange(hands + 1)):
@@ -225,7 +242,7 @@ def play_spot(strategy, prior, person, players, hands: int, name: str,
     reached = []
     for number in range(TRIES):
         hand = Hand.deal(rng, number % 2)
-        while not hand.finished and hand.street not in SOLVED_STREETS:
+        while not hand.finished and STREETS.index(hand.street) < STREETS.index(street):
             hand.act((bots["adapting"], person)[hand.actor].act(hand.view(), rng))
         if not hand.finished:
             reached.append(hand)
@@ -268,6 +285,8 @@ def main():
     parser.add_argument("--spots", type=int, default=20, help="for each kind of player")
     parser.add_argument("--hands", type=int, default=300,
                         help="the most hands that the bot has learned from")
+    parser.add_argument("--street", choices=("flop", "turn"), default="turn",
+                        help="where the players start to play apart")
     parser.add_argument("--seed", type=int, default=1)
     add_strategy_options(parser, solve=False)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -288,7 +307,8 @@ def main():
     def job(number):
         kind, index = jobs[number]
         name = f"{args.seed}-{index}-{kind}"
-        return play_spot(strategy, prior, kinds[kind].meet(name), args.players, args.hands, name)
+        return play_spot(strategy, prior, kinds[kind].meet(name), args.players, args.hands, name,
+                         street=args.street)
 
     played = dict(zip(jobs, run_parallel(job, len(jobs), args.workers)))
     results = {kind: {player: np.array([played[kind, i][row] for i in range(args.spots)])
@@ -297,7 +317,7 @@ def main():
     if args.save:
         args.save.write_text(json.dumps({
             "commit": commit(), "strategy_sha256": strategy.checksums(), "seed": args.seed,
-            **strategy_details(args), "set": args.set, "hands": args.hands,
+            **strategy_details(args), "set": args.set, "hands": args.hands, "street": args.street,
             "chips_by_spot": {kind: {player: values.round(3).tolist()
                                      for player, values in rows.items()}
                               for kind, rows in results.items()}}) + "\n")

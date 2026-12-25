@@ -115,7 +115,7 @@ class SearchStrategy:
         if settings.first_street == "flop":
             check_flop_library()
         self.base, self.settings = base, settings
-        self._solved = STREETS[STREETS.index(settings.first_street):]
+        self.solved_streets = STREETS[STREETS.index(settings.first_street):]
         self._ranges, self._solutions = _Cache(64), _Cache(64)
         self._tables, self._roots = _Cache(64), _Cache(256)
 
@@ -128,13 +128,13 @@ class SearchStrategy:
 
     def card_group(self, hole, board):
         """On a solved street every hand is its own group."""
-        if len(board) < BOARD_SIZE[self._solved[0]]:
+        if len(board) < BOARD_SIZE[self.solved_streets[0]]:
             return self.base.card_group(hole, board)
         return combo_index(hole)
 
     def spot(self, view: View):
         """The actions to choose from. Nothing is solved until `decide_for` needs it."""
-        if view.street not in self._solved:
+        if view.street not in self.solved_streets:
             return self.base.spot(view)
         start, moves = _split(view.history)
         node, _ = self._follow(view.seat, view.button, view.stack, start, moves)
@@ -167,13 +167,14 @@ class SearchStrategy:
             sizes, added = self.settings, {}
             for path, _, move in extra:
                 added[path] = (*added.get(path, ()), move)
-            if start[-1].street == "flop":
+            street = start[-1].street
+            bot = self._bot_sizes(seat, stack, street)
+            if street == "flop":
                 return build_flop(level, 1 - button, sizes.flop, sizes.turn_on_flop,
-                                  sizes.river_on_flop, added, stack)
-            on_turn = start[-1].street == "turn"
+                                  sizes.river_on_flop, added, stack, bot)
+            on_turn = street == "turn"
             return build(level, 1 - button, sizes.turn if on_turn else sizes.river,
-                         sizes.river_on_turn if on_turn else None, added, stack,
-                         self._bot_sizes(seat, stack, on_turn))
+                         sizes.river_on_turn if on_turn else None, added, stack, bot)
 
         return self._roots.get((seat, button, stack, start, extra), make)
 
@@ -205,24 +206,31 @@ class SearchStrategy:
                     node = node.children[node.moves.index(move)]
             board = tuple(card for event in start if isinstance(event, BoardDealt)
                           for card in event.cards)
-            if len(board) == 3:
-                return FlopSolution(board, root, self.ranges(seat, button, stack, start),
-                                    settings.flop_rounds, locks=locks)
-            on_turn = len(board) == 4
-            return self._solution(button, stack, start, 1 - seat, board, root,
-                                  self.ranges(seat, button, stack, start),
-                                  settings.turn_rounds if on_turn else settings.river_rounds,
-                                  settings.turn_cards, locks)
+            situation = board, root, self.ranges(seat, button, stack, start)
+
+            def solve(rounds, keep=False, habits=None):
+                if len(board) == 3:
+                    return FlopSolution(*situation, rounds, locks=locks, keep_later=keep,
+                                        habits=habits)
+                return Solution(*situation, rounds, settings.turn_cards, locks, keep, habits, stack)
+
+            rounds = {3: settings.flop_rounds, 4: settings.turn_rounds, 5: settings.river_rounds}
+            return self._solution(button, stack, start, 1 - seat, solve, rounds[len(board)])
 
         return self._solutions.get((seat, button, stack, start, extra), make)
 
-    def _bot_sizes(self, seat: int, stack: int, on_turn: bool) -> BotSizes | None:
+    def _bot_sizes(self, seat: int, stack: int, street: str) -> BotSizes | None:
         """Bets that only the bot, in `seat`, considers."""
         return None
 
-    def _solution(self, button: int, stack: int, start, other: int, *situation) -> Solution:
-        """Solve one situation against the player in seat `other`."""
-        return Solution(*situation, stack=stack)
+    def _solution(self, button: int, stack: int, start, other: int, solve,
+                  rounds: int) -> Solution:
+        """Solve one situation against the player in seat `other`.
+
+        `solve(rounds, keep=False, habits=None)` does it. `keep` is for a solution that is asked
+        for `habits`.
+        """
+        return solve(rounds)
 
     # Which hands the players can have.
 
@@ -235,7 +243,7 @@ class SearchStrategy:
             seat, button, stack, start))
 
     def _find_ranges(self, seat, button, stack, start) -> np.ndarray:
-        if start[-1].street in self._solved[1:]:
+        if start[-1].street in self.solved_streets[1:]:
             earlier, moves = _split(start[:-1])
             result = self.ranges(seat, button, stack, earlier).copy()
             _, extra = self._follow(seat, button, stack, earlier, moves)
