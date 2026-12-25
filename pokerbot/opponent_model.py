@@ -575,11 +575,14 @@ class TypeReader(HandReader):
     def _saw_size(self, raise_to: int) -> None:
         """Take in what the size of a bet or raise says about the hand and the type.
 
-        This is not part of the chance in `decisions`, as the other models don't foresee sizes.
+        This is not part of the chance in `decisions`, as the other models don't foresee sizes. Someone who
+        goes all in might have bet more with more chips, so that stands for its own size and all larger ones.
         """
         state, seat = self._state, 1 - self.hand[1]
-        sizes = self.beliefs.types.bet_sizes(*kind_of(state, seat))[:, :, size_bin(state, seat, raise_to)]
-        joint = self._joint * sizes[:, hand_steps(state.board)]
+        sizes, size = self.beliefs.types.bet_sizes(*kind_of(state, seat)), size_bin(state, seat, raise_to)
+        all_in = raise_to - state.bets[seat] == state.stack - state.paid[seat]
+        seen = sizes[:, :, size:].sum(axis=2) if all_in else sizes[:, :, size]
+        joint = self._joint * seen[:, hand_steps(state.board)]
         self._keep(joint, self._total(joint))
 
     def _chances(self, action):

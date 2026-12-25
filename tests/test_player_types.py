@@ -37,6 +37,9 @@ def bet(amount):
     ([bet(300), CALL, bet(300)], "flop bet by other", -1),
     ([bet(300), CALL, CHECK, bet(600)], "flop bet by leader", 0),
     ([bet(300), CALL, CHECK, bet(300), bet(1200)], "raised", -0.5),
+    ([bet(300), CALL, CHECK, bet(1800)], "flop bet by leader", 1.5),
+    ([bet(300), CALL, CHECK, bet(6000)], "flop bet by leader", 2),  # 10 pots count as 4
+    ([bet(1000), CALL, CHECK, bet(100)], "flop bet by leader", -2),  # and a 20th as a quarter
     ([bet(300), CALL, CHECK, CHECK], "turn free other first quiet", 0),
     ([bet(300), CALL, CHECK, bet(300), CALL], "turn free other first", 0),
     ([CALL, CHECK, CHECK, CHECK], "turn free nobody first", 0),
@@ -134,6 +137,14 @@ def test_types_react_to_the_size_of_a_bet(types):
         assert average(types, kind, 0.25)[0] == pytest.approx(pot[0], abs=0.1)
 
 
+def test_who_cannot_raise_calls_with_the_hands_they_would_raise(types):
+    for kind in ("pre raised", "flop bet by leader", "raised"):
+        free, limited = (types.rules(kind, 0.5, can_raise) for can_raise in (True, False))
+        assert free[RAISE_].mean() > 0.02 and not limited[RAISE_].any()
+        assert limited[FOLD_] == pytest.approx(free[FOLD_], abs=0.01)
+        assert limited[PASSIVE_] == pytest.approx(free[PASSIVE_] + free[RAISE_], abs=0.01)
+
+
 def test_great_hands_bet_larger_than_middling_ones(types):
     for kind in ("river free self first", "river free self second", "turn free other first quiet"):
         large = np.einsum("t,tsa->s", types.common, types.bet_sizes(kind, 0.0)[:-1, :, 2:])
@@ -146,6 +157,21 @@ def test_the_player_near_the_baseline_bets_the_sizes_of_the_average_person(types
     assert sizes.sum(axis=2) == pytest.approx(1)
     assert (sizes[-1] <= sizes[:-1].max(axis=0) + 1e-9).all()
     assert (sizes[-1] >= sizes[:-1].min(axis=0) - 1e-9).all()
+
+
+def test_the_average_person_counts_common_types_more(types):
+    """The near-baseline row of the sizes: of all people's raises there, how many have each size."""
+    for kind, size in (("river bet by leader", 0.5), ("turn free self first", 0.0)):
+        raises = np.exp(types._usual(kind, size)[:, :, 2:])
+        people = sum(share * chances for share, chances in zip(types.common, raises))
+        expected = 0.95 * people / people.sum(axis=1, keepdims=True) + 0.05 / 4
+        assert types.bet_sizes(kind, size)[-1] == pytest.approx(expected)
+        assert abs(expected - types.bet_sizes(kind, size)[:-1].mean(axis=0)).max() > 0.01
+
+
+def test_the_sizes_of_raises_depend_on_the_bet_they_answer(types):
+    for kind in ("flop bet by leader", "raised"):
+        assert abs(types.bet_sizes(kind, -1.0) - types.bet_sizes(kind, 1.0)).max() > 0.05
 
 
 @pytest.mark.parametrize("share, expected", [(0.3, 0), (0.5, 1), (1.0, 2), (1.2, 3), (4, 3)])

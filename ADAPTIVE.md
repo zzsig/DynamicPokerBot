@@ -1155,6 +1155,10 @@ Two more checks on such people, without learning about each one:
   the street before (8,561 decisions of 150 people). 42 lie within the 95% range of the count. The
   tables expect too many bets on the flop from people who are not the last to have raised: 23% and 15% when
   they act first, where they really bet 17% and 12%.
+- **The reviewer's own count** from the raw files, 16,000 hands of 700 people who were probably also in the fit,
+  agrees for folds and raises in nearly all kinds of decision. It shows the same fault on the river: people who
+  act first bet 14.4% of the time if nobody raised before and 14.2% into whoever did, and the tables expect
+  21.9% and 18.7%.
 
 The scripts are in `type-measurements/real-hands` in the project's files.
 
@@ -1176,6 +1180,11 @@ the values look one action ahead.
 
 **Practice against the bot's own strategy.** 400 sessions of 150 deals, seed 9202: adapting costs 1.3 ± 2.1
 bb/100 with the tables and 2.3 ± 2.1 with the types on main.
+
+**Bets of someone's last chips.** With few chips left a bet can be small only because there is no more to bet. So
+since the review an all-in after the flop counts as its own size or any larger one. In 1,500 hands between
+usual casual players this concerns 2% of the bets and raises after the flop at 100 big blinds, 6% at 50 and 15%
+at 20.
 
 **Tried and not kept:**
 

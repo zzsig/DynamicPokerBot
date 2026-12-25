@@ -593,6 +593,93 @@ def test_the_size_of_a_bet_says_something_about_the_hand_and_the_player():
     assert chance == same  # the other models foresee no sizes, so they are not compared by it
 
 
+def test_each_type_judges_the_size_of_a_bet_by_its_own_sizes():
+    model = learned(OfType("bets often, but small", 1), 3).models["types"]
+    hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
+    for action in [Action("raise", 300), CALL, CHECK, Action("raise", 900)]:  # one and a half pots
+        hand.act(action)
+    before = model.read(hand.history[:-1], 1, 0, ("As", "Ah"))
+    state, table = before._state.copy(), board_table(("Kc", "8d", "9h"))
+    bets = model.by_type(state, 1, before._rows(), table)[:, :, 2]
+    sizes = model.types.bet_sizes(*kind_of(state, 1))[:, hand_steps(state.board), 3]
+    expected = before._joint * bets * sizes
+    after = model.read(hand.history, 1, 0, ("As", "Ah"))._joint
+    assert after / after.sum() == pytest.approx(expected / expected.sum())
+    usual = sizes.mean(axis=1)
+    assert usual.max() > 2 * usual.min()  # so it matters whose sizes they are
+
+
+@pytest.mark.parametrize("share, first", [(0.3, 0), (0.6, 1)])
+def test_going_all_in_for_little_is_no_sign_of_a_small_bet(share, first):
+    """Who has no more chips might have bet more, so only smaller bets are ruled out."""
+    model, bet, joints = TypeModel(make_prior()), round(share * 600), []
+    for stack in (300 + bet, STACK):
+        hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1, stack)
+        for action in [Action("raise", 300), CALL, CHECK, Action("raise", bet)]:
+            hand.act(action)
+        before = model.read(hand.history[:-1], 1, 0, ("As", "Ah"), stack)
+        joints.append(model.read(hand.history, 1, 0, ("As", "Ah"), stack)._joint)
+    state, steps = before._state, hand_steps(("Kc", "8d", "9h"))
+    sizes = model.types.bet_sizes(*kind_of(state, 1))[:, steps]
+    # The chips behind change nothing else, so the two reads differ only by what the size says.
+    all_in, chosen = (joint * (1 / part) for joint, part in zip(
+        joints, (sizes[:, :, first:].sum(axis=2), sizes[:, :, first])))
+    assert all_in / all_in.sum() == pytest.approx(chosen / chosen.sum())
+    assert abs(joints[0] - joints[1]).max() > 1e-5
+
+
+def test_the_size_of_a_raise_before_the_flop_says_nothing():
+    """It explained no more about real people, so it is left out."""
+    model, weights = TypeModel(make_prior()), []
+    for raise_to in (200, 900):
+        hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
+        hand.act(Action("raise", raise_to))
+        weights.append(model.read(hand.history, 1, 0, ("As", "Ah"))._joint)
+    assert (weights[0] == weights[1]).all()
+
+
+def test_before_the_flop_types_play_the_hands_that_people_like():
+    """76 suited is weaker than K4, but people play it as a better hand."""
+    model, table = TypeModel(make_prior()), board_table(())
+    state = PublicState(1).after_raise(1, 300)
+    liked, stronger = combo_index(("7c", "6c")), combo_index(("Kc", "4d"))
+    assert table.strength[liked] < table.strength[stronger]
+    folds = model.by_type(state, 0, np.tile(EVEN, (len(model.shares), 1)), table)[:-1, :, 0]
+    assert (folds[:, liked] < folds[:, stronger]).all()
+
+
+@pytest.mark.parametrize("raise_to", [300, STACK])
+def test_a_shown_hand_teaches_the_habits_that_play_it_like_that(raise_to):
+    """Also after calling all in, where raising was not possible."""
+    hand = Hand("As Ah 7c 6c Kc 8d 9h Js 3s".split(), 0)
+    for action in [Action("raise", raise_to), CALL, *[CHECK, CHECK] * (3 if raise_to < STACK else 0)]:
+        hand.act(action)
+    record, model = record_hand(hand, 0), TypeModel(make_prior())
+    assert record.shown is not None and set(record.shown) == {"7c", "6c"}
+    model.learn(record, None)
+    state = PublicState(0).after_raise(0, raise_to)
+    kind, size = kind_of(state, 1)
+    assert kind == "pre raised" and state.can_raise(1) == (raise_to < STACK)
+    calls = model.types.rules(kind, size, state.can_raise(1))[1]
+    expected = np.log(calls[:, :, hand_steps(())[combo_index(("7c", "6c"))]])
+    assert model._habits["raised"] == pytest.approx(expected, abs=1e-5)
+
+
+def test_a_player_near_the_baseline_plays_each_street_by_its_own_rates():
+    """The types see raises on the flop and turn as one kind of decision, the baseline does not."""
+    prior = make_prior()
+    prior.table["flop raised large"] = np.array([0.7, 0.2, 0.1])
+    prior.table["turn raised large"] = np.array([0.3, 0.6, 0.1])
+    model, folds = TypeModel(prior), []
+    for street in ("flop", "turn"):
+        state = PublicState(1)
+        state.street, state.bets, state.paid = street, [0, 0], [300, 300]
+        state = state.after_raise(1, 600).after_raise(0, 2400)
+        assert state.situation(1) == f"{street} raised large" and kind_of(state, 1)[0] == "raised"
+        folds.append(model.near_rates(state, 1)[0])
+    assert folds[0] > folds[1] + 0.2
+
+
 def test_an_unusual_habit_is_learned_within_the_type():
     """Someone who also bets every flop after raising: the type stays, the habit is found."""
     name = "calls nearly everything before the flop"

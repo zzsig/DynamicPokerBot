@@ -5,6 +5,10 @@ strength, and how large they bet with them. People of one type still differ, so 
 different sets of habits in every spot. One further type plays the baseline, perhaps with a leak.
 
 `opponent_model.TypeModel` learns which type an opponent is and, within it, which habits they have.
+
+`people.npz` holds the types. They were fitted to 330,328 two-player hands of 3,843 real people in 2009, as
+ADAPTIVE.md describes. Source of the hands: Juho Kim, A Dataset of Poker Hand Histories,
+doi 10.5281/zenodo.24632964, CC BY 4.0. No test opponent of `opponents`, `practice` or `weak` was used.
 """
 
 from functools import lru_cache
