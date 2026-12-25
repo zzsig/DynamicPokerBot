@@ -3,6 +3,7 @@
 import copy
 import json
 from dataclasses import replace
+from itertools import combinations
 from random import Random
 
 import numpy as np
@@ -11,7 +12,7 @@ import pytest
 from conftest import StubStrategy
 from pokerbot import turns, weak
 from pokerbot.adaptive import AdaptiveBot
-from pokerbot.cards import COMBOS, DECK
+from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.exploit import ExploitingBot
 from pokerbot.opponent_model import LOOSENESS, OpponentModel, Prior
 from pokerbot.search import SearchStrategy, Settings
@@ -47,6 +48,10 @@ def to_turn(button=0):
 
 def make_spot(name="a", person=MANIAC, button=0):
     return turns.Spot(to_turn(button), StubStrategy(), weak.KnownPerson(person), Random(name))
+
+
+def make_flop_spot(name="a", person=MANIAC):
+    return turns.Spot(play(*TO_TURN[:2]), StubStrategy(), weak.KnownPerson(person), Random(name))
 
 
 class Always:
@@ -227,10 +232,12 @@ def test_the_two_draws_for_a_line_differ(monkeypatch):
     assert len(set(texts)) == len(texts) > 10
 
 
-def test_the_value_is_the_average_of_hands_that_are_played_out():
-    """Many spots with their own river cards, against as many hands with real cards."""
+@pytest.mark.parametrize("make, start", [(make_spot, TO_TURN), (make_flop_spot, TO_TURN[:2])])
+def test_the_value_is_the_average_of_hands_that_are_played_out(make, start):
+    """Many spots with their own cards to come, against as many hands with real cards."""
     bot, names = StubStrategy(), range(150)
-    spots = [make_spot(f"value-{i}") for i in names]
+    spots = [make(f"value-{i}") for i in names]
+    board = play(*start).board
     worked_out = [spot.value(bot.decide) for spot in spots]
     rng, played = Random(4), []
     for spot in spots:
@@ -241,10 +248,10 @@ def test_the_value_is_the_average_of_hands_that_are_played_out():
         for _ in range(160):
             i = rng.randrange(40)
             theirs = COMBOS[rng.choices(range(len(COMBOS)), spot.theirs * spot.apart[i])[0]]
-            known = (*spot.holes[i], *theirs, *TURN)
-            river = rng.choice([card for card in DECK if card not in known])
-            hand = Hand([*known, river], 0)
-            for action in TO_TURN:
+            known = (*spot.holes[i], *theirs, *board)
+            unseen = [card for card in DECK if card not in known]
+            hand = Hand([*known, *rng.sample(unseen, 5 - len(board))], 0)
+            for action in start:
                 hand.act(action)
             while not hand.finished:
                 view = hand.view()
@@ -252,7 +259,7 @@ def test_the_value_is_the_average_of_hands_that_are_played_out():
             played.append(hand.winnings()[0])
     margin = 3 * np.hypot(np.std(played) / len(played) ** 0.5,
                           np.std(worked_out) / len(worked_out) ** 0.5)
-    assert margin < 70
+    assert margin < 100
     assert np.mean(worked_out) == pytest.approx(np.mean(played), abs=margin)
 
 
@@ -274,6 +281,41 @@ def test_leaving_out_unlikely_lines_changes_nothing_on_average(monkeypatch):
     margin = 3 * np.hypot(np.std(rough) / 20, np.std(exact) / 30 ** 0.5)
     assert np.std(rough) > np.std(exact) and margin < 100
     assert np.mean(rough) == pytest.approx(np.mean(exact), abs=margin)
+
+
+def test_unlikely_lines_do_not_pile_up_their_weights(monkeypatch):
+    """A line stands for those left out once, however many rare steps it has."""
+    monkeypatch.setattr(turns, "LEAST", 0.2)
+    sizes, follow = [], turns.Spot._follow
+
+    def watch(self, hand, decide, ours, theirs, path):
+        pots = sum(hand.contributed) / sum(self.hand.contributed)
+        sizes.append(ours @ self.apart @ theirs * pots)
+        return follow(self, hand, decide, ours, theirs, path)
+
+    monkeypatch.setattr(turns.Spot, "_follow", watch)
+    for name in range(20):
+        make_flop_spot(str(name)).value(StubStrategy().decide)
+    assert min(sizes) == pytest.approx(0.2) and np.isclose(sizes, 0.2).sum() > 100
+
+
+def test_every_turn_and_river_comes_after_a_flop():
+    turned, rivers = zip(*(make_flop_spot(str(i)).hand.runout[3:] for i in range(60)))
+    assert min(len(set(turned)), len(set(rivers))) > 25
+    assert not {*turned, *rivers} & set(CARDS[4:7])
+
+
+def test_all_in_on_the_flop_counts_many_turns_and_rivers(monkeypatch):
+    monkeypatch.setattr(turns, "RUNOUTS", 1000)
+    spot = make_flop_spot(person=Passive(calls=True))
+    mine, theirs, flop = ("Kd", "Ks"), ("Qc", "Qd"), CARDS[4:7]
+    spot.holes, spot.ours, spot.theirs = [mine], np.ones(1), np.zeros(len(COMBOS))
+    spot.apart, spot.theirs[COMBOS.index(theirs)] = np.ones((1, len(COMBOS))), 1
+    rest = [card for card in DECK if card not in (*mine, *theirs, *flop)]
+    exact = np.mean([compare(mine, theirs, (*flop, *more)) for more in combinations(rest, 2)])
+    assert 0.7 < exact < 0.95
+    result = spot._end(play(*TO_TURN[:2]), 3, spot.ours, spot.theirs)
+    assert result == pytest.approx(300 * exact, abs=300 * 0.08)
 
 
 def test_the_same_spot_gives_the_same_value():
@@ -331,6 +373,9 @@ def test_hands_that_end_early_count_as_nothing(prior, monkeypatch):
               for i in range(10)]
     shares = np.array(values) / 1000 * turns.TRIES
     assert shares == pytest.approx(shares.round()) and 0 < shares.mean() < turns.TRIES
+    late = [turns.play_spot(StubStrategy(), prior, MANIAC, ("adapting",), 0, str(i), QUICK,
+                            street="flop")[0] for i in range(10)]
+    assert np.mean(late) > np.mean(values)  # more hands reach the flop than the turn
     never = StubStrategy(strong=(1, 0, 0), weak=(1, 0, 0))
     monkeypatch.setattr(weak.Person, "act", lambda self, view, rng: FOLD if view.to_call
                         else view.raise_to(view.max_raise_to))
