@@ -17,7 +17,7 @@ from pokerbot.exploit import ExploitingBot
 from pokerbot.opponent_model import LOOSENESS, OpponentModel, Prior
 from pokerbot.search import SearchStrategy, Settings
 from pokerbot.solver import Sizes
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand, PlayerActed
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
                  river=Sizes((1.0,), (), 1), turn_rounds=8, turn_cards=12, river_rounds=20)
@@ -303,6 +303,33 @@ def test_every_turn_and_river_comes_after_a_flop():
     turned, rivers = zip(*(make_flop_spot(str(i)).hand.runout[3:] for i in range(60)))
     assert min(len(set(turned)), len(set(rivers))) > 25
     assert not {*turned, *rivers} & set(CARDS[4:7])
+
+
+@pytest.mark.parametrize("make, cards", [(make_flop_spot, 3), (make_spot, 4)])
+def test_the_next_card_keeps_the_total_chance(monkeypatch, make, cards):
+    """If nobody bets, every hand gets there, once each possible card has come."""
+    monkeypatch.setattr(turns, "LEAST", 1e-12)
+    spot, follow, arrived = make(), turns.Spot._follow, []
+    spot.person.table = lambda view, theirs: {CHECK: np.ones(len(COMBOS))}
+
+    def watch(self, hand, decide, ours, theirs, path):
+        if len(hand.board) == cards + 1 and hand.view().seat == 1:
+            arrived.append(ours @ self.apart @ theirs)
+            return 0.0
+        return follow(self, hand, decide, ours, theirs, path)
+
+    monkeypatch.setattr(turns.Spot, "_follow", watch)
+    board, history = spot.hand.runout[:cards], list(spot.hand.history)
+    left = [card for card in DECK if card not in board]
+    for card in left:
+        rest = [other for other in left if other != card]
+        spot.hand = Hand([*rest[:4], *board, card, *rest[4:8 - cards]], 0)
+        for event in history:
+            if isinstance(event, PlayerActed):
+                spot.hand.act(event.action)
+        spot.value(Always().decide)
+    assert len(arrived) == len(left)
+    assert np.mean(arrived) == pytest.approx(1)
 
 
 def test_all_in_on_the_flop_counts_many_turns_and_rivers(monkeypatch):

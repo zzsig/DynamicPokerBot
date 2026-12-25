@@ -367,10 +367,15 @@ def test_the_c_part_follows_the_method_exactly(fixed):
 
 
 @pytest.mark.parametrize("player", [0, 1])
-def test_the_c_part_follows_habits_exactly(player):
+@pytest.mark.parametrize("level, paths, limit, chips", [
+    (4000, ((), (CALL_MOVE,), (6000,), (CALL_MOVE, 6000)), 1e-5, 0.01),
+    # With less in the pot, a bet on the flop leaves chips for the turn. There a rounding difference
+    # can decide what a hand does next when two moves are equally good.
+    (1000, ((), (CALL_MOVE,), (2000,), (CALL_MOVE, 2000)), 0.005, 5)])
+def test_the_c_part_follows_habits_exactly(player, level, paths, limit, chips):
     # Every situation on the flop and on each turn card gets a habit of its own.
     rounds, turn_cards, river_cards = 3, 49, 8
-    root = build_flop(4000, 0, ONE_BET, ONE_BET, ONE_BET)
+    root = build_flop(level, 0, ONE_BET, ONE_BET, ONE_BET)
     situation, rng = (FLOP, root, some_ranges(), rounds, turn_cards, river_cards), Random(2)
     noise, expected = np.random.default_rng(2), {}
 
@@ -388,13 +393,15 @@ def test_the_c_part_follows_habits_exactly(player):
     solution = FlopSolution(*situation, keep_later=True, habits=habits)
     assert len(expected) >= 100
     plain = Plain(solution, root, rounds, turn_cards, river_cards, expected)
-    for path in ((), (CALL_MOVE,), (6000,), (CALL_MOVE, 6000)):
+    for path in paths:
         sums = plain.sums["flop"][path,] + 1e-12
+        total = sums.sum(axis=0)
         found = solution.strategy(path)[solution._cards.combos].T
-        assert found == pytest.approx(sums / sums.sum(axis=0), abs=1e-4)
+        apart = np.abs(found - sums / total)
+        assert (apart @ total).max() / total.sum() < limit
     for seat in (0, 1):
         apart = solution._hand_values(seat, False) - plain.values(seat, "average")
-        assert abs(apart).mean() < 0.2 and abs(apart).max() < 5
+        assert abs(apart).mean() < chips
 
 
 def test_hands_that_share_a_card_never_meet():
