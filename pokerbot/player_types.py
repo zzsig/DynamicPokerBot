@@ -20,7 +20,7 @@ import numpy as np
 
 from pokerbot.boards import board_table
 from pokerbot.cards import COMBOS, RANKS
-from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState
+from pokerbot.public import PASSIVE_, RAISE_, PublicState
 
 FILE = Path(__file__).with_name("people.npz")
 NEAR_BASELINE = "plays close to the standard strategy"

@@ -26,7 +26,7 @@ import numpy as np
 
 from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
 from pokerbot.cards import COMBOS
-from pokerbot.player_types import (LEAKS, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types,
+from pokerbot.player_types import (SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types,
                                    size_bin, spot_of, steps_of)
 from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price
 from pokerbot.table import STACK, Action, BoardDealt

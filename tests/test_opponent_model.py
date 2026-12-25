@@ -15,7 +15,7 @@ from pokerbot.opponent_model import (
 from pokerbot.opponents import OPPONENTS, StyleBot
 from pokerbot.player_types import (
     LEAKS, NEAR_BASELINE, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types, spot_of)
-from pokerbot.public import HandRecord, PublicState, price
+from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
 from pokerbot.table import (
     CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand, PlayerActed)
@@ -311,19 +311,22 @@ def test_who_seems_strong_has_to_show_more_before_the_bot_adapts(better):
     assert [trust[1.0, gain] for gain in (3, 5, 6.5, 8)] == pytest.approx([0, 0, 0.5, 1], abs=1e-6)
 
 
-def test_a_large_leak_goes_before_the_type_of_a_strong_player():
+@pytest.mark.parametrize("other, third", [("habits", "strength"), ("strength", "habits")])
+@pytest.mark.parametrize("strong, gain, used", [
+    (0.4, 4.0, ("types", 0.6)), (0.4, 7.0, ("types", 0.6)),  # a weak player's type says more
+    (0.6, 4.0, ("types", 0.4)),  # the other is trusted too, by 0.33, but less
+    (0.6, 5.0, ("other", 0.67)),
+    (0.999, 4.0, ("types", 0.0)), (0.999, 7.0, ("other", 0.67)),
+])
+def test_a_large_leak_goes_before_the_type_of_a_strong_player(other, third, strong, gain, used):
     """The strong type learns the leak too and may predict best, but the bot doesn't adapt to it."""
     model = OpponentModel(make_prior())
     model.models["types"].seen = 100
-    used = {}
-    for strong in (0.4, 0.999):
-        chances = np.append(np.full(len(TYPES), (1 - strong) / len(TYPES)), strong)
-        model.models["types"]._logs = np.log(chances)
-        for gain in (4.0, 7.0):
-            model.gains = {"types": 9.0, "habits": gain, "strength": 1.0}
-            used[strong, gain] = model.best, round(model.trust, 2)
-    assert used[0.4, 4.0] == used[0.4, 7.0] == ("types", 0.6)  # a weak player's type says more
-    assert used[0.999, 4.0] == ("types", 0.0) and used[0.999, 7.0] == ("habits", 0.67)
+    chances = np.append(np.full(len(TYPES), (1 - strong) / len(TYPES)), strong)
+    model.models["types"]._logs = np.log(chances)
+    model.gains = {"types": 9.0, other: gain, third: 1.0}
+    assert model.best == (other if used[0] == "other" else "types")
+    assert model.trust == pytest.approx(used[1], abs=0.01)
 
 
 def test_simple_rules_are_read_better_by_strength_than_by_habits():
