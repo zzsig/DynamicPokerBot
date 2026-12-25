@@ -182,13 +182,13 @@ def test_act_follows_the_chances():
     assert folds == pytest.approx(decision.probability(FOLD), abs=0.03)
 
 
-def every_hand(habits, actions=(), button=0):
+def every_hand(habits, actions=(), button=0, stack=STACK):
     """How often `habits` fold, call and raise, over all starting hands."""
     totals = np.zeros(3)
     for name, ways in WAYS.items():
         hole = f"{name[0]}h {name[1]}{'h' if name.endswith('s') else 's'}"
         theirs = "2c 2d" if "2" not in name else "3c 3d"
-        view = spot(hole, "", actions, button, theirs)
+        view = spot(hole, "", actions, button, theirs, stack)
         fold, more = folding(habits, view), raising(habits, view)
         totals += np.array([fold, 1 - fold - more, more]) * ways / 1326
     return pytest.approx(totals, abs=0.015)

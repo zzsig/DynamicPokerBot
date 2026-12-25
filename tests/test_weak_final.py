@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from pokerbot.weak import AVERAGE, PRACTICE
+from pokerbot.weak_extreme import EXTREME
 from pokerbot.weak_final import FINAL, Moody
 from test_weak import check_every_choice
 
@@ -19,10 +20,10 @@ def test_the_same_name_is_the_same_person():
         assert kind.meet("a").habits == kind.meet("a").habits != kind.meet("b").habits
 
 
-def test_no_player_is_in_both_sets():
-    everyone = [*PRACTICE.values(), *FINAL.values()]
-    assert len({kind.habits for kind in everyone}) == len(everyone) == 17
-    assert all(name == f"final-{number}" for number, name in enumerate(FINAL, 25))
+def test_no_player_is_in_two_sets():
+    everyone = [*PRACTICE.values(), *EXTREME.values(), *FINAL.values()]
+    assert len({kind.habits for kind in everyone}) == len(everyone) == 25
+    assert all(name == f"final-{number}" for number, name in enumerate(FINAL, 33))
 
 
 def test_a_moody_player_changes_for_a_stretch_of_hands():
