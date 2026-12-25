@@ -18,6 +18,8 @@ def test_every_choice_is_legal_and_never_folds_for_free(name):
 def test_the_same_name_is_the_same_person():
     for kind in FINAL.values():
         assert kind.meet("a").habits == kind.meet("a").habits != kind.meet("b").habits
+        # The name also says how someone's habits move with few big blinds.
+        assert kind.meet("a").name == "a"
 
 
 def test_no_player_is_in_two_sets():

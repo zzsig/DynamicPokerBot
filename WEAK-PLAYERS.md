@@ -344,8 +344,14 @@ Raw results: `/mnt/project-files/weak-players/` in the project's shared folder.
 - Calls of a second raise before the flop are still a little too strict, see the table of first cards. And
   everyone likes suited and close cards about equally, `chaser` aside, because too few hands are shown to
   count that for each person.
+- Whoever raised a raise folds far too often when raised again but not all in: 76% instead of 27% with 60 to 160 big
+  blinds, and 72% instead of 19% with 35 to 50. That comes up in about 0.6% of the hands, so it hardly changes the
+  scores. But a bot could learn to raise there with nothing, which would win it nothing from real people. It is to
+  be corrected in the next version.
 - With 8 to 25 big blinds, real opponents call more on the button instead of raising (35% to 39% against 15%). They
   do so with more chips too: other people play with few. A person who is met with 100 first does not start to.
 - With 8 to 35 big blinds, people fold 20% to 35% to a second raise that is not all in, and the casual player 33% to
   42%. On the flop its all ins are nothing or a draw a little too often.
+- With 17 to 50 big blinds, the casual player folds 26% to 30% to an all in of 0.4 to 0.75 pots on the turn, and real
+  people 40%.
 - A person here never changes because of how the bot plays, except as its habits already say.
