@@ -17,7 +17,7 @@ from pokerbot.exploit import ExploitingBot
 from pokerbot.opponent_model import LOOSENESS, OpponentModel, Prior
 from pokerbot.search import SearchStrategy, Settings
 from pokerbot.solver import Sizes
-from pokerbot.table import CALL, CHECK, FOLD, Action, Hand
+from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
                  river=Sizes((1.0,), (), 1), turn_rounds=8, turn_cards=12, river_rounds=20)
@@ -381,6 +381,34 @@ def test_hands_that_end_early_count_as_nothing(prior, monkeypatch):
                         else view.raise_to(view.max_raise_to))
     assert (turns.play_spot(never, prior, MANIAC, ("adapting", "solving"), 0, "a", QUICK)
             == 0).all()
+
+
+@pytest.mark.parametrize("person, solves", [("stored", False), ("solved", True)])
+def test_near_gto_players_can_be_met_too(prior, monkeypatch, person, solves):
+    met, played = [], []
+
+    class Quick:
+        def __init__(self, hand, bot, known, rng):
+            met.append(known.base)
+            played.append(hand)
+
+        def value(self, decide):
+            return 1.0
+
+    monkeypatch.setattr(turns, "Spot", Quick)
+    strategy = StubStrategy()
+    turns.play_spot(strategy, prior, person, ("adapting",), 5, "a", QUICK)
+    assert (type(met[0]) is SearchStrategy) == solves
+    assert (met[0].base if solves else met[0]) is strategy
+    # The stub never raises to anything else before the flop, unlike the people of `weak`.
+    raised = {event.action.raise_to for event in played[0].history[:2] if event.seat == 1
+              and event.action.kind == "raise"}
+    assert raised <= {action.raise_to for action in strategy.spot(Hand(CARDS, 1).view()).actions}
+
+
+def test_a_near_gto_player_is_followed_like_anyone_else(prior):
+    value = turns.play_spot(StubStrategy(), prior, "solved", ("adapting", "both"), 0, "c", QUICK)
+    assert np.isfinite(value).all() and abs(value).max() < STACK
 
 
 def test_players_do_not_affect_each_other(prior):
