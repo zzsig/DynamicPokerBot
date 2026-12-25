@@ -4,6 +4,7 @@ import copy
 import json
 from dataclasses import replace
 from itertools import combinations
+from pathlib import Path
 from random import Random
 
 import numpy as np
@@ -17,6 +18,7 @@ from pokerbot.exploit import ExploitingBot
 from pokerbot.opponent_model import LOOSENESS, OpponentModel, Prior
 from pokerbot.search import SearchStrategy, Settings
 from pokerbot.solver import Sizes
+from pokerbot.stacks import AnyStack
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand, PlayerActed
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
@@ -363,6 +365,9 @@ def test_every_player_is_what_its_name_says(prior):
     assert players["adapting"].strategy is strategy
     for solved in (players["solving"], players["adapting-solved"].strategy):
         assert type(solved) is SearchStrategy and solved.settings == QUICK
+    flop = players["solving-flop"]
+    assert type(flop) is SearchStrategy and flop.base is strategy
+    assert flop.settings == replace(QUICK, first_street="flop")
     for name, bigger, street in (("both", True, "turn"), ("small-bets", False, "turn"),
                                  ("from-flop", True, "flop")):
         bot = players[name]
@@ -490,6 +495,31 @@ def test_the_report():
     assert "both over solving: +3.0 ± 0.0" in text.split("average of 2")[1]
     assert "both over solving: +2.0" in text.split("b\n")[0]
     assert "solving over solving" not in text and "solving over both" not in text
+
+
+def test_the_command_takes_the_opponents_strategy_from_a_folder(prior, monkeypatch, tmp_path):
+    ours, theirs, met, opened = StubStrategy(), StubStrategy(), [], []
+    monkeypatch.setattr(turns, "make_strategy", lambda args: ours)
+    monkeypatch.setattr(turns, "load_prior", lambda strategy, label: prior)
+    monkeypatch.setattr(turns, "open_trained", lambda folder: opened.append(folder) or AnyStack(theirs))
+
+    def play_spot(strategy, prior, person, players, *others, theirs, **more):
+        met.append((strategy, person, theirs))
+        return np.zeros(len(players))
+
+    monkeypatch.setattr(turns, "play_spot", play_spot)
+    path = tmp_path / "turns.json"
+    command = ["turns", "--set", "gto", "--spots", "2", "--workers", "1", "--save", str(path)]
+    monkeypatch.setattr("sys.argv", [*command, "--opponents-from", "other"])
+    turns.main()
+    assert opened == [Path("other")]
+    assert met == [(ours, person, theirs) for _ in range(2) for person in turns.NEAR_GTO]
+    assert json.loads(path.read_text())["opponents_from"] == "other"
+    met.clear()
+    monkeypatch.setattr("sys.argv", command)
+    turns.main()
+    assert {theirs for _, _, theirs in met} == {None}
+    assert json.loads(path.read_text())["opponents_from"] == "own"
 
 
 def test_the_command_saves_every_spot(prior, monkeypatch, tmp_path, capsys):

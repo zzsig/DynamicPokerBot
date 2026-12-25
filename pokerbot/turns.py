@@ -4,6 +4,7 @@
 
 - adapting: `AdaptiveBot`, which looks one action ahead.
 - solving: `SearchStrategy`, which solves the hand without regard to the opponent.
+- solving-flop: the same from the flop on. It only differs with `--street flop`, like from-flop.
 - adapting-solved: `AdaptiveBot` on top of solving, which is how the play page plays.
 - both: `ExploitingBot`, which solves the turn and river against the opponent's habits.
 - small-bets: the same without its bigger bets.
@@ -58,7 +59,7 @@ from pokerbot.sessions import record_hand
 from pokerbot.table import BIG_BLIND, STACK, STREETS, Hand, PlayerActed
 from pokerbot.weak import KnownPerson
 
-PLAYERS = ("adapting", "solving", "adapting-solved", "small-bets", "both", "from-flop")
+PLAYERS = ("adapting", "solving", "solving-flop", "adapting-solved", "small-bets", "both", "from-flop")
 NEAR_GTO = ("stored", "solved")
 HOLES = 40  # hands of the bot in each spot
 TRIES = 25  # hands dealt to find one that reaches the turn
@@ -71,6 +72,7 @@ RUNOUTS = 200  # pairs of cards to come that stand for all of them after an all 
 def make_players(strategy, model: OpponentModel, solving: Settings = Settings()) -> dict:
     """Everything here has `decide(view)`."""
     solved = SearchStrategy(strategy, solving)
+    from_flop = replace(solving, first_street="flop")
 
     def exploiting(settings, bigger_bets=True):
         bot = ExploitingBot(strategy, model, learning=False, solving=settings)
@@ -79,10 +81,11 @@ def make_players(strategy, model: OpponentModel, solving: Settings = Settings())
 
     return {"adapting": AdaptiveBot(strategy, model, learning=False),
             "solving": solved,
+            "solving-flop": SearchStrategy(strategy, from_flop),
             "adapting-solved": AdaptiveBot(solved, model, learning=False),
             "small-bets": exploiting(solving, bigger_bets=False),
             "both": exploiting(solving),
-            "from-flop": exploiting(replace(solving, first_street="flop"))}
+            "from-flop": exploiting(from_flop)}
 
 
 def chance_table(view, decide, holes) -> dict:
