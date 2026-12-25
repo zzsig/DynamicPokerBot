@@ -329,7 +329,7 @@ can't be compared:
    When its call ended the hand, the bettor's result was +0.04 on the scale from -1 to +1, and real people give
    +0.28. So the bot's good hands won too little there. The same bot won 33.2 ± 8.9 from it adapting and
    21.9 ± 8.9 not adapting, and 23.9 ± 4.6 and 14.2 ± 4.4 from its casual player.
-6. The sixth (on main from pull request 31) folded 77% instead of 30% when its raise of a raise was raised again, as
+6. The sixth (only in pull request 31) folded 77% instead of 30% when its raise of a raise was raised again, as
    all before it did. That comes up in about one hand in 100. The same bot won 40.7 ± 9.5 from it adapting and
    32.3 ± 8.8 not adapting, and 35.5 ± 4.5 and 30.0 ± 4.4 from its casual player. Much more seemed reachable,
    219 ± 30 instead of 138 ± 31, because someone who knew all habits could raise there with nothing.
