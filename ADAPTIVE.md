@@ -1040,3 +1040,45 @@ ready yet, so these are practice players, but nothing here was fitted to them.
 3. Against the usual casual player, no range of the gain lies wholly below zero.
 
 If one is missed, the advice is to wait with merging.
+
+## Tables of what people do with each hand
+
+Built on 25 December 2026, to learn more from shown cards and the sizes of bets. Until then the types held
+how often people act in nine kinds of spot, and a simple rule for which hands they do it with. That
+rule was wrong in places. For example, it took a check to whoever raised last as a sign of a poor hand,
+while real people check there with nearly every hand.
+
+**The data.** The hands of 3,843 people with at least 40 two-player hands for up to $1 and $2 in 2009, at most
+100 of each: 330,328 hands and 643,665 decisions. A person's cards count as shown only when they had to show
+them, because they bet last and were called. Others choose whether to show, mostly when they win,
+which would make people look luckier than they are.
+
+**The fit.** For each type, each of 38 kinds of decision and every strength of hand, a table holds the chance of
+folding, of checking or calling, and of betting or raising in each of four sizes. In a decision with a bet to
+call it also depends on the size of that bet. The cards are unknown in most hands, so the fit adds up the
+chance of all 1,326 hands, and finds the tables and the shares of the types that explain all the hands
+best. The tables change smoothly with strength and size, and stay near the average person's where a
+type has few hands. The fit used half of the people, and the other half to compare versions.
+
+**What people do.** A few things that the bot can use now, for the average person:
+
+- They check to whoever raised last with about 85 to 90% of their hands on the flop and turn, great ones included.
+- On the river, those who bet the turn bet again with over 90% of their best hands and with more than half of
+  their worst ones, but with only 25 to 40% of the middling ones.
+- They bet small with middling hands: about half of their river bets with those are at most 0.4 of the pot,
+  against 10 to 20% of the bets with the best hands.
+
+**Prediction on real people.** Both versions followed the first 100 hands of 100 people whose hands the fit
+had not seen. How much better the new one foresees them, in nats per 100 hands:
+
+| | Baseline's habits | Types of run H | Tables |
+| --- | --- | --- | --- |
+| What they did | -169.0 | -144.3 | -140.5 |
+| Cards that they had to show | +1.4 | +2.2 | +2.5 |
+
+The tables are better by 3.8 ± 0.8 for actions and by 0.32 ± 0.26 for cards. The types of run H came from
+counts that included these people, so the comparison favors them.
+
+**Tried and not kept:** 16 types instead of 8, and the size of raises before the flop as a sign of the type.
+Both foresaw actions no better on the same people (-0.1 ± 0.4 and -0.3 ± 0.3).
+
