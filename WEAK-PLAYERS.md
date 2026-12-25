@@ -9,6 +9,7 @@ python -m pokerbot.score --seed 7 --save new.json      # the score, kept for com
 python -m pokerbot.score --report new.json --over old.json   # two versions, same cards and people
 python -m pokerbot.score --reachable 3000              # how much there is to win from each player
 python -m pokerbot.score --set casual --sessions 100   # the usual casual player
+python -m pokerbot.score --set extreme                 # real people with unusual habits
 python -m pokerbot.score --set final --seed 7          # only for the last test of a change
 ```
 
@@ -157,6 +158,34 @@ In pots of 6 big blinds or more, it folds 71% to 80% to bets of two pots and mor
 (51%) and 55% on the river (60%). The counts by size, of shown hands, of first cards and of called river bets
 are in the same folder.
 
+## People with unusual habits
+
+The practice kinds make one mistake clearly and are much like the casual player otherwise. Some real people
+are unusual in many ways at once. `--set extreme` plays eight of them, `extreme-1` to `extreme-8` in
+`pokerbot/weak_extreme.py`. They are drawn at random from the tenth of the 3,228 casual people whose habits
+are the furthest from the middle person's, over 25 habits together and as far as their hands show. None of
+them is in a set for final tests, so anyone may read about them and tune the bot on them.
+
+Someone's few hands hold luck too, so each habit was first drawn from what is likely, given the hands and how
+much people differ. This is what was aimed at, then what the player here does, in % of the times that it could:
+
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Raises first on the button | 40 / 40 | 73 / 74 | 74 / 75 | 39 / 39 | 75 / 75 | 5 / 5 | 88 / 89 | 55 / 55 |
+| Only calls first on the button | 35 / 35 | 1 / 1 | 0 / 0 | 59 / 59 | 0 / 0 | 91 / 91 | 0 / 0 | 27 / 26 |
+| Folds to a first raise | 26 / 26 | 60 / 60 | 46 / 47 | 41 / 41 | 61 / 62 | 32 / 33 | 45 / 45 | 19 / 19 |
+| Bets the flop after raising | 65 / 65 | 11 / 11 | 74 / 75 | 30 / 31 | 85 / 85 | 60 / 59 | 82 / 82 | 92 / 92 |
+| Bets the turn after betting | 48 / 49 | 8 / 10 | 73 / 73 | 19 / 18 | 60 / 58 | 69 / 68 | 53 / 52 | 66 / 65 |
+| Bets the flop when the other player seems weak | 33 / 29 | 2 / 4 | 35 / 36 | 20 / 14 | 43 / 39 | 38 / 24 | 30 / 35 | 71 / 59 |
+| Folds to a bet on the flop | 22 / 28 | 33 / 36 | 64 / 64 | 30 / 30 | 49 / 51 | 45 / 48 | 40 / 45 | 38 / 37 |
+| on the river | 39 / 39 | 41 / 40 | 75 / 76 | 40 / 40 | 62 / 63 | 53 / 53 | 50 / 48 | 52 / 52 |
+| Raises a bet on the flop | 26 / 25 | 10 / 11 | 8 / 8 | 13 / 14 | 21 / 22 | 6 / 6 | 33 / 34 | 16 / 16 |
+| Of shown hands: bets two pair or better | 53 / 53 | 34 / 35 | 81 / 78 | 23 / 23 | 87 / 88 | 43 / 41 | 80 / 77 | 80 / 81 |
+| bets with nothing or a draw | 13 / 23 | 2 / 2 | 27 / 46 | 6 / 10 | 39 / 43 | 3 / 9 | 35 / 45 | 42 / 59 |
+
+Over the 25 habits they are 1.0 to 2.1 standard deviations from the middle person, as was aimed at. A habit
+misses its aim by about half a standard deviation, and betting with nothing is mostly too frequent.
+
 ## Rules for the final set
 
 `pokerbot/weak_final.py` holds eight other players. Each is a real person of the counts, drawn at random:
@@ -164,13 +193,13 @@ about half from everyone, and the others from the tenth of the people who most h
 poor ones, as far as their hands show. They only prove something while nobody tunes the bot to them, so:
 
 - Whoever works on how the bot plays or adapts does not read that file or `tests/test_weak_final.py`, and
-  tunes on the practice set.
+  tunes on the practice, casual and extreme sets.
 - Write the settings and the pass marks down first. Then run the final set once, with a seed that
   nobody has used on it.
-- The players are called final-25 to final-32. Results may be shared, but not how they play.
+- The players are called final-33 to final-40. Results may be shared, but not how they play.
 - The set compares two bots fairly, but its average doesn't say how much the bot would win from real casual
   people, because nearly half of the people were picked for one habit.
-- After a final test has been used to change the bot, the next one needs new players. final-1 to final-24
+- After a final test has been used to change the bot, the next one needs new players. final-1 to final-32
   were used on 2026-12-24 and 25 and are gone.
 
 ## How the score is worked out

@@ -179,7 +179,8 @@ def test_different_players_are_not_compared(tmp_path):
 
 def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_path):
     before = score.people_version("practice")
-    assert before == score.people_version("practice") != score.people_version("final")
+    assert before == score.people_version("practice") == score.people_version("casual")
+    assert len({before, score.people_version("extreme"), score.people_version("final")}) == 3
     code, copy = Path(weak.__file__).read_text(), tmp_path / "weak.py"
     monkeypatch.setattr(weak, "__file__", str(copy))
     for text, same in ((code + "\n# a comment\n", True), (code.replace("  # ", "  # So: "), True),
@@ -190,7 +191,7 @@ def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_p
 
 
 @pytest.mark.parametrize("args", [
-    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-25"), ("--deals", 75),
+    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-33"), ("--deals", 75),
     ("--set", "final", "--player", "nit"), ("--reachable", 2)])
 def test_bad_options(run, args):
     with pytest.raises(SystemExit):
@@ -208,6 +209,11 @@ def test_the_casual_player_has_no_mistake_of_its_own(run):
     assert "casual" in run("--set", "casual", *SMALL[4:])
 
 
+def test_the_extreme_set(run):
+    output = run("--set", "extreme", "--player", "extreme-2", *SMALL[4:])
+    assert "extreme-2" in output and "adapting over baseline" in output
+
+
 def test_one_bot_and_the_final_set(run):
-    output = run("--set", "final", "--player", "final-25", *SMALL[4:], "--bots", "baseline")
-    assert "final-25" in output and "adapting" not in output
+    output = run("--set", "final", "--player", "final-33", *SMALL[4:], "--bots", "baseline")
+    assert "final-33" in output and "adapting" not in output

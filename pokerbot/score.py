@@ -10,8 +10,11 @@ To compare two versions of the bot, save each with `--save`, using the same seed
 `--set casual` plays the usual casual player, who makes no mistake much more than others do. Few people
 are like the practice kinds, so this says more about whom the bot will mostly meet.
 
+`--set extreme` plays eight real people whose habits are unusual in many ways, and not in one as those
+of the practice kinds are. They are for practice too: see `weak_extreme`.
+
 `--set final` plays the kinds in `weak_final` instead. They are for one last test of a finished
-change: the bot must never be tuned on them, so they are only called final-25, final-26 and so on.
+change: the bot must never be tuned on them, so they are only called final-33, final-34 and so on.
 
 `--reachable HANDS` shows how much there is to win: what someone wins who knows every person's exact
 habits from the first hand (see `attack`). That is not perfect play, so even more may be possible.
@@ -32,7 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pokerbot import weak, weak_final
+from pokerbot import weak, weak_extreme, weak_final
 from pokerbot.adaptive import AdaptiveBot, AdaptSettings
 from pokerbot.attack import Attacker, attack_hand
 from pokerbot.boards import warm_up
@@ -46,7 +49,7 @@ from pokerbot.sessions import play_session, summary
 from pokerbot.weak import KnownPerson
 
 SETS = {"practice": weak.PRACTICE, "casual": {"casual": weak.Kind(weak.AVERAGE)},
-        "final": weak_final.FINAL}
+        "extreme": weak_extreme.EXTREME, "final": weak_final.FINAL}
 BOTS = ("baseline", "adapting")
 WINDOWS = (50, 100, 300)  # the score covers the hands from the first up to each of these
 BLOCK = 50  # results are kept as an average for every so many deals
@@ -148,7 +151,8 @@ def reachable(kinds: dict, hands: int, seed: int, workers: int = 1) -> dict:
 
 def people_version(name: str) -> str:
     """Changes when the code of a set's players does, because then results cannot be compared."""
-    modules = (weak, weak_final) if name == "final" else (weak,)
+    own = {"extreme": weak_extreme, "final": weak_final}.get(name)
+    modules = (weak, own) if own else (weak,)
     text = "".join(without_comments(Path(module.__file__).read_text()) for module in modules)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
