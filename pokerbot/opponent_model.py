@@ -48,6 +48,7 @@ class LearningSettings:
     memory_hands: float = 1000.0  # evidence this old counts about a third
     trust_memory: float = 100.0  # decisions over which predictions are judged
     trust_needed: float = 3.0  # predictive gain (in nats) for full trust
+    strong_margin: float = 5.0  # how much more of it a player close to the baseline has to show
     surprise: float = 4.0  # predictive loss that means the opponent has changed
     near_baseline: float = 0.25  # the starting chance of a player close to the baseline
     type_head_start: float = 2.0  # predictive gain (in nats) that the type model starts with
@@ -470,21 +471,16 @@ class TypeModel(Beliefs):
 
         `weights` says how likely each type (row) is to hold each hand.
         """
-        rules, near = self._expected(state, seat)
-        result = np.empty((len(rules) + 1, len(COMBOS), 3))
-        result[:-1] = rules[:, hand_steps(state.board)]
-        baseline = self.types.prior
-        result[-1] = habit_chances(weights[-1], table.order, near, baseline.bluff, baseline.loose)
-        return result
+        return self._expected(state, seat)[0][:, hand_steps(state.board)]
 
     def by_strength(self, state: PublicState, seat: int, strength: np.ndarray) -> np.ndarray:
         """The three chances, along a new last axis, for hands of any strengths.
 
         This is for spots after the flop, because before it people don't rank hands by strength. It is for
-        an opponent who is of one of the types. If they are close to the baseline instead, they act at
+        an opponent who is of one of the types. If they are close to the baseline instead, they act about at
         `near_rates`. The last of `shares` is the chance of that.
         """
-        rules = self._expected(state, seat)[0]
+        rules = self._expected(state, seat)[0][:-1]
         # Not taken from `shares`, which can all be 0 for the weak types after a long session.
         return np.einsum("t,txa->xa", _softmax(self._logs[:-1]), rules)[steps_of(strength)]
 
@@ -500,9 +496,11 @@ class TypeModel(Beliefs):
         if key not in self._cache:
             spot = spot_of(kind)
             habits = np.array([_softmax(row) for row in self._habits[spot]])
-            self._cache[key] = (
-                np.einsum("th,athx->txa", habits, self.types.rules(kind, size, can_raise)),
-                _softmax(self._leaks[spot]) @ self.types.near_rates(kind, situation))
+            leaks = _softmax(self._leaks[spot])
+            rules = np.einsum("th,athx->txa", habits, self.types.rules(kind, size, can_raise))
+            near = np.einsum("h,ahx->xa", leaks, self.types.near_rules(kind, size, can_raise))
+            self._cache[key] = (np.concatenate([rules, near[None]]),
+                                leaks @ self.types.near_rates(kind, situation))
         return self._cache[key]
 
     def chances(self, state, seat, weights, table):
@@ -513,7 +511,7 @@ class TypeModel(Beliefs):
         reader = self.read(record.history, record.button, record.seat, record.hole, record.stack)
         self._logs = self._logs + np.log(reader.explained(record.shown))
         self._logs -= self._logs.max()
-        seat, types = 1 - record.seat, len(self.types.common)
+        seat, types = 1 - record.seat, len(self._logs)
         for (state, _, action, _), weights in zip(reader.decisions, reader.by_type):
             kind, size = kind_of(state, seat)
             spot, steps = spot_of(kind), hand_steps(state.board)
@@ -522,10 +520,12 @@ class TypeModel(Beliefs):
                 strengths[:, steps[combo_index(record.shown)]] = 1
             else:
                 strengths = np.array([np.bincount(steps, weights=row, minlength=STEPS)
-                                      for row in weights[:-1]])
-            rules = self.types.rules(kind, size, state.can_raise(seat))[action]
-            self._habits[spot] += np.log(np.einsum("thx,tx->th", rules, strengths))
-            self._leaks[spot] += np.log(self.types.near_rates(kind, state.situation(seat))[:, action])
+                                      for row in weights])
+            can_raise = state.can_raise(seat)
+            rules = self.types.rules(kind, size, can_raise)[action]
+            self._habits[spot] += np.log(np.einsum("thx,tx->th", rules, strengths[:-1]))
+            near = self.types.near_rules(kind, size, can_raise)[action]
+            self._leaks[spot] += np.log(near @ strengths[-1])
         self.seen += len(reader.decisions)
         self._cache = {}
 
@@ -617,12 +617,16 @@ class OpponentModel(Beliefs):
         """0 to 1: how far to go by the best model.
 
         The type model says so itself, by how unlikely it finds a player close to the baseline. The
-        others are trusted once they have predicted this opponent better than the prior.
+        others are trusted once they have predicted this opponent better than the prior. Strong
+        players differ a little from each other too, and shifting for that only costs. So the
+        closer to the baseline the opponent seems, the more the others have to show.
         """
+        types = self.models["types"]
+        strong = float(types.shares[-1])
         if self.best == "types":
-            types = self.models["types"]
-            return 1 - float(types.shares[-1]) if types.seen else 0.0
-        return min(1.0, max(0.0, self.gains[self.best] / self.settings.trust_needed))
+            return 1 - strong if types.seen else 0.0
+        shown = self.gains[self.best] - self.settings.strong_margin * strong
+        return min(1.0, max(0.0, shown / self.settings.trust_needed))
 
     def chances(self, state, seat, weights, table):
         return self.models[self.best].chances(state, seat, weights, table)

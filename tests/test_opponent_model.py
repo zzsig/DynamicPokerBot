@@ -222,39 +222,6 @@ def test_no_evidence_means_no_trust():
     assert OpponentModel(make_prior()).trust == 0
 
 
-class Usual:
-    """Acts exactly at the prior's rates, with cards chosen the prior's way."""
-
-    def __init__(self, prior):
-        self.prior = prior
-
-    def new_hand(self):
-        pass
-
-    def act(self, view, rng):
-        state = PublicState(view.button)
-        for event in view.history:
-            state.apply(event)
-        weights, _ = follow(self.prior, view.history, view.button, 1 - view.seat, ())
-        row = self.prior.chances(state, view.seat, weights, board_table(view.board))[
-            combo_index(view.hole)]
-        kind = rng.choices(range(3), row)[0]
-        if kind == 2:
-            return view.raise_to(3 * max(view.street_bets) or 200)
-        return FOLD if kind == 0 else view.passive
-
-
-def test_a_player_without_a_leak_earns_little_trust():
-    prior = make_prior()
-    trusts = []
-    for seed in range(3):
-        model = OpponentModel(prior)
-        for record in hands_against(Usual(prior), 150, seed=seed):
-            model.learn(record)
-            trusts.append(model.trust)
-    assert np.mean(trusts) < 0.25
-
-
 def test_old_evidence_fades():
     model = OpponentModel(make_prior(), LearningSettings(memory_hands=10))
     folding, calling = Fixed(0.95, 0.0), Fixed(0.0, 0.0)
@@ -316,7 +283,8 @@ def test_the_model_that_predicts_better_is_used(better):
     model.gains = dict.fromkeys(model.models, 1.0) | {better: 2.0}
     assert model.best == better
     if better != "types":  # the type model says itself how far it can be trusted
-        assert model.trust == pytest.approx(2 / 3)
+        doubt = model.settings.strong_margin * model.settings.near_baseline
+        assert model.trust == pytest.approx((2 - doubt) / 3) and model.trust > 0.2
     state = PublicState(1)
     table = board_table(())
     assert (model.chances(state, 1, EVEN, table)
@@ -326,6 +294,21 @@ def test_the_model_that_predicts_better_is_used(better):
     assert model.evidence("preflop blind") == model.models[better].evidence("preflop blind")
     read = model.read((), 1, 0, ("As", "Ah"))
     assert read.beliefs is model.models[better]
+
+
+@pytest.mark.parametrize("better", ["habits", "strength"])
+def test_who_seems_strong_has_to_show_more_before_the_bot_adapts(better):
+    """Strong players differ a little from each other, and shifting for that only costs."""
+    model, trust = OpponentModel(make_prior()), {}
+    for strong in (0.0, 0.5, 1.0):
+        chances = np.append(np.full(len(TYPES), (1 - strong) / len(TYPES)), strong)
+        model.models["types"]._logs = np.log(chances + 1e-12)
+        for gain in (3, 5, 6.5, 8):
+            model.gains = dict.fromkeys(model.models, 0.0) | {better: gain}
+            trust[strong, gain] = model.trust
+    assert [trust[0.0, gain] for gain in (3, 5, 6.5, 8)] == pytest.approx([1, 1, 1, 1], abs=1e-6)
+    assert [trust[0.5, gain] for gain in (3, 5, 6.5, 8)] == pytest.approx([0.5 / 3, 2.5 / 3, 1, 1], abs=1e-6)
+    assert [trust[1.0, gain] for gain in (3, 5, 6.5, 8)] == pytest.approx([0, 0, 0.5, 1], abs=1e-6)
 
 
 def test_simple_rules_are_read_better_by_strength_than_by_habits():
@@ -376,7 +359,10 @@ TYPES = player_types(make_prior()).names[:-1]
 
 
 class OfType:
-    """A person of one type: one set of habits for each spot, picked by `seed`."""
+    """A person of one type: one set of habits for each spot, picked by `seed`.
+
+    The type near the baseline is played without a leak.
+    """
 
     def __init__(self, name, seed):
         self.types = player_types(make_prior())
@@ -392,9 +378,13 @@ class OfType:
         for event in view.history:
             state.apply(event)
         kind, size = kind_of(state, view.seat)
-        rules = self.types.rules(kind, size, state.can_raise(view.seat))
-        step = hand_steps(view.board)[combo_index(view.hole)]
-        action = rng.choices(range(3), rules[:, self.row, self.habits[spot_of(kind)], step])[0]
+        step, can_raise = hand_steps(view.board)[combo_index(view.hole)], state.can_raise(view.seat)
+        if self.row == len(TYPES):
+            chances = self.types.near_rules(kind, size, can_raise)[:, 0, step]
+        else:
+            chances = self.types.rules(kind, size, can_raise)[
+                :, self.row, self.habits[spot_of(kind)], step]
+        action = rng.choices(range(3), chances)[0]
         if action == 2:
             if view.street == "preflop":
                 return view.raise_to(3 * max(view.street_bets))
@@ -406,7 +396,7 @@ class OfType:
 
 def test_the_bot_mostly_trusts_its_picture_of_people_after_one_hand():
     trust = [learned(OfType(name, 1), 1).trust for name in TYPES]
-    assert 0.8 < np.mean(trust) < 0.95
+    assert 0.7 < np.mean(trust) < 0.95
 
 
 def test_people_of_a_common_type_are_recognized_within_25_hands():
@@ -423,6 +413,31 @@ def test_people_of_a_common_type_are_recognized_within_25_hands():
 def test_a_weak_player_is_soon_told_from_the_baseline():
     trust = [learned(OfType(name, seed), 25, seed).trust for name in TYPES for seed in range(2)]
     assert np.mean(trust) > 0.8
+
+
+def test_a_strong_player_is_soon_recognized_and_stays_so():
+    """Final test K: after 300 hands the bot still took one in six for a weak player."""
+    for seed in range(4):
+        model, near, trust = OpponentModel(make_prior()), [], []
+        for record in hands_against(OfType(NEAR_BASELINE, seed), 150, seed):
+            model.learn(record)
+            near.append(model.models["types"].shares[-1])
+            trust.append(model.trust)
+        assert min(near[60:]) > 0.9 and np.mean(trust) < 0.3, seed
+
+
+class Caller(OfType):
+    """A strong player who calls with most of the hands that they should fold."""
+
+    def act(self, view, rng):
+        action = super().act(view, rng)
+        return view.passive if action == FOLD and rng.random() < 0.8 else action
+
+
+def test_a_strong_player_with_a_large_leak_is_adapted_to():
+    """They seem closer to the baseline than to any type of weak player."""
+    trust = [learned(Caller(NEAR_BASELINE, seed), 120, seed).trust for seed in range(4)]
+    assert np.mean(trust) > 0.6
 
 
 def test_the_type_model_starts_with_no_opinion_and_no_trust():
@@ -528,7 +543,8 @@ def test_what_a_type_expects_changes_with_every_hand():
         model.learn(record, None)
         expected.append(model.by_type(state, 0, everyone, table))
     folds = [chances[:, :, 0].mean(axis=1) for chances in expected]
-    assert (folds[-1] > folds[0] + 0.01).all()
+    assert (folds[-1][:-1] > folds[0][:-1] + 0.01).all()
+    assert folds[-1][-1] > folds[0][-1]  # a leak near the baseline takes longer to find
 
 
 def test_each_price_gets_its_own_answer():
@@ -549,7 +565,7 @@ def test_a_leak_of_a_player_near_the_baseline_is_learned():
     prior = make_prior()
     model, state = learned(Fixed(0.75, 0.0), 40).models["types"], PublicState(1).after_raise(1, 300)
     usual = prior.rates(state.situation(0))[0]
-    assert model.near_rates(state, 0)[0] > usual + 0.15
+    assert model.near_rates(state, 0)[0] > usual + 0.1
     assert TypeModel(prior).near_rates(state, 0)[0] == pytest.approx(usual, abs=0.05)
 
 
@@ -728,10 +744,11 @@ def test_the_two_parts_of_a_read_make_up_the_whole():
     table = board_table(state.board)
     whole = EVEN @ model.chances(state, 0, EVEN, table)
     typical = EVEN @ model.by_strength(state, 0, table.strength)
-    usual = model.near_rates(state, 0)
-    assert (1 - near) * typical + near * usual == pytest.approx(whole)
+    everyone = np.tile(EVEN, (len(model.shares), 1))
+    strong = EVEN @ model.by_type(state, 0, everyone, table)[-1]
+    assert (1 - near) * typical + near * strong == pytest.approx(whole)
     assert model.by_strength(state, 0, table.strength.reshape(2, -1)).shape == (2, 663, 3)
-    assert abs(typical - usual).max() > 0.05
+    assert abs(typical - strong).max() > 0.03
 
 
 def test_the_weak_types_can_be_asked_about_when_none_of_them_is_likely():
@@ -745,7 +762,7 @@ def test_the_weak_types_can_be_asked_about_when_none_of_them_is_likely():
 
 def test_types_are_given_up_when_another_model_predicts_better():
     model = OpponentModel(make_prior())
-    model.gains = {"types": 0.5, "habits": 0.0, "strength": 3.0}
+    model.gains = {"types": 0.5, "habits": 0.0, "strength": 5.0}
     assert model.best == "strength" and model.trust == 1
 
 

@@ -9,8 +9,8 @@ from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
 from pokerbot.opponents import OPPONENTS
 from pokerbot.player_types import (
-    BET, BET_AGAIN, BLIND, INTO, KEEPS_ON, LEADS, LIMPED, NEAR_BASELINE, RAISED, RERAISED,
-    SAMPLES, SPOTS, SPREAD, STABS, STEPS, PlayerTypes, hand_steps, kind_of, player_types,
+    BET, BET_AGAIN, BLIND, INTO, KEEPS_ON, LEADS, LEAKS, LIMPED, NEAR_BASELINE, RAISED,
+    RERAISED, SAMPLES, SPOTS, SPREAD, STABS, STEPS, PlayerTypes, hand_steps, kind_of, player_types,
     size_bin, spot_of, steps_of)
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
 from pokerbot.table import CALL, CHECK, Action, Hand, PlayerActed
@@ -88,11 +88,15 @@ def test_all_types_only_do_what_is_legal(types):
         rules = types.rules(kind, size, can_raise)
         assert rules.shape == (3, len(types.common), SAMPLES, STEPS)
         assert rules.min() >= 0 and rules.sum(axis=0) == pytest.approx(1, abs=1e-5)
+        strong = types.near_rules(kind, size, can_raise)
+        assert strong.shape == (3, LEAKS, STEPS)
+        assert strong.min() >= 0 and strong.sum(axis=0) == pytest.approx(1, abs=1e-5)
         near = types.near_rates(kind, situation)
         assert near.min() >= 0 and near.sum(axis=1) == pytest.approx(1)
         legal = {FOLD_: " free" not in situation, PASSIVE_: True, RAISE_: can_raise}
         for action, allowed in legal.items():
             assert ((rules[action] > 0) == allowed).all()
+            assert ((strong[action] > 0) == allowed).all()
             assert ((near[:, action] > 0) == allowed).all()
 
 
@@ -151,22 +155,31 @@ def test_great_hands_bet_larger_than_middling_ones(types):
         assert large[-2:].mean() > large[STEPS // 2:int(0.8 * STEPS)].mean() + 0.1
 
 
-def test_the_player_near_the_baseline_bets_the_sizes_of_the_average_person(types):
-    sizes = types.bet_sizes("river bet by leader", 0.5)
-    assert sizes.shape == (len(types.common) + 1, STEPS, 4) and sizes.min() > 0.01
-    assert sizes.sum(axis=2) == pytest.approx(1)
-    assert (sizes[-1] <= sizes[:-1].max(axis=0) + 1e-9).all()
-    assert (sizes[-1] >= sizes[:-1].min(axis=0) - 1e-9).all()
-
-
-def test_the_average_person_counts_common_types_more(types):
-    """The near-baseline row of the sizes: of all people's raises there, how many have each size."""
+def test_the_player_near_the_baseline_bets_its_sizes_or_those_of_people(types):
+    """Half of each, because another strong player may like other sizes."""
     for kind, size in (("river bet by leader", 0.5), ("turn free self first", 0.0)):
         raises = np.exp(types._usual(kind, size)[:, :, 2:])
+        # Of all people's raises there, how many have each size: common types count more.
         people = sum(share * chances for share, chances in zip(types.common, raises))
-        expected = 0.95 * people / people.sum(axis=1, keepdims=True) + 0.05 / 4
-        assert types.bet_sizes(kind, size)[-1] == pytest.approx(expected)
-        assert abs(expected - types.bet_sizes(kind, size)[:-1].mean(axis=0)).max() > 0.01
+        halves = [chances / chances.sum(axis=1, keepdims=True) for chances in (people, raises[-1])]
+        sizes = types.bet_sizes(kind, size)
+        assert sizes.shape == (len(types.common) + 1, STEPS, 4) and sizes.min() > 0.01
+        assert sizes.sum(axis=2) == pytest.approx(1)
+        assert sizes[-1] == pytest.approx(0.95 * (halves[0] + halves[1]) / 2 + 0.05 / 4)
+        assert abs(halves[0] - halves[1]).max() > 0.1
+
+
+def test_strong_players_bluff_more_and_fold_poor_hands_more_than_people(types):
+    """What tells them from weak players, although both may bet and fold as often."""
+    poor, good = slice(0, STEPS // 4), slice(int(0.85 * STEPS), None)
+    for kind in ("flop free nobody second", "turn free other second quiet",
+                 "river free self second quiet", "river free other second"):
+        strong = types.near_rules(kind, 0.0)[RAISE_][0]
+        assert strong[poor].mean() > average(types, kind, 0, poor)[1] + 0.1, kind
+    for kind in ("pre raised", "turn bet by leader", "river bet by other", "raised"):
+        strong = types.near_rules(kind, 0.0)[FOLD_][0]
+        assert strong[poor].mean() > average(types, kind, 0, poor)[0] + 0.05, kind
+        assert strong[good].mean() < average(types, kind, 0, good)[0] - 0.05, kind
 
 
 def test_the_sizes_of_raises_depend_on_the_bet_they_answer(types):
@@ -262,6 +275,17 @@ def test_half_of_the_players_near_the_baseline_have_no_leak(types):
         same = np.isclose(rates, usual).all(axis=1)
         assert same.mean() == 0.5
         assert rates[~same, FOLD_].min() < usual[FOLD_] < rates[:, FOLD_].max()
+
+
+def test_a_leak_makes_a_strong_player_fold_or_raise_more_with_every_hand(types):
+    """The same leaks count for `near_rates` and `near_rules`."""
+    for kind in ("pre blind", "flop bet by leader"):
+        leaks, rules = types._leaks[spot_of(kind)], types.near_rules(kind, 0.0)
+        assert (leaks[:LEAKS // 2] == 1).all() and (rules[:, :LEAKS // 2] == rules[:, :1]).all()
+        for action, factor in ((FOLD_, leaks[:, 0]), (RAISE_, leaks[:, 1])):
+            step = np.argmin(abs(rules[action, 0] - 0.3))  # a hand that they sometimes do it with
+            odds = rules[action, :, step] / rules[PASSIVE_, :, step]
+            assert odds / odds[0] == pytest.approx(factor, rel=0.01)
 
 
 def test_types_are_shared_and_always_the_same():

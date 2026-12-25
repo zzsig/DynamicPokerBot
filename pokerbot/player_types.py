@@ -2,13 +2,15 @@
 
 A type says how often such players bet, raise, call and fold in each kind of decision, with hands of each
 strength, and how large they bet with them. People of one type still differ, so a type stands for `SAMPLES`
-different sets of habits in every spot. One further type plays the baseline, perhaps with a leak.
+different sets of habits in every spot. One further type plays close to the baseline, perhaps with a leak.
 
 `opponent_model.TypeModel` learns which type an opponent is and, within it, which habits they have.
 
 `people.npz` holds the types. They were fitted to 330,328 two-player hands of 3,843 real people in 2009, as
 ADAPTIVE.md describes. Source of the hands: Juho Kim, A Dataset of Poker Hand Histories,
 doi 10.5281/zenodo.24632964, CC BY 4.0. No test opponent of `opponents`, `practice` or `weak` was used.
+The last type, `near`, has the same form, but was fitted to 400,000 hands of the standard strategy
+`stack-sizes-v1` with 100 big blinds, half against itself and half against casual players.
 """
 
 from functools import lru_cache
@@ -124,7 +126,8 @@ class PlayerTypes:
     def __init__(self, prior):
         self.prior = prior
         saved = np.load(FILE)
-        self._logits = saved["logits"].astype(float)  # type, block, knot of strength, action
+        # Type, block, knot of strength, action. The last type is the one near the baseline.
+        self._logits = np.concatenate([saved["logits"], saved["near"][None]]).astype(float)
         self.common = saved["shares"].astype(float)  # how common each type is
         self._knots, self._sizes = saved["knots"], saved["sizes"]
         self._first = {}
@@ -163,33 +166,49 @@ class PlayerTypes:
         return np.einsum("ks,tka->tsa", between, logits)
 
     def rules(self, kind: str, size: float, can_raise: bool = True) -> np.ndarray:
-        """The three chances (first axis) for each type, sample and step of strength."""
+        """The three chances (first axis) for each type, sample and step of strength.
+
+        The baseline type is left out: see `near_rules`.
+        """
         key = kind, size, can_raise
         if key not in self._tables:
-            usual, habits = np.exp(self._usual(kind, size))[:, None], self._habits[spot_of(kind)]
-            shift = {name: values[:, :, None] for name, values in habits.items()}
-            up = usual[..., 2:].sum(-1) * np.exp(shift["raises"] + shift["honest"] * (2 * _MIDDLE - 1))
-            fold = usual[..., 0] * np.exp(shift["folds"])
-            table = np.stack([fold, np.broadcast_to(usual[..., 1], up.shape), up])
-            table /= table.sum(axis=0)
-            if not can_raise:
-                table[PASSIVE_] += table[RAISE_]
-                table[RAISE_] = 0
-            legal = np.array([" free" not in kind and kind != "pre limped", True, can_raise])
-            table = np.where(legal[:, None, None, None], np.maximum(table, RARELY), 0)
-            self._tables[key] = (table / table.sum(axis=0)).astype(np.float32)
+            habits = self._habits[spot_of(kind)]
+            folds, raises, honest = (habits[name][:, :, None] for name in ("folds", "raises", "honest"))
+            self._tables[key] = self._table(kind, size, can_raise, slice(-1), folds,
+                                            raises + honest * (2 * _MIDDLE - 1))
         return self._tables[key]
 
-    def bet_sizes(self, kind: str, size: float) -> np.ndarray:
-        """How likely a bet or raise has each of the four sizes, by type and strength.
+    def near_rules(self, kind: str, size: float, can_raise: bool = True) -> np.ndarray:
+        """The three chances (first axis) for each leak and step of strength of the baseline type."""
+        key = NEAR_BASELINE, kind, size, can_raise
+        if key not in self._tables:
+            folds, raises = np.log(self._leaks[spot_of(kind)]).T[:, None, :, None]
+            self._tables[key] = self._table(kind, size, can_raise, slice(-1, None), folds, raises)[:, 0]
+        return self._tables[key]
 
-        The last row is for the type near the baseline, and is the average person's.
-        """
+    def _table(self, kind, size, can_raise, types, folds, raises) -> np.ndarray:
+        """`folds` and `raises` say how much higher the log odds of those are than usual."""
+        usual = np.exp(self._usual(kind, size)[types])[:, None]
+        up = usual[..., 2:].sum(-1) * np.exp(raises)
+        fold = np.broadcast_to(usual[..., 0] * np.exp(folds), up.shape)
+        table = np.stack([fold, np.broadcast_to(usual[..., 1], up.shape), up])
+        table /= table.sum(axis=0)
+        if not can_raise:
+            table[PASSIVE_] += table[RAISE_]
+            table[RAISE_] = 0
+        legal = np.array([" free" not in kind and kind != "pre limped", True, can_raise])
+        table = np.where(legal[:, None, None, None], np.maximum(table, RARELY), 0)
+        return (table / table.sum(axis=0)).astype(np.float32)
+
+    def bet_sizes(self, kind: str, size: float) -> np.ndarray:
+        """How likely a bet or raise has each of the four sizes, by type and strength."""
         key = kind, size
         if key not in self._bets:
             chances = np.exp(self._usual(kind, size)[..., 2:])
-            chances = np.concatenate([chances, np.einsum("t,tsa->sa", self.common, chances)[None]])
+            people = np.einsum("t,tsa->sa", self.common, chances[:-1])
             chances /= chances.sum(-1, keepdims=True)
+            # Other strong players may like other sizes than the baseline does.
+            chances[-1] = (chances[-1] + people / people.sum(-1, keepdims=True)) / 2
             self._bets[key] = 0.95 * chances + 0.05 / chances.shape[-1]
         return self._bets[key]
 

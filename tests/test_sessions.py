@@ -544,6 +544,21 @@ def test_adapting_on_a_trained_strategy(command, tmp_path):
     assert command.made == [("trained", folder)]
 
 
+def test_strong_opponents_can_play_another_trained_strategy(command, monkeypatch, tmp_path):
+    ours, other, saved = tmp_path / "ours", tmp_path / "other", tmp_path / "result.json"
+    command(calibrate, "--trained", str(ours), "--hands", "40", "--workers", "1")
+    command.made.clear()
+    met, compare = [], sessions.compare
+    monkeypatch.setattr(sessions, "compare", lambda setup, *args: met.append(
+        (setup.strategy, setup.opponent_strategy)) or compare(setup, *args))
+    command(sessions, *SHORT, "--trained", str(ours), "--players", "adapting",
+            "--opponents-from", str(other), "--save", str(saved))
+    assert command.made == [("trained", ours), ("trained", other)]
+    (bots, theirs), = met
+    assert isinstance(theirs, StubStrategy) and theirs is not calibrate.stored(bots)
+    assert json.loads(saved.read_text())["opponents_from"] == str(other)
+
+
 @pytest.mark.parametrize("args, message", [
     (["--players", "candidate"], "needs --try"), (["--try", "cup=1"], "unknown settings"),
     (["--trained", "ours", "--gaps", "uniform"], "not allowed with")])

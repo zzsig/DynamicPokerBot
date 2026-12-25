@@ -10,6 +10,7 @@
 
 The opponents that play a strategy with a fault use the bot's own stored strategy. To compare bots
 that play different strategies, give them the same opponents with `--opponents-from published`.
+To meet strong players who don't play the bot's own strategy, name the folder of another one there.
 
 A session is played by two separate copies of the player, one for each side of every deal, so
 neither sees a deal twice. Sessions are independent, so the 95% range is worked out over
@@ -32,7 +33,8 @@ from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior, stored
 from pokerbot.cards import DECK
 from pokerbot.cli import (
-    add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
+    add_strategy_options, check_file, commit, make_strategy, open_trained, strategy_details,
+    strategy_label)
 from pokerbot.exploit import ExploitingBot
 from pokerbot.match import Result, play_hand, run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings, OpponentModel
@@ -324,6 +326,13 @@ def opponents_in(name: str) -> list[str]:
                  "all": PRACTICE}[name])
 
 
+def opponents_strategy(name: str):
+    """What `--opponents-from` names, or None for the bot's own strategy."""
+    if name == "own":
+        return None
+    return GtoStrategy() if name == "published" else stored(open_trained(Path(name)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -335,8 +344,9 @@ def main():
                         help="all but candidate and exploiting by default")
     parser.add_argument("--try", dest="changes", nargs="+", metavar="NAME=VALUE",
                         help="also play the candidate, which has these settings changed")
-    parser.add_argument("--opponents-from", choices=("own", "published"), default="own",
-                        help="the strategy that the opponents with a fault play")
+    parser.add_argument("--opponents-from", default="own", metavar="STRATEGY",
+                        help="the strategy that `itself` and the opponents with a fault play: "
+                             "`own`, `published`, or the folder of a trained one")
     parser.add_argument("--sessions", type=int, default=40)
     parser.add_argument("--hands", type=int, default=1000, help="deals in each session")
     parser.add_argument("--seed", type=int, default=1)
@@ -373,7 +383,7 @@ def main():
     candidate = changed_settings(args.changes, adapt) if args.changes else None
     setup = Setup(strategy, load_prior(strategy, strategy_label(args, solve=False)),
                   hands=args.hands, seed=args.seed, adapt=adapt, candidate=candidate,
-                  opponent_strategy=GtoStrategy() if args.opponents_from == "published" else None,
+                  opponent_strategy=opponents_strategy(args.opponents_from),
                   learn_first=args.learn_first)
     if "average-model" in players:
         setup.train_average_model()

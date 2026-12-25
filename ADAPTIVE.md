@@ -41,8 +41,9 @@ at a showdown. It never sees folded cards. Three models learn side by side:
 
 The model that has predicted this opponent best is used. Types has a head start, because it is the only
 one that knows something after a few hands. The other two take over if the opponent fits no type.
-They count only while they predict better than the baseline's own habits do. Old evidence fades, and a run
-of bad predictions wipes most of it.
+They count only while they predict better than the baseline's own habits do, and the closer to the baseline
+the opponent seems, the more of that they have to show: strong players differ a little from each other too,
+and shifting for that only costs. Old evidence fades, and a run of bad predictions wipes most of it.
 
 **Recognizing types.** Before the first hand the bot takes the opponent to be close to the baseline with a
 chance of 25%, and otherwise of each of the eight types as often as real people are. After every hand each
@@ -67,7 +68,8 @@ Each type is a table of how often its people fold, check or call, and bet or rai
 for 38 kinds of decision and every strength of hand. The tables were fitted to 330,328 hands of 3,843 real
 people, who played for small money in 2009, in Juho Kim's
 [Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.24632964) (CC BY 4.0). See "Tables of what
-people do with each hand" below.
+people do with each hand" below. The player close to the baseline is a table of the same form, fitted to
+400,000 hands of the standard strategy with 100 big blinds, perhaps with a leak in some kinds of spot.
 
 The bot trusts this read as far as it doubts that the opponent is close to the baseline. Before the first
 hand it does not use it at all, so it opens with the baseline.
@@ -108,6 +110,8 @@ python -m pokerbot.sessions --try cap=0.6 worthwhile=100   # compare changed set
 - Opponents with a planted fault play the bot's own stored strategy, without solving. They change
   with the strategy, so results on two strategies are not comparable unless both use
   `--opponents-from published`.
+- Always test against strong players who play another strategy too, with `--opponents-from FOLDER`. The bot
+  knows its own strategy best, so `itself` is the easiest strong player to recognize.
 - Every strategy uses the same settings, the bold ones that run F found on the strategy we trained
   ourselves. To play the cautious ones from before in `pokerbot.sessions`, add
   `--try cap=0.8 evidence_needed=20`. Runs A to E used the cautious ones.
@@ -1305,3 +1309,116 @@ Marks:
 
 If any mark but 2 is missed, the advice is not to merge this. The run does not test an opponent who misleads the
 bot on purpose, and it does not test solving.
+
+## Results of run K
+
+Commit 6e84a91 against main at 703b160, on 25 December 2026, both joined with da4018b of pull request 31. Gains
+over main in bb/100 with 95% ranges. The reviewer worked them out again from the saved sessions.
+
+| Player | Main, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 |
+| --- | --- | --- | --- | --- | --- |
+| final-33 | +30.1 | +42.6 | +20.7 ± 11.4 | +12.1 ± 7.9 | +12.5 ± 5.2 |
+| final-34 | +43.5 | +51.5 | +9.9 ± 15.3 | +9.9 ± 9.4 | +8.1 ± 6.5 |
+| final-35 | +30.4 | +33.4 | +7.9 ± 10.9 | +4.9 ± 7.4 | +3.0 ± 4.5 |
+| final-36 | +52.9 | +63.6 | +29.6 ± 16.2 | +22.8 ± 11.0 | +10.8 ± 6.7 |
+| final-37 | +37.7 | +49.0 | +11.6 ± 13.3 | +12.0 ± 8.1 | +11.3 ± 5.2 |
+| final-38 | +39.6 | +46.1 | +6.3 ± 14.2 | +3.2 ± 9.9 | +6.5 ± 6.1 |
+| final-39 | +28.0 | +32.3 | +11.8 ± 10.8 | +8.3 ± 7.9 | +4.3 ± 4.9 |
+| final-40 | +33.1 | +40.7 | +14.6 ± 12.7 | +15.1 ± 8.5 | +7.6 ± 5.1 |
+| **Average** | +36.9 ± 4.2 | +44.9 ± 4.3 | +14.1 ± 6.3 | +11.0 ± 4.1 | **+8.0 ± 2.4** |
+| Average without final-33 | +37.9 | +45.2 | +13.1 ± 6.5 | +10.9 ± 4.1 | +7.4 ± 2.4 |
+| Usual casual player | +36.0 ± 7.0 | +40.2 ± 7.1 | -6.1 ± 11.9 | -0.8 ± 8.8 | +4.2 ± 5.5 |
+
+Against `itself`, 400 sessions: the new bot wins 3.0 ± 1.5 less than the baseline, main 1.3 ± 1.2 less, and the new
+one 1.7 ± 1.5 less than main.
+
+- Marks 1 to 4 are met.
+- **Marks 5 and 7 are missed:** adapting costs a little, but clearly, against a strong player.
+- **Mark 6 was not measured.** The six leaky players were stopped after the first part, once 5 and 7 were missed.
+
+So this version was not proposed for main.
+
+## The faults behind run K and their fixes
+
+**Weak types imitated strong play.** After 50 hands against `itself` the bot was as sure of a strong player as main.
+But after 300 hands it still took one in six for a weak one, and main none. The weak types are detailed tables with
+many sets of habits, and the player close to the baseline was only a set of rates. So over a long session some weak
+type could always explain strong play better.
+
+*Fix:* the player close to the baseline is now a table too, fitted to what the standard strategy did in 1,169,742
+decisions of 400,000 hands. Half of the sizes of its bets still come from the average person, because
+another strong player may like other sizes.
+
+**The habits model shifted for small differences between strong players.** This showed against the retrained strategy
+`stack-sizes-v2` of pull request 29, which the fit had not seen. The types recognized it in all sessions after 100
+hands, but adapting still cost 3.4 ± 1.5. Of that, 2.4 came from hands in which the habits model was in charge.
+**Main has this fault much more: there adapting costs 13.0 ± 4.1.** Every test before this one had used the bot's own
+strategy for the strong player, and so missed it.
+
+*Fix:* the more the opponent seems close to the baseline, the more the habits and strength models have to show before
+they are trusted: up to 5 nats of better predictions (`strong_margin`). Against v2 the habits model seldom shows
+that much (half of the time less than 2, and 6.5 or more only 2% of the time). Against someone who calls far too
+much it does (6 to 7 half of the time).
+
+Practice with both fixes, sessions of 300 deals, in bb/100:
+
+| Opponent | Main | Before the fixes | After |
+| --- | --- | --- | --- |
+| `itself`, adapting less baseline (400 sessions, seed 9402, only the first fix) | | | -0.2 ± 0.7 |
+| `itself` playing v2, the same (300, seed 9404) | -13.0 ± 4.1 | | -1.5 ± 1.1 |
+| the same with only the first fix | | | -3.4 ± 1.5 |
+| `leaky-calls`, the same (14, seed 9405) | +316 ± 58 | | +199 ± 54 |
+| `leaky-passive`, the same (100, seed 9411) | -20.5 ± 7.4 | | -17.8 ± 6.4 |
+| ten usual weak players and the casual one, by the values of someone who knows them (4 sessions of 150, seed 9601) | | +37.6 | +37.3 |
+| ten extreme weak players, the same (5 of 150, seed 9602) | | +138.9 | +138.7 |
+
+- The margin was chosen on the sessions with seeds 9404 and 9405, so those two results flatter it.
+- **The price** is slower adapting to a strong player with one large leak. From `leaky-calls`, who calls with 60% of
+  the hands that they should fold, the bot wins about 100 less than main does. Not adapting at all to whoever looks strong
+  would cost 0.7 ± 1.0 against v2, but would win only 11 ± 12 there.
+- **A fault that stays:** against `leaky-passive`, a strong player who raises too little, adapting costs about 18,
+  and as much on main. That needs a closer look at how the bot answers someone who seldom raises.
+
+## Plan for run L: the final test with both fixes
+
+Written before the run. The settings do not change after this point.
+
+"New" is this branch at the commit that adds this plan, and "main" is main at 703b160. Both are joined with 2f42c33 of
+pull request 31 for the weak players. So that main can meet other strong players, it also gets `sessions.py` and
+`cli.py` of this branch, which do not change how it plays. Neither solves. Everything is played to the end, also if a
+mark is missed early.
+
+- **Weak players:** `python -m pokerbot.score --set final`, 150 sessions of 300 deals each, seed 91. These are now
+  final-41 to final-48. No bot has played them, and nobody who works on this has read their file.
+- **The usual casual player:** `--set casual`, 150 sessions of 300 deals each, seed 92.
+- **Strong players:** `python -m pokerbot.sessions --opponent itself`, both bots and the baseline, 400 sessions of 300
+  deals each, seed 2062, against three strategies:
+  1. the bot's own, `stack-sizes-v1`, to which the new type was fitted;
+  2. `stack-sizes-v2`, which was used to choose the margin, but in other sessions;
+  3. **the published strategy** (`--opponents-from published`), which nothing here was fitted to or tried on. It comes
+     from another project, dberweger2017's deepcfr-texas-no-limit-holdem-6-players, with its own training program, grouping of
+     hands and bet sizes.
+- **Strong players with a leak:** the six of run H, which run K did not measure, and `leaky-calls` and `leaky-passive`
+  from practice, 120 sessions of 300 deals each, seed 2062.
+
+Marks:
+
+1. **Main mark:** over all 300 hands, the whole 95% range of the gain over main, averaged over the eight weak players, is
+   above zero.
+2. Over the first 50 and the first 100 hands, the best estimate of that average is above zero.
+3. Against the usual casual player, the range of the gain over main does not lie wholly below zero.
+4. Against no weak player is the whole range of the gain over 300 hands below -10.
+5. **No significant loss to strong players,** for each of the three alone: the whole range of what adapting wins more
+   than the baseline is above -5.
+6. Against none of the three does the range of the gain over main lie wholly below zero.
+7. Averaged over the six leaky players of run H, the range of what adapting wins more than the baseline does not lie
+   wholly below zero, and neither does that of the gain over main.
+8. **The price of the margin:** from `leaky-calls` the new bot wins at least 100 more than the baseline.
+
+**Mark 5 is weaker than in run K,** where the range could not lie wholly below zero either. These tests can now see a
+loss of 1 or 2 bb/100, and practice found 1.5 ± 1.1 against v2, so the old mark would probably be missed for a
+loss too small to matter. For each strong player the report says whether the loss is clear, and compares it with main.
+
+If any mark but 2 is missed, the advice is not to merge this. Two results are known to be poor from practice and will
+be reported beside the marks: less than main from `leaky-calls`, and a loss from adapting to `leaky-passive`, on main as
+well. The run does not test an opponent who misleads the bot on purpose, other stack sizes, or solving.
