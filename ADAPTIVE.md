@@ -1200,7 +1200,7 @@ run H, "main". Both are joined with 5ac679b of pull request 31 for the weak play
   final-25 to final-32. No bot has played them, and nobody who works on this has read their file.
 - **The usual casual player:** `--set casual`, 150 sessions of 300 deals each, seed 72.
 - **Near-GTO players:** `python -m pokerbot.sessions`, both bots and the baseline, which does not adapt. 400
-  sessions of 300 deals against `itself`, and 60 against each of the six leaky players of run H, seed 2060.
+  sessions of 300 deals against `itself`, and 120 against each of the six leaky players of run H, seed 2060.
   Runs G and H played these too, but nothing was changed because of that.
 
 Marks:
