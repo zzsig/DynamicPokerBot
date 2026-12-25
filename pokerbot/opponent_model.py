@@ -26,9 +26,10 @@ import numpy as np
 
 from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
 from pokerbot.cards import COMBOS
-from pokerbot.player_types import LEAKS, SAMPLES, SPOTS, STEPS, TYPES, player_types, size_step, spot_of
+from pokerbot.player_types import (SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types,
+                                   size_bin, spot_of, steps_of)
 from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price
-from pokerbot.table import STACK, BoardDealt
+from pokerbot.table import STACK, Action, BoardDealt
 
 GROUPS = ("free", "facing a bet")
 # The candidate shares of raises, and of calls, made without regard to the cards.
@@ -47,8 +48,10 @@ class LearningSettings:
     memory_hands: float = 1000.0  # evidence this old counts about a third
     trust_memory: float = 100.0  # decisions over which predictions are judged
     trust_needed: float = 3.0  # predictive gain (in nats) for full trust
+    strong_margin: float = 5.0  # how much more of it a player close to the baseline has to show
     surprise: float = 4.0  # predictive loss that means the opponent has changed
     near_baseline: float = 0.25  # the starting chance of a player close to the baseline
+    strong_credit: float = 0.02  # added each hand (in nats) for a player close to the baseline
     type_head_start: float = 2.0  # predictive gain (in nats) that the type model starts with
 
 
@@ -104,7 +107,7 @@ class HandReader:
             if isinstance(event, BoardDealt):
                 self._remove(event.cards)
             elif event.seat != self.hand[1]:
-                self._opponent_acted(KIND[event.action.kind])
+                self._opponent_acted(event.action)
             self._state.apply(event)
         self.history = tuple(history)
         return self
@@ -120,7 +123,8 @@ class HandReader:
             joint = np.where(HOLDS[card], 0, joint)
         self._keep(joint, self._total(joint))
 
-    def _opponent_acted(self, action: int) -> None:
+    def _opponent_acted(self, act: Action) -> None:
+        action = KIND[act.kind]
         joint = self._joint * self._chances(action)
         chance = self._total(joint)
         if chance <= 0:
@@ -423,7 +427,7 @@ def _rounded_price(state: PublicState, seat: int) -> float:
 
 
 class TypeModel(Beliefs):
-    """Which of `player_types.TYPES` the opponent is and, within each type, which habits they have.
+    """Which type of `player_types` the opponent is and, within each type, which habits they have.
 
     What a type expects in one spot follows from its habits there, weighed by how well they explain what
     was seen. How well its expectations come true decides how likely the type is. So a few hands in some
@@ -434,12 +438,12 @@ class TypeModel(Beliefs):
         self.settings = settings
         self.types = player_types(prior)
         near = settings.near_baseline
-        common = np.array(list(TYPES.values()))
+        common = self.types.common
         self._start = np.log([*(1 - near) * common / common.sum(), near])
         self._logs = self._start.copy()  # log weights of the types, the baseline's last
         # Log weights of the habits in each spot, one row for each type.
-        self._habits = {spot: np.zeros((len(TYPES), SAMPLES)) for spot in SPOTS}
-        self._leaks = {spot: np.zeros(LEAKS) for spot in SPOTS}
+        self._habits = {spot: np.zeros((len(common), SAMPLES)) for spot in SPOTS}
+        self._leaks = {spot: np.zeros(len(self.types._leaks[spot])) for spot in SPOTS}
         self.seen = 0.0
         self._cache = {}
 
@@ -468,38 +472,36 @@ class TypeModel(Beliefs):
 
         `weights` says how likely each type (row) is to hold each hand.
         """
-        situation = state.situation(seat)
-        rules, near = self._expected(situation, price(state, seat))
-        result = np.empty((len(rules) + 1, len(COMBOS), 3))
-        result[:-1] = rules[:, _steps(table.strength)]
-        baseline = self.types.prior
-        result[-1] = habit_chances(weights[-1], table.order, near, baseline.bluff, baseline.loose)
-        return result
+        return self._expected(state, seat)[0][:, hand_steps(state.board)]
 
     def by_strength(self, state: PublicState, seat: int, strength: np.ndarray) -> np.ndarray:
         """The three chances, along a new last axis, for hands of any strengths.
 
-        This is for an opponent who is of one of `TYPES`. If they are close to the baseline instead,
-        they act at `near_rates`. The last of `shares` is the chance of that.
+        This is for spots after the flop, because before it people don't rank hands by strength. It is for
+        an opponent who is of one of the types. If they are close to the baseline instead, they act about at
+        `near_rates`. The last of `shares` is the chance of that.
         """
-        rules = self._expected(state.situation(seat), price(state, seat))[0]
+        rules = self._expected(state, seat)[0][:-1]
         # Not taken from `shares`, which can all be 0 for the weak types after a long session.
-        return np.einsum("t,txa->xa", _softmax(self._logs[:-1]), rules)[_steps(strength)]
+        return np.einsum("t,txa->xa", _softmax(self._logs[:-1]), rules)[steps_of(strength)]
 
-    def near_rates(self, situation: str) -> np.ndarray:
+    def near_rates(self, state: PublicState, seat: int) -> np.ndarray:
         """How often the opponent folds, plays passively and raises if close to the baseline."""
-        # These do not depend on the price.
-        return self._expected(situation, 0.0)[1]
+        return self._expected(state, seat)[1]
 
-    def _expected(self, situation, cost):
+    def _expected(self, state, seat):
         """What each type does by step of strength, and how often the baseline type acts each way."""
-        key = situation, size_step(cost)
+        kind, size = kind_of(state, seat)
+        situation, can_raise = state.situation(seat), state.can_raise(seat)
+        key = kind, size, can_raise, situation
         if key not in self._cache:
-            spot = spot_of(situation)
+            spot = spot_of(kind)
             habits = np.array([_softmax(row) for row in self._habits[spot]])
-            self._cache[key] = (
-                np.einsum("th,athx->txa", habits, self.types.rules(situation, cost)),
-                _softmax(self._leaks[spot]) @ self.types.near_rates(situation))
+            leaks = _softmax(self._leaks[spot])
+            rules = np.einsum("th,athx->txa", habits, self.types.rules(kind, size, can_raise))
+            near = np.einsum("h,ahx->xa", leaks, self.types.near_rules(kind, size, can_raise))
+            self._cache[key] = (np.concatenate([rules, near[None]]),
+                                leaks @ self.types.near_rates(kind, situation))
         return self._cache[key]
 
     def chances(self, state, seat, weights, table):
@@ -509,19 +511,25 @@ class TypeModel(Beliefs):
     def learn(self, record: HandRecord, decisions) -> None:
         reader = self.read(record.history, record.button, record.seat, record.hole, record.stack)
         self._logs = self._logs + np.log(reader.explained(record.shown))
+        # Any strong player is a little different from the known ones, and the types of weak player,
+        # with their many habits, slowly learn to imitate that. So being weak has to keep showing.
+        self._logs[-1] += self.settings.strong_credit
         self._logs -= self._logs.max()
+        seat, types = 1 - record.seat, len(self._logs)
         for (state, _, action, _), weights in zip(reader.decisions, reader.by_type):
-            situation = state.situation(1 - record.seat)
-            spot, steps = spot_of(situation), _steps(board_table(state.board).strength)
+            kind, size = kind_of(state, seat)
+            spot, steps = spot_of(kind), hand_steps(state.board)
             if record.shown is not None:  # now the hand is known, not just its likely range
-                strengths = np.zeros((len(TYPES), STEPS))
+                strengths = np.zeros((types, STEPS))
                 strengths[:, steps[combo_index(record.shown)]] = 1
             else:
                 strengths = np.array([np.bincount(steps, weights=row, minlength=STEPS)
-                                      for row in weights[:-1]])
-            rules = self.types.rules(situation, price(state, 1 - record.seat))[action]
-            self._habits[spot] += np.log(np.einsum("thx,tx->th", rules, strengths))
-            self._leaks[spot] += np.log(self.types.near_rates(situation)[:, action])
+                                      for row in weights])
+            can_raise = state.can_raise(seat)
+            rules = self.types.rules(kind, size, can_raise)[action]
+            self._habits[spot] += np.log(np.einsum("thx,tx->th", rules, strengths[:-1]))
+            near = self.types.near_rules(kind, size, can_raise)[action]
+            self._leaks[spot] += np.log(near @ strengths[-1])
         self.seen += len(reader.decisions)
         self._cache = {}
 
@@ -565,6 +573,21 @@ class TypeReader(HandReader):
         super()._opponent_acted(action)
         if len(self.decisions) > count:
             self.by_type.append(before)
+            if action.kind == "raise" and self._state.street != "preflop":
+                self._saw_size(action.raise_to)
+
+    def _saw_size(self, raise_to: int) -> None:
+        """Take in what the size of a bet or raise says about the hand and the type.
+
+        This is not part of the chance in `decisions`, as the other models don't foresee sizes. Someone who
+        goes all in might have bet more with more chips, so that stands for its own size and all larger ones.
+        """
+        state, seat = self._state, 1 - self.hand[1]
+        sizes, size = self.beliefs.types.bet_sizes(*kind_of(state, seat)), size_bin(state, seat, raise_to)
+        all_in = raise_to - state.bets[seat] == state.stack - state.paid[seat]
+        seen = sizes[:, :, size:].sum(axis=2) if all_in else sizes[:, :, size]
+        joint = self._joint * seen[:, hand_steps(state.board)]
+        self._keep(joint, self._total(joint))
 
     def _chances(self, action):
         return self.beliefs.by_type(self._state, 1 - self.hand[1], self._rows(),
@@ -575,10 +598,6 @@ class TypeReader(HandReader):
 
     def _total(self, joint):
         return float(self._shares @ joint.sum(axis=1))
-
-
-def _steps(strength: np.ndarray) -> np.ndarray:
-    return np.minimum((strength * STEPS).astype(int), STEPS - 1)
 
 
 class OpponentModel(Beliefs):
@@ -595,19 +614,36 @@ class OpponentModel(Beliefs):
 
     @property
     def best(self) -> str:
-        return max(self.gains, key=self.gains.get)
+        """The model that has predicted this opponent best.
+
+        If that is the type model, and it takes them for a strong player, there is nothing to gain by
+        it. Then another model that is trusted, because it found a large leak, goes first.
+        """
+        best = max(self.gains, key=self.gains.get)
+        if best == "types" and self.models["types"].shares[-1] > 0.5:
+            other = max(("habits", "strength"), key=self.gains.get)
+            if self._trust_in(other) > self._trust_in("types"):
+                return other
+        return best
 
     @property
     def trust(self) -> float:
-        """0 to 1: how far to go by the best model.
+        """0 to 1: how far to go by the best model."""
+        return self._trust_in(self.best)
 
-        The type model says so itself, by how unlikely it finds a player close to the baseline. The
-        others are trusted once they have predicted this opponent better than the prior.
+    def _trust_in(self, name: str) -> float:
+        """The type model says so itself, by how unlikely it finds a player close to the baseline.
+
+        The others are trusted once they have predicted this opponent better than the prior. Strong
+        players differ a little from each other too, and shifting for that only costs. So the
+        closer to the baseline the opponent seems, the more the others have to show.
         """
-        if self.best == "types":
-            types = self.models["types"]
-            return 1 - float(types.shares[-1]) if types.seen else 0.0
-        return min(1.0, max(0.0, self.gains[self.best] / self.settings.trust_needed))
+        types = self.models["types"]
+        strong = float(types.shares[-1])
+        if name == "types":
+            return 1 - strong if types.seen else 0.0
+        shown = self.gains[name] - self.settings.strong_margin * strong
+        return min(1.0, max(0.0, shown / self.settings.trust_needed))
 
     def chances(self, state, seat, weights, table):
         return self.models[self.best].chances(state, seat, weights, table)

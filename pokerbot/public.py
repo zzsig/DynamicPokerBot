@@ -32,6 +32,7 @@ class PublicState:
         self.paid = [0, 0]
         self.raises = 0
         self.last_raiser = None  # on the streets before this one
+        self.quiet = False  # whether nobody bet on the street before, if that was after the flop came
         self._raiser = None
         for seat, amount in ((button, SMALL_BLIND), (1 - button, BIG_BLIND)):
             self.bets[seat] = self.paid[seat] = min(amount, stack)
@@ -43,6 +44,7 @@ class PublicState:
 
     def apply(self, event) -> None:
         if isinstance(event, BoardDealt):
+            self.quiet = self.street != "preflop" and not self.raises
             self.street = event.street
             self.board += tuple(event.cards)
             self.bets, self.raises = [0, 0], 0
