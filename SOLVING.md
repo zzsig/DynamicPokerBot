@@ -1,4 +1,8 @@
-# Solving the turn and river while playing
+# Solving hands while playing
+
+The first part is about the turn and river, `--solve`. The flop, `--solve flop`, comes after it.
+
+# The turn and river
 
 The play page does this by default (`--no-solve` turns it off). The commands for measuring only do it with
 `--solve`. It works on either stored strategy and with any stack. `pokerbot/search.py` describes the method
@@ -201,3 +205,243 @@ stopped the runs at 20 (392 of 6,000 hands) and at 100 (not started), so the gai
 By the rule, solving is an improvement at 50 and 75 big blinds. At 20 and 100 only the first half of the rule
 was checked, and it is met. At 20, 50 and 75 the attacker wins about as much from these strategies with solving
 as from the long-trained one.
+
+# The flop
+
+`--solve flop` also works out the flop, and then the turn and river as above. Every hand is weighed by
+the flop's solution when the turn comes. It works on every stored strategy and with any stack, but nothing
+does it by default. `pokerbot/flop.py` describes the method.
+
+## What it can and cannot do
+
+- On the flop it considers bets of 0.33 and 0.75 pots, one pot-sized raise, and all in where that is
+  at most 4 pots. Any other bet the opponent makes is added when it happens, and the flop is solved
+  again.
+- While solving the flop, it plans the turn and river with one bet size, 0.75 pots, and all in.
+  River hands are put into 63 groups by strength. Both are worked out again when those cards come.
+- It takes the opponent to have played like the stored strategy nine times in ten before the flop, and
+  at random otherwise. The stored strategy's mistakes before the flop stay, and an opponent who starts with very
+  different hands can gain from that.
+- As on the turn, each street is solved on its own terms ("unsafe" solving).
+- It makes the bot harder to beat, but once the bot has adapted to a weak test player it wins less with it than
+  without, because the solution has no very big bets
+  ([measurement 7](#the-same-with-players-fitted-to-real-hands)). These players were fitted to real hands, but still
+  had a fault that may make the loss look too large. So the play page does not solve the flop.
+
+## How good its flop play is
+
+These checks were made while choosing the settings, on flops that I picked myself. The first one was
+repeated afterwards with the solver as it is now.
+
+- **Against an exact solution.** On two flops with one bet size, a slow program solved the whole game with
+  every river hand kept apart (20,000 rounds, about 12 minutes on four cores). Then one player's flop play
+  was fixed to that of this solver, as used in the bot, and the slow program worked out the rest again. This
+  sees every mistake that comes from the solver's simplifications. The slow solutions are not finished
+  either, so each loss has an estimate and a limit that it can't pass:
+
+  | Flop | Loss, first player | Loss, second player |
+  | --- | --- | --- |
+  | J♣ T♥ 8♥ after a raise and a call | 0.4% of the pot, at most 0.8% | 0.4%, at most 0.9% |
+  | 7♣ 7♦ 2♥ after a reraise and a call | 0.5% of the pot, at most 0.9% | 0.2%, at most 0.7% |
+
+- **Against a plain version of the method.** The tests hold a second version in plain Python. After three
+  rounds it gives the same strategy and values as the C part. This shows that the C part does what
+  this page says, and not how good the method is.
+- **Rounds.** With 500 rounds, the setting used in play, the cost against a much longer solution was
+  0.32% and 0.18% of the pot on J♣ T♥ 8♥. With 1,000 rounds it was under 0.1%.
+- **Simpler later streets.** Leaving out raises on the turn cost at most 0.1% of the pot on two flops.
+  Leaving out river bets cost up to 1.5%, so one river bet stays.
+- **Against the stored strategies.** On eight chosen situations, the flop play of our long-trained
+  strategy (11.7 billion deals) lost 3.6 to 23% of the pot to an opponent who knows it. The solver's
+  lost 0.7% at most. The solver itself is the judge here, as in measurement 1 below. It can't see
+  mistakes that come from its own groups of river hands or its correction for shared cards.
+- **Time and memory**, on a 2.3 GHz cloud server: 4 to 5.3 seconds on one core, and 1.8 to 2.5 on four, for each
+  flop. An unknown bet needs a second solution. The process used up to 160 MB. On GitHub's virtual
+  Mac with an M1 it took 4.2 to 5.7 seconds on one core, and 2.0 to 4.4 on its three.
+
+## Plan for the measurements
+
+Written before any of these runs, which use the commit that adds this plan. Nothing about the solver
+changes until they are done. All use the new seed 2050. Numbers are big blinds per 100 hands with 95% ranges. "Trained" is
+the long-trained strategy, and "turn" and "flop" say from which street the hand is solved.
+
+1. **Random flops**, the most precise measure: 16 flops that come up when a stored strategy plays itself, for each
+   of the two stored strategies. For each flop, both seats and two sets of bet sizes for the opponent,
+   it measures what the bot's flop play loses to an opponent who knows it, if later play is
+   perfect. One set is the trained strategy's own sizes. The other set (0.5, 1 and 2.5 pots) is new to all.
+   The average loss times the share of hands that see a flop gives big blinds per 100 hands.
+2. **Attacker who knows the bot's exact play, from the flop on**, as in `python -m pokerbot attack`: 4,000 hands
+   on trained, with turn and with flop.
+3. **Head to head**, flop against turn, both on trained: 6,000 hands. A hand counts as its result minus
+   the average of 30 ways in which the stored strategy plays the same cards on from the same flop. That
+   average is zero over all hands, because both seats play alike there, so it takes out luck and nothing
+   else. This flatters flop solving a little, because the opponent starts with the very hands
+   that the solver assumes.
+4. **Attacker from before the flop on**, 4,000 hands on trained, with turn and with flop.
+
+Solving the flop counts as an improvement if the loss in 1 is clearly smaller than the stored strategy's on
+both, and neither 2 nor 3 is worse with its whole range. Every result is reported, clear or not.
+
+## Results
+
+**1. Random flops.** What the bot's flop play loses to an opponent who knows it, in big blinds per 100 hands:
+
+| Strategy | Opponent's bet sizes | Stored flop play | Solved flop play |
+| --- | --- | --- | --- |
+| Trained | its own | 8.3 ± 3.4 | **0.2 ± 0.1** |
+| Trained | new to all | 9.6 ± 3.6 | **0.3 ± 0.2** |
+| Published | trained's | 48.4 ± 28.3 | **0.4 ± 0.2** |
+| Published | new to all | 47.3 ± 27.3 | **0.6 ± 0.4** |
+
+On average, the stored flop play loses 13 to 25% of the pot and the solved play 0.2 to 0.3%. The published
+strategy loses more per 100 hands, also because it sees a flop with chips left in 35% of its hands, and
+trained in 13%. The solver is the judge here, so its own simplifications don't show in these numbers.
+The check against exact solutions found losses of 0.2 to 0.5% of the pot, so the true losses of the solved
+play may be about twice as large. That changes little next to the stored play.
+
+**2 to 4. In real play**, in big blinds per 100 hands. All solving is on trained. In the first two rows a
+lower number is better for the bot, and in the last row a higher one is:
+
+| Measurement | Hands | Solving from the turn | Solving from the flop | Change |
+| --- | --- | --- | --- | --- |
+| 2. Attacker from the flop wins | 4,000 | -1.8 ± 37.5 | -34.7 ± 31.5 | -32.9 ± 44.4 |
+| 4. Attacker from before the flop wins | 4,000 | -35.3 ± 36.8 | -37.7 ± 38.8 | -2.5 ± 31.5 |
+| 3. Head to head, flop against turn | 6,000 | | | +3.9 ± 15.7 |
+
+None of these changes is clear. They rule out that solving the flop makes the bot more than about 12 worse in 2 and 3,
+and 29 worse in 4. A gain of about 8, which measurement 1 suggests, is too small to see with this many hands.
+
+By the rule of the plan, solving the flop is an improvement. What it is worth against real opponents is not
+shown, because measurement 1 is about a perfect one, and the solver itself is the judge there.
+
+**A perfect opponent before the flop.** The bot takes the other player to choose hands like the stored
+strategy, so hands that it does not expect were an open risk. A separate calculation, made for the study of better play
+before the flop, lets the opponent choose its hands perfectly too. On 12 flops it wins 40 ± 8 from trained when
+the turn is solved, and 9 ± 8 when the flop is solved. These numbers are a little low on average, and the first
+one a little lower still, because there the bot knows how the opponent plays the flop. Two versions
+are too high: with the opponent fitted to these 12 flops it wins 54 and 28, and with the best reply to the
+solver's rough plan for the turn and river 57 ± 9 and 27 ± 9. The solver is the judge here as well.
+
+The scripts and raw results are with the project's files, in `flop-solving`, and those of the last
+calculation in `better-start-research/solving-test`.
+
+## The default strategies
+
+The strategies for each stack size became the default after all of the above. Plan, written before the runs, which
+use commit bf7f82b and the new seed 2071:
+
+5. **Random flops**, as in measurement 1: 16 flops each with 20, 50 and 100 big blinds, from hands in which the
+   default strategies play each other. Nothing about the method or the settings changes. Solving the flop counts as
+   an improvement at a stack if it clearly loses less there than the stored flop play.
+6. **Weak players**, which is what the bot is for: the eight practice players with human mistakes from pull request 22,
+   160 flops with 100 big blinds, each against a new person, on seed 2072. The bot solves from the turn or from the
+   flop, and plays either as it is or adapted to this person after 300 hands, with the bolder settings that were chosen
+   for pull request 8. Everything from the flop on is added up over the hands that both can have,
+   for one turn and one river card. The result is the difference between flop and turn solving
+   in big blinds per 100 hands, as an average over the eight kinds. If its 95% range leaves out zero for the adapted
+   bot, solving the flop wins more, or less, from weak players. Otherwise it is not clear.
+
+The code for 6 was checked against hands that were really played, and three flops with solving were run on
+another seed to see how long it takes. In one of them, against a player who calls too much, the adapted bot won
+less with flop solving.
+
+### Results
+
+**5. Random flops.** What the bot's flop play loses to a perfect opponent, in big blinds per 100 hands. The flop came
+with chips left in 40 to 42% of the hands at each stack, over 20,000 hands of the default strategies against
+themselves:
+
+| Stack | Opponent's bet sizes | Stored flop play | Solved flop play |
+| --- | --- | --- | --- |
+| 20 | our trained strategies' | 6.1 ± 1.0 | **0.3 ± 0.1** |
+| 20 | new to all | 7.2 ± 1.1 | **0.6 ± 0.2** |
+| 50 | our trained strategies' | 11.9 ± 3.3 | **0.5 ± 0.3** |
+| 50 | new to all | 15.6 ± 4.8 | **0.9 ± 0.6** |
+| 100 | our trained strategies' | 17.3 ± 6.4 | **0.5 ± 0.1** |
+| 100 | new to all | 21.6 ± 8.0 | **0.9 ± 0.4** |
+
+By the rule of the plan, solving the flop is an improvement at all three stacks. The stored flop play loses 4 to 9%
+of the pot on average, and the solved play 0.2 to 0.4%. As in measurement 1, the solver is the judge.
+
+**6. Weak players.** In big blinds per 100 hands from the flop on, solving from the turn against solving from the flop:
+
+| Player | As it is: turn | flop | Change | Adapted: turn | flop | Change |
+| --- | --- | --- | --- | --- | --- | --- |
+| `station` | +53.6 ± 43.3 | +39.9 ± 29.6 | -13.7 ± 17.0 | +291.3 ± 74.0 | +89.6 ± 41.4 | -201.7 ± 51.6 |
+| `nit` | +5.8 ± 11.9 | +8.9 ± 12.3 | +3.2 ± 2.0 | +13.8 ± 14.3 | +23.7 ± 20.9 | +9.9 ± 9.0 |
+| `maniac` | +72.3 ± 23.1 | +66.8 ± 25.7 | -5.5 ± 11.0 | +146.8 ± 80.5 | +134.8 ± 82.7 | -12.1 ± 19.1 |
+| `fit-or-fold` | +27.0 ± 18.9 | +33.3 ± 14.4 | +6.3 ± 9.3 | +61.7 ± 25.8 | +54.2 ± 16.4 | -7.5 ± 21.2 |
+| `one-shot` | +24.4 ± 7.9 | +32.5 ± 11.1 | +8.0 ± 11.6 | +48.7 ± 19.0 | +43.9 ± 23.7 | -4.8 ± 15.4 |
+| `chaser` | +17.3 ± 16.7 | +20.0 ± 14.7 | +2.7 ± 7.4 | +94.9 ± 37.8 | +38.9 ± 25.3 | -55.9 ± 25.3 |
+| `cheapskate` | +4.4 ± 20.6 | +14.7 ± 22.3 | +10.3 ± 13.5 | +20.9 ± 28.8 | +16.9 ± 27.1 | -4.0 ± 19.8 |
+| `slow-player` | +9.8 ± 21.3 | +14.8 ± 17.7 | +5.0 ± 11.1 | +14.8 ± 42.3 | -2.5 ± 34.0 | -17.3 ± 16.1 |
+| **Average** | +26.8 ± 7.6 | +28.8 ± 6.5 | +2.0 ± 3.7 | +86.6 ± 15.5 | +49.9 ± 13.1 | -36.7 ± 8.4 |
+
+Once the bot has adapted, **solving the flop wins clearly less from this first, exaggerated version of the weak
+players: 36.7 ± 8.4 less.** Almost all of that comes from the two kinds who call too much, `station` and `chaser`.
+Over the other six the change is -5.9 ± 6.7, which is not clear. The bot as it is wins 2.0 ± 3.7 more, which is
+not clear either.
+
+These players came from poker guides. Real people fold far more often to very big bets than this `station`
+does, so a loss of this size should not be expected against them. Measurement 7 repeats this with players that
+were fitted to real hands.
+
+The likely reason is the all in. Adapting only moves toward bets that the strategy has, and the stored flop play has
+an all in, which it almost never uses by itself. When nobody has bet yet on the flop, the adapted bot goes all in
+with 3 to 24% of its hands against these players, the most against `station`. The flop's solution leaves out an all
+in of more than 4 pots, so the adapted bot can't choose it.
+
+So `--solve flop` is for playing against strong opponents, and the play page keeps solving from the turn.
+
+Three things about this measurement. The turn and river cards came from the same deal as the hands that led to the
+flop, which makes cards that the players often hold a little too rare. The reviewer found this, and the numbers above are
+corrected for it by weighing each flop. Without that the changes are 2.1 and -36.6. The adapted bot was looked at with 40
+of its hands on each flop, which adds some luck but no bias. And the reason given above was only likely at this
+point. Measurement 7 tests it.
+
+### The same with players fitted to real hands
+
+Plan, written before the run, for the code of commit bf7f82b and the new seed 2074:
+
+7. As measurement 6, with the eight practice players of pull request 22 as they are at commit 381163c, fitted to
+   real hands, and its usual casual player. 162 flops, 18 for each. The turn and river cards are drawn without looking
+   at the hands, so no correction is needed. There is a third bot, "bigger bets": it solves from the
+   flop, but when nobody has bet yet the adapted bot may also bet 1.5 pots, 3 pots or all in there. The main result is
+   the difference between flop and turn solving for the adapted bot, as an average over the eight practice
+   players. The second is the same for the bot with bigger bets. If the 95% range of either is above zero, that way of
+   solving the flop is worth suggesting for the play page. Otherwise the page stays as it is. The casual player is
+   reported apart.
+
+**Results** for the bot that has adapted to the player, in big blinds per 100 hands from the flop on. "Change" is against
+solving from the turn, as the play page does:
+
+| Player | Turn | Flop | Flop, bigger bets | Change, flop | Change, bigger bets |
+| --- | --- | --- | --- | --- | --- |
+| `station` | +103.3 ± 52.2 | +43.9 ± 33.9 | +107.1 ± 57.5 | -59.4 ± 29.7 | +3.8 ± 8.9 |
+| `nit` | -15.6 ± 28.7 | -11.9 ± 26.5 | -11.3 ± 29.1 | +3.7 ± 10.2 | +4.3 ± 11.9 |
+| `maniac` | +67.7 ± 32.8 | +45.8 ± 30.3 | +77.9 ± 31.7 | -21.9 ± 21.5 | +10.2 ± 15.0 |
+| `fit-or-fold` | +43.4 ± 60.3 | +39.0 ± 34.2 | +52.8 ± 42.5 | -4.4 ± 33.9 | +9.4 ± 24.3 |
+| `one-shot` | +4.7 ± 38.0 | -6.5 ± 50.3 | +2.4 ± 53.0 | -11.2 ± 19.4 | -2.3 ± 19.3 |
+| `chaser` | +47.9 ± 45.9 | +10.6 ± 35.8 | +52.8 ± 43.3 | -37.3 ± 23.1 | +4.9 ± 10.0 |
+| `cheapskate` | +70.9 ± 41.0 | +21.0 ± 35.3 | +64.7 ± 42.6 | -49.9 ± 24.9 | -6.3 ± 13.6 |
+| `slow-player` | +67.4 ± 39.0 | +47.6 ± 27.3 | +86.3 ± 35.7 | -19.8 ± 39.3 | +18.9 ± 22.5 |
+| **Average of the eight** | +48.7 ± 14.4 | +23.7 ± 11.6 | +54.1 ± 14.2 | -25.0 ± 8.8 | +5.4 ± 5.5 |
+| `casual` | +41.6 ± 61.1 | +31.0 ± 38.4 | +43.6 ± 63.1 | -10.6 ± 48.2 | +2.0 ± 10.7 |
+
+- **Solving the flop as `--solve flop` does wins clearly less, also against these players: 25.0 ± 8.8 less.**
+- **The bigger bets win all of that back.** With them the bot wins 30.4 ± 6.6 more than without. So the missing very
+  big bets were the reason.
+- Against solving from the turn, the bot with bigger bets wins 5.4 ± 5.5 more. That is just not clear, so by the rule
+  of the plan the play page stays as it is.
+- The bot that has not adapted wins 0.3 ± 4.3 less with flop solving, which is not clear.
+
+**The sizes may be too large for real people.** A fault in these players was found after the run, and pull request 26
+corrects it. First to act against whoever raised last, they bet about 80% of their great hands, and real people 10 to
+26%. So their check on the flop tells the adapted bot too much, on the very street that is measured here. All three
+bots met the same players, so the comparison is fair, but the 25.0 and the 30.4 should not be expected from real
+people. The measurement has to be repeated with the corrected players before the bigger bets are built into flop
+solving.
+
+The bigger bets were only tried in this measurement and are not in the bot. They have a chance of zero in the solution, and
+only adapting moves toward them. A time limit stopped the run after 137 flops, and the other 25 were done afterwards
+with the same code and seed. The scripts are with the project's files, in `flop-solving/weak`.
