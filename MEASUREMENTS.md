@@ -13,6 +13,9 @@ The bot now plays strategies that we trained ourselves, one for each of eleven s
 blinds, and works out the turn and river while playing. On the page for playing, chips carry over, so hands
 are played for any stack. Each hand uses the nearest size.
 
+Since 25 December they are `stack-sizes-v2`, the same sizes trained again with a faster way of training (see
+"Every stack size trained again" below). The results in this section are from the first ones, `stack-sizes-v1`.
+
 They were chosen over two others that were trained for 100 big blinds only and fitted to smaller stacks: the
 long-trained strategy of the next section, and one with 30 groups of hands on every flop. Head to head,
 with solving for both, the stack sizes win this much in bb/100:
@@ -413,6 +416,64 @@ At 20 big blinds the gain is mostly in time. The default's part was trained with
 most 23 minutes. The new training wins -1.1 ± 0.1 from it after 36 seconds, +0.1 ± 0.1 after 75 seconds
 and +1.1 ± 0.1 after 2.7 minutes, all without solving.
 
+### Every stack size trained again
+
+On 24 December 2026 all eleven stack sizes were trained again with the new training, with the same bets
+and card groups. That took 37 minutes: 100,000 boards for 3, 5, 40, 60, 75 and 100 big blinds, 200,000
+for 20 and 28, and 300,000 for 7, 10 and 14. "Current" is `stack-sizes-v1` and "new" is `stack-sizes-v2`.
+
+**The new strategies win head to head from 7 big blinds on, but win no more from weak players.** At 3 and 5
+big blinds they are slightly worse, so the new set keeps the current ones there.
+
+| Stack | New against current | Stack | New against current |
+| --- | --- | --- | --- |
+| 3 bb | -0.07 ± 0.01 | 28 bb | +4.5 ± 0.2 |
+| 5 bb | -0.15 ± 0.02 | 40 bb | +5.4 ± 0.2 |
+| 7 bb | +0.30 ± 0.03 | 60 bb | +7.0 ± 0.2 |
+| 10 bb | +1.4 ± 0.1 | 75 bb | +6.4 ± 0.2 |
+| 14 bb | +3.2 ± 0.2 | 100 bb | +9.9 ± 0.3 |
+| 20 bb | +1.8 ± 0.1 | | |
+
+Nobody solves in these matches, which are from `pokerbot.exact --against` with two rounds.
+
+The weak players are the ones of [WEAK-PLAYERS.md](WEAK-PLAYERS.md), in their version of commit 7428baa. The
+marks were set before the first result: no clear loss to the current strategies, and a loss of more than
+10 ruled out. In bb/100:
+
+| Test | New | Current | Difference |
+| --- | --- | --- | --- |
+| 100 bb, adapting, solving the turn and river, nine practice kinds | +55.9 ± 19.8 | +57.8 ± 17.9 | -2.0 ± 7.2 |
+| The same, usual casual player | +39.5 ± 36.8 | +34.2 ± 22.8 | +5.2 ± 22.4 |
+| 100 bb, adapting, no solving, usual casual player | +30.1 ± 4.9 | +24.6 ± 5.2 | +5.5 ± 5.8 |
+| 75 bb, not adapting, no solving, nine practice kinds | +22.2 ± 10.4 | +16.0 ± 10.7 | +6.1 ± 10.3 |
+| 40 bb | +22.1 ± 8.2 | +21.4 ± 7.8 | +0.7 ± 8.0 |
+| 20 bb | +16.1 ± 5.4 | +20.0 ± 5.0 | -3.9 ± 4.5 |
+| 10 bb | +16.9 ± 3.0 | +17.6 ± 2.4 | -0.7 ± 2.8 |
+| 7 bb | +17.8 ± 2.0 | +18.4 ± 1.7 | -0.6 ± 1.5 |
+
+The test with solving follows one way of betting per hand with all pairs of hands at once (seed 5306, 1,600
+ways). There the bot already knows 150 hands of the person. The third row is from `pokerbot.score` with 300
+sessions of 300 hands (seed 8), and the last five have 6,000 deals per kind (seed 5305).
+
+**A new strategy needs a test with adapting.** The bot used to expect unknown people to play like its own
+strategy (`habits.json`). The new strategy folds 23% to a usual first raise, the current one 40% and real
+casual people 44%, so ordinary people looked unusual to it, and adapting to them cost money. These earlier
+tests at 100 big blinds, without solving, show the difference to the current strategies. They had an older
+version of the weak players.
+
+| Bot | Usual casual player | Nine practice kinds |
+| --- | --- | --- |
+| Not adapting | +7.0 ± 5.9 | +4.2 ± 6.9 |
+| Adapting, before it knew types of real players | -4.8 ± 6.3 | -5.3 ± 6.7 |
+| The same, with the current strategies' `habits.json` | +4.9 ± 6.2 | +3.3 ± 6.5 |
+| Adapting as today, with that file | -2.1 ± 5.4 | |
+| Adapting as today, with its own file | -0.2 ± 5.7 | |
+
+The first three rows have seeds 5302 and 5301, the others 5312. As the bot adapts today, the file makes no
+clear difference (+1.9 ± 3.2). The new set has the current strategies' file.
+
+The plan, all scores and the scripts are in `fast-training/retrain` in the project's shared folder.
+
 ### With 30 groups for the hands on each flop
 
 The betting tree is the small one here, with 1,927 groups on the turn. All matches are against the old
@@ -489,8 +550,8 @@ Two things were seen with the first version only:
 - **After the flop:** with all flop hands apart, the pot on the flop is 4.2 big blinds on average over all
   hands after 25,000 boards, and 1.9 with the old way.
 
-**Not tested:** stacks other than 100 and 20 big blinds, and the attack in real play that knows how the
-bot solves.
+**Not tested in choosing them:** stacks other than 100 and 20 big blinds, and the attack in real play that
+knows how the bot solves.
 
 ### With a larger betting tree
 

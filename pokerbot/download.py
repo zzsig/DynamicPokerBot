@@ -16,9 +16,9 @@ from pathlib import Path
 
 from pokerbot.baseline import data_dir, describe_error, fetch
 
-NAME = "stack-sizes-v1"  # of the folder, and what the release is called after `strategy-`
-BYTES = 252_216_160
-SHA256 = "ec1412f8f338f923bb369a03c33150d1991379dfa98612ac02cc90a68c658da5"
+NAME = "stack-sizes-v2"  # of the folder, and what the release is called after `strategy-`
+BYTES = 363_567_204
+SHA256 = "e95c21a4147a9851573b0a53917cf2793730b2799cad0fd222e09bd33050cf54"
 UNPACKED_GB = 0.99
 
 
