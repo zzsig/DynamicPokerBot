@@ -226,10 +226,10 @@ poor ones, as far as their hands show. They only prove something while nobody tu
   tunes on the practice, casual and extreme sets.
 - Write the settings and the pass marks down first. Then run the final set once, with a seed that
   nobody has used on it.
-- The players are called final-33 to final-40. Results may be shared, but not how they play.
+- The players are called final-41 to final-48. Results may be shared, but not how they play.
 - The set compares two bots fairly, but its average doesn't say how much the bot would win from real casual
   people, because nearly half of the people were picked for one habit.
-- After a final test has been used to change the bot, the next one needs new players. final-1 to final-32
+- After a final test has been used to change the bot, the next one needs new players. final-1 to final-40
   were used on 2026-12-24 and 25 and are gone.
 
 ## How the score is worked out
