@@ -223,9 +223,10 @@ does it by default. `pokerbot/flop.py` describes the method.
   at random otherwise. The stored strategy's mistakes before the flop stay, and an opponent who starts with very
   different hands can gain from that.
 - As on the turn, each street is solved on its own terms ("unsafe" solving).
-- It makes the bot harder to beat, but once the bot has adapted to a weak player it wins less with it than without,
-  because the solution has no very big bets
-  ([players fitted to real hands](#the-same-with-players-fitted-to-real-hands)). So the play page does not do it.
+- It makes the bot harder to beat, but once the bot has adapted to a weak test player it wins less with it than
+  without, because the solution has no very big bets
+  ([measurement 7](#the-same-with-players-fitted-to-real-hands)). These players were fitted to real hands, but still
+  had a fault that may make the loss look too large. So the play page does not solve the flop.
 
 ## How good its flop play is
 
@@ -433,6 +434,13 @@ solving from the turn, as the play page does:
 - Against solving from the turn, the bot with bigger bets wins 5.4 ± 5.5 more. That is just not clear, so by the rule
   of the plan the play page stays as it is.
 - The bot that has not adapted wins 0.3 ± 4.3 less with flop solving, which is not clear.
+
+**The sizes may be too large for real people.** A fault in these players was found after the run, and pull request 26
+corrects it. First to act against whoever raised last, they bet about 80% of their great hands, and real people 10 to
+26%. So their check on the flop tells the adapted bot too much, on the very street that is measured here. All three
+bots met the same players, so the comparison is fair, but the 25.0 and the 30.4 should not be expected from real
+people. The measurement has to be repeated with the corrected players before the bigger bets are built into flop
+solving.
 
 The bigger bets were only tried in this measurement and are not in the bot. They have a chance of zero in the solution, and
 only adapting moves toward them. A time limit stopped the run after 137 flops, and the other 25 were done afterwards
