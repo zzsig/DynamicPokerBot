@@ -184,7 +184,8 @@ much people differ. This is what was aimed at, then what the player here does, i
 | bets with nothing or a draw | 13 / 23 | 2 / 2 | 27 / 46 | 6 / 10 | 39 / 43 | 3 / 9 | 35 / 45 | 42 / 59 |
 
 Over the 25 habits they are 1.0 to 2.1 standard deviations from the middle person, as was aimed at. A habit
-misses its aim by about half a standard deviation, and betting with nothing is mostly too frequent.
+misses its aim by about half a standard deviation, and betting with nothing is mostly too frequent. `extreme-2`
+hardly ever bets, and still bets a little more often than that person's hands show.
 
 ## Rules for the final set
 
@@ -245,6 +246,27 @@ The default bot for each stack size, without solving, 40 sessions, seed 7, in bb
   hand (seed 7, 3,000 hands for each player, other cards than the score). That is not perfect play, so
   more may be possible, but no bot that has to learn first can be expected to get there. The bot wins
   about a fifth of it on average, 34% from `station` and 10% from `slow-player`, and 20% from the casual player.
+
+The same bot against the eight people with unusual habits (seed 7, 40 sessions):
+
+| Player | Not adapting, 300 hands | Adapting, first 50 | Adapting, first 100 | Adapting, 300 hands | Gain, 300 hands | Reachable |
+| --- | --- | --- | --- | --- | --- | --- |
+| extreme-1 | +46.7 ± 19.8 | +65.2 ± 43.4 | +82.3 ± 30.2 | +113.9 ± 18.8 | +67.2 ± 19.5 | +235.3 ± 57.0 |
+| extreme-2 | +25.1 ± 11.2 | +19.6 ± 34.2 | +26.9 ± 23.3 | +29.9 ± 11.7 | +4.9 ± 9.6 | +196.3 ± 41.7 |
+| extreme-3 | +40.0 ± 11.4 | +41.4 ± 20.9 | +36.6 ± 19.7 | +33.4 ± 11.4 | -6.6 ± 10.4 | +320.0 ± 47.5 |
+| extreme-4 | +28.7 ± 16.0 | +105.8 ± 36.8 | +74.2 ± 23.3 | +47.5 ± 19.5 | +18.8 ± 17.8 | +114.1 ± 46.4 |
+| extreme-5 | +37.5 ± 14.4 | +41.9 ± 34.7 | +21.1 ± 27.5 | +34.2 ± 16.8 | -3.3 ± 11.1 | +200.8 ± 53.9 |
+| extreme-6 | +35.3 ± 13.1 | +66.3 ± 31.8 | +70.0 ± 19.6 | +58.0 ± 14.4 | +22.6 ± 13.0 | +202.3 ± 33.4 |
+| extreme-7 | +61.4 ± 18.2 | +46.7 ± 46.2 | +53.0 ± 29.6 | +75.9 ± 16.8 | +14.5 ± 14.4 | +369.7 ± 64.5 |
+| extreme-8 | +47.8 ± 16.2 | +117.5 ± 45.2 | +109.5 ± 30.0 | +112.2 ± 20.5 | +64.4 ± 18.8 | +248.6 ± 61.0 |
+| **average** | **+40.3 ± 9.6** | **+63.0 ± 21.1** | **+59.2 ± 14.3** | **+63.1 ± 9.0** | **+22.8 ± 7.6** | **+235.9 ± 31.5** |
+
+- **Adapting wins more from these people:** 22.8 ± 7.6 over 300 hands, and 16.5 ± 7.1 without `extreme-1`, from
+  whom it gains the most. That is 14.4 ± 7.7 more than it gains from the nine practice players with the same
+  cards. It clearly wins more from five of the eight and from none less. In the first 50 hands the gain is not
+  certain, 11.2 ± 14.3.
+- **From `extreme-2`, `extreme-3` and `extreme-5` it gains nothing clear.** Much is left there: the bot wins 10%
+  of what is reachable from `extreme-3`, and 27% on average.
 
 These are the sixth version of the players. The others gave other results, so scores of different versions
 can't be compared:

@@ -31,5 +31,6 @@ def test_they_are_unusual_in_many_ways_at_once():
         return sum(abs(math.log(one / (1 - one)) - math.log(other / (1 - other))) > 0.4
                    for one, other in pairs)
 
-    practice = sorted(unusual(kind) for kind in PRACTICE.values())
-    assert practice[-2] < 8 < 10 <= min(unusual(kind) for kind in EXTREME.values())
+    assert all(unusual(kind) >= 10 for kind in EXTREME.values())
+    # The maniac bets and raises with almost anything, which shows in many habits too.
+    assert all(unusual(kind) < 8 for name, kind in PRACTICE.items() if name != "maniac")
