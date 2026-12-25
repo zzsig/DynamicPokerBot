@@ -1158,11 +1158,63 @@ Two more checks on such people, without learning about each one:
 
 The scripts are in `type-measurements/real-hands` in the project's files.
 
+**Practice against weak players.** These are the ten practice kinds of pull request 31 (5ac679b), who call a bet
+on the river about as real people do. To have little luck in it, this compares the reads in the same hands:
+someone who knows each person's exact habits works out what every action is worth, and each bot's choices
+are valued with that. In bb/100 over not adapting, 28 sessions with each kind, seeds 9140 and 9143:
+
+| | First 25 hands | First 100 hands |
+| --- | --- | --- |
+| Types on main | +15.1 ± 5.4 | +21.9 ± 3.9 |
+| Tables | +22.9 ± 3.9 | +27.1 ± 3.8 |
+| Tables, more than types on main | +7.8 ± 3.9 | +5.2 ± 2.7 |
+| Knowing the person from the start | +64.9 ± 8.9 | +66.1 ± 6.4 |
+
+The gain comes from bets on the flop that nobody made before the bot (+8.3 ± 1.8). On the turn and river
+it loses a little of that again (-2.7 ± 1.8). Most of what is possible is still open. These are not winnings:
+the values look one action ahead.
+
+**Practice against the bot's own strategy.** 400 sessions of 150 deals, seed 9202: adapting costs 1.3 ± 2.1
+bb/100 with the tables and 2.3 ± 2.1 with the types on main.
+
 **Tried and not kept:**
 
+- Assuming less often that a new opponent plays close to the baseline: 5% instead of 25%. It gains
+  2.8 ± 0.7 in 100 hands by the values above (seed 9143). Against the bot's own strategy it wins 0.5 ± 1.7 less. The
+  gain is small, and the bot must not clearly lose to strong players, so it stays at 25%.
 - 16 types instead of 8 foresee actions slightly better (+0.28 ± 0.17) and cards no better, at twice the cost.
 - Traits that a person has in all spots, such as bluffing a lot: +0.16 ± 0.21 over habits learned spot by spot,
   and about ten times slower.
 - The size of raises before the flop as a sign of the type (-0.3 ± 0.3), and telling apart hands that have
   made a pair or better from others of the same strength (+0.03 for the average person).
 - Other spreads of the habits within a type, from half to twice as wide: no clear difference.
+
+## Plan for run J: tables of what people do with each hand
+
+Written before the run. The settings do not change after this point.
+
+Two bots play the same cards: this branch at 1d8c6cb with the tables, "new", and main at 703b160 with the types of
+run H, "main". Both are joined with 5ac679b of pull request 31 for the weak players. Neither solves.
+
+- **Weak players:** `python -m pokerbot.score --set final`, 150 sessions of 300 deals each, seed 71. These are
+  final-25 to final-32. No bot has played them, and nobody who works on this has read their file.
+- **The usual casual player:** `--set casual`, 150 sessions of 300 deals each, seed 72.
+- **Near-GTO players:** `python -m pokerbot.sessions`, both bots and the baseline, which does not adapt. 400
+  sessions of 300 deals against `itself`, and 60 against each of the six leaky players of run H, seed 2060.
+  Runs G and H played these too, but nothing was changed because of that.
+
+Marks:
+
+1. **Main mark:** over all 300 hands, the whole 95% range of the gain over main, averaged over the eight weak
+   players, is above zero.
+2. Over the first 50 and the first 100 hands, the best estimate of that average is above zero.
+3. Against the usual casual player, no range of the gain over main lies wholly below zero.
+4. Against no weak player is the whole range of the gain over 300 hands below -10.
+5. **No significant loss to strong players,** as Zachary asked on 25 December 2026. Against `itself`, the whole
+   range of what adapting wins more than the baseline is above -5, and it does not lie wholly below zero.
+6. The same for the average over the six leaky players.
+7. Against `itself` and over the six leaky players, the range of the gain over main does not lie wholly below
+   zero.
+
+If any mark but 2 is missed, the advice is not to merge this yet. The run does not test an opponent who misleads
+the bot on purpose, and it does not test solving.
