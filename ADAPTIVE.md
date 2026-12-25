@@ -57,6 +57,7 @@ their bets included, and the cards if they were shown. Four things follow:
   of spot, from the first action before the flop to a raise on the river. What the opponent does in a spot
   shifts the weight between those, so the read becomes that of this one player. One of these habits is how
   much more often they bet good hands than poor ones, which the bot learns from the cards they show.
+  A few of the sets are far from the type, because a few people do things like calling nearly every bet.
 - **Checks, bets and their sizes are read as people mean them.** For example, people nearly always check to
   whoever raised last, so that check says little about their hand. After the flop, great hands
   bet larger on average than middling ones. Before it, people like suited and connected cards better
@@ -1196,7 +1197,8 @@ at 20.
   and about ten times slower.
 - The size of raises before the flop as a sign of the type (-0.3 ± 0.3), and telling apart hands that have
   made a pair or better from others of the same strength (+0.03 for the average person).
-- Other spreads of the habits within a type, from half to twice as wide: no clear difference.
+- Other spreads of the habits within a type, from half to twice as wide: no clear difference for the usual
+  person. Run J showed that it matters for extreme ones, see "The fault behind run J".
 
 ## Plan for run J: tables of what people do with each hand
 
@@ -1227,3 +1229,79 @@ Marks:
 
 If any mark but 2 is missed, the advice is not to merge this yet. The run does not test an opponent who misleads
 the bot on purpose, and it does not test solving.
+
+## Results of run J
+
+Raw results: `type-measurements/run-j` in the project's files. In bb/100 with 95% ranges, both bots with the
+players of 5ac679b. **The main mark was missed, and mark 4 too, so this version is not to be merged.** The
+near-GTO parts were not played, since the bot had to change anyway.
+
+| Player | Main, 300 hands | New, 300 hands | Gain, first 50 | Gain, first 100 | Gain, 300 hands |
+| --- | --- | --- | --- | --- | --- |
+| final-25 | +38.3 | +47.0 | +9.3 ± 11.8 | +6.1 ± 9.4 | +8.6 ± 5.9 |
+| final-26 | +160.8 | +142.9 | +22.9 ± 20.6 | -0.2 ± 14.7 | -17.9 ± 8.8 |
+| final-27 | +36.8 | +42.1 | +8.8 ± 13.3 | +6.1 ± 10.6 | +5.3 ± 7.1 |
+| final-28 | +40.7 | +34.2 | -10.0 ± 7.7 | -5.9 ± 7.1 | -6.5 ± 4.9 |
+| final-29 | +29.9 | +39.1 | +7.6 ± 10.1 | +10.7 ± 6.8 | +9.2 ± 4.5 |
+| final-30 | +54.1 | +49.6 | -2.7 ± 17.4 | -7.8 ± 13.9 | -4.5 ± 8.1 |
+| final-31 | +31.7 | +37.0 | -0.3 ± 10.3 | -2.5 ± 7.8 | +5.3 ± 4.9 |
+| final-32 | +350.8 | +321.1 | +21.6 ± 24.3 | +9.7 ± 18.0 | -29.7 ± 10.5 |
+| **average** | **+92.9 ± 5.1** | **+89.1 ± 5.1** | **+7.1 ± 6.2** | **+2.0 ± 4.7** | **-3.8 ± 2.7** |
+| usual casual player (seed 72) | +34.9 | +42.4 | -0.5 ± 13.0 | +3.9 ± 9.5 | +7.5 ± 5.8 |
+
+The new bot starts better, but from about hand 50 on it wins less from the two players who lose the most. Without
+them the gain over 300 hands is +2.9 ± 3.0.
+
+## The fault behind run J and its fix
+
+Nobody looked at how final-26 and final-32 play. Instead the bot played people made up for this, who call
+nearly every bet. Main won about 600 from the worst of them, and the new bot 40 less. By the values of someone
+who knows the person, the difference lies in bets on the turn and river after the first 100 hands.
+
+**The cause:** within a type, the tables allowed too little difference between people. Someone who never folds was
+less likely than 1 in 120, so the bot never quite believed it and bet too little for value.
+
+**The fix:** how much people of a type differ now follows a distribution with more extreme values (Student's t with
+two degrees of freedom), wider for folding (0.75 in log odds) than for raising (0.6). Most people stay as close
+to their type as before. The checks:
+
+- **Real people the fit had not seen,** 200 hands each, in nats per 100 hands: 60 with the most extreme habits are
+  foreseen about 1.4 better, and 60 others as well as before. Simply making all differences larger helped
+  the first and hurt the second.
+- **The same choices valued by someone who knows the person,** 5 sessions of 160 deals with each of six extreme
+  players, seed 9307: more than the version of run J by 24.5 ± 7.3 with 0.6 for folding and 31.0 ± 8.4 with
+  0.9. Against the ten usual practice kinds (6 sessions of 120 deals, seed 9308) these two won 5.8 ± 3.4 and
+  4.9 ± 3.8 more than main. So 0.75 lies between them.
+- **Winnings,** 14 sessions of 300 deals each against the eight players of `--set extreme` and two made up to
+  call nearly everything, seed 9310: 14.2 ± 9.7 more than main. The one that main won 600 from now loses 640.
+- **The bot's own strategy,** 400 sessions of 150 deals, seed 9202: adapting costs 1.3 ± 2.3, as before the fix, and
+  2.3 ± 2.1 on main.
+
+## Plan for run K: the final test again
+
+Written before the run. The settings do not change after this point.
+
+As run J, with new players and seeds. "New" is this branch at the commit that adds this plan, and "main" is main
+at 703b160. Both are joined with da4018b of pull request 31 for the weak players. Neither solves.
+
+- **Weak players:** `python -m pokerbot.score --set final`, 150 sessions of 300 deals each, seed 81. These are now
+  final-33 to final-40. No bot has played them, and nobody who works on this has read their file.
+- **The usual casual player:** `--set casual`, 150 sessions of 300 deals each, seed 82.
+- **Near-GTO players:** `python -m pokerbot.sessions`, both bots and the baseline, which does not adapt. 400
+  sessions of 300 deals against `itself`, and 120 against each of the six leaky players of run H, seed 2061.
+
+Marks:
+
+1. **Main mark:** over all 300 hands, the whole 95% range of the gain over main, averaged over the eight weak
+   players, is above zero.
+2. Over the first 50 and the first 100 hands, the best estimate of that average is above zero.
+3. Against the usual casual player, no range of the gain over main lies wholly below zero.
+4. Against no weak player is the whole range of the gain over 300 hands below -10.
+5. **No significant loss to strong players,** as Zachary asked on 25 December 2026. Against `itself`, the whole
+   range of what adapting wins more than the baseline is above -5, and it does not lie wholly below zero.
+6. The same for the average over the six leaky players.
+7. Against `itself` and over the six leaky players, the range of the gain over main does not lie wholly below
+   zero.
+
+If any mark but 2 is missed, the advice is not to merge this. The run does not test an opponent who misleads the
+bot on purpose, and it does not test solving.

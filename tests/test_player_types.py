@@ -9,7 +9,7 @@ from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
 from pokerbot.opponents import OPPONENTS
 from pokerbot.player_types import (
-    BET, BET_AGAIN, BLIND, INTO, KEEPS_ON, LEADS, LIMPED, NEAR_BASELINE, ODD_TIMES, RAISED, RERAISED,
+    BET, BET_AGAIN, BLIND, INTO, KEEPS_ON, LEADS, LIMPED, NEAR_BASELINE, RAISED, RERAISED,
     SAMPLES, SPOTS, SPREAD, STABS, STEPS, PlayerTypes, hand_steps, kind_of, player_types,
     size_bin, spot_of, steps_of)
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
@@ -238,13 +238,22 @@ def test_the_names_fit_how_the_types_play(types):
 def test_people_of_a_type_differ(types):
     odds = types._habits[STABS]
     for habit, spread in SPREAD.items():
-        middle = np.sort(np.abs(odds[habit]), axis=1)[:, int(0.6 * SAMPLES)]
-        assert middle == pytest.approx(np.full(len(types.common), spread), rel=0.35)
-        assert np.abs(odds[habit]).max() > (ODD_TIMES - 1) * spread
+        size = np.sort(np.abs(odds[habit]), axis=1)
+        assert size[:, SAMPLES // 2] == pytest.approx(np.full(len(types.common), 0.82 * spread), rel=0.05)
+        # One in ten is about three times as unusual as most, and a few much more.
+        assert (size[:, int(0.9 * SAMPLES)] > 2.7 * spread).all() and (size[:, -1] > 8 * spread).all()
+        assert abs(odds[habit].mean()) < 1e-9
     # An honest player bets good hands more and poor ones less than others of the type.
     bets = types.rules("turn free other first quiet", 0.0)[RAISE_][0]
     tilt = (bets[:, -4:].mean(axis=1) - bets[:, :10].mean(axis=1))
     assert np.corrcoef(tilt, odds["honest"][0])[0, 1] > 0.6
+
+
+def test_a_person_of_any_type_may_call_nearly_everything(types):
+    """Final test J: who seemed impossible was never learned."""
+    for kind in ("flop bet by leader", "turn bet by leader", "river bet by leader"):
+        folds = types.rules(kind, 0.5)[FOLD_].mean(axis=2)
+        assert (folds.min(axis=1) < 0.05).all() and (folds.max(axis=1) > 0.8).all()
 
 
 def test_half_of_the_players_near_the_baseline_have_no_leak(types):

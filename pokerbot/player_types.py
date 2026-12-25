@@ -13,7 +13,6 @@ doi 10.5281/zenodo.24632964, CC BY 4.0. No test opponent of `opponents`, `practi
 
 from functools import lru_cache
 from pathlib import Path
-from statistics import NormalDist
 
 import numpy as np
 
@@ -30,11 +29,9 @@ LEADS, KEEPS_ON, INTO, STABS = "leads", "keeps on", "into", "stabs"
 BET, BET_AGAIN = "bet", "bet again"  # facing a bet, or a raise, after the flop
 SPOTS = (BLIND, LIMPED, RAISED, RERAISED, LEADS, KEEPS_ON, INTO, STABS, BET, BET_AGAIN)
 SAMPLES = 120  # sets of habits for each type in each spot
-ODD_SHARE = 0.15  # the share of them that differ `ODD_TIMES` as much, for one untypical habit
-ODD_TIMES = 3
-# How much people of one type differ (standard deviations in log odds): in how often they raise, how
-# often they fold, and how much more often they raise their best hands than their worst.
-SPREAD = {"raises": 0.5, "folds": 0.4, "honest": 0.5}
+# How much people of one type differ, in log odds: in how often they raise, how often they fold, and how
+# much more often they raise their best hands than their worst. See `_heavy_steps`.
+SPREAD = {"raises": 0.6, "folds": 0.75, "honest": 0.5}
 STEPS = 40  # strengths, from 0 to 1, are rounded to this many steps
 _MIDDLE = (np.arange(STEPS) + 0.5) / STEPS
 # Before the flop people like some hands better than their strength says. This is added to the log odds of
@@ -111,6 +108,16 @@ def hand_steps(board: tuple[str, ...]) -> np.ndarray:
                      + np.searchsorted(ordered, liked, "right")) / 2 / len(liked))
 
 
+def _heavy_steps(count: int) -> np.ndarray:
+    """Even steps through a distribution like the normal one, but with more extreme values.
+
+    It is Student's t with two degrees of freedom. A few people do have habits far from everyone else's,
+    such as calling nearly every bet, and the bot can only learn what it thinks possible.
+    """
+    share = (np.arange(count) + 0.5) / count
+    return (2 * share - 1) / np.sqrt(2 * share * (1 - share))
+
+
 class PlayerTypes:
     """The habits that each type may have. They never change, so all opponents share them."""
 
@@ -128,11 +135,10 @@ class PlayerTypes:
         self.names = [*saved["names"].tolist(), NEAR_BASELINE]
         types = len(self.common)
         rng = np.random.default_rng(1)
-        normal = np.array([NormalDist().inv_cdf((i + 0.5) / SAMPLES) for i in range(SAMPLES)])
-        odd = np.where(np.arange(SAMPLES) < round(ODD_SHARE * SAMPLES), ODD_TIMES, 1)
         # Even steps in a random order for each type, so that few samples cover the range.
+        steps = _heavy_steps(SAMPLES)
         self._habits = {spot: {
-            habit: spread * odd * np.stack([rng.permutation(normal) for _ in range(types)])
+            habit: spread * np.stack([rng.permutation(steps) for _ in range(types)])
             for habit, spread in SPREAD.items()} for spot in SPOTS}
         # Leaks are factors on how often they fold and raise, compared with calling. In every spot
         # half of the samples have none.

@@ -698,6 +698,21 @@ def test_an_unusual_habit_is_learned_within_the_type():
     assert after[row, :, 2].mean() > before[row, :, 2].mean() + 0.12
 
 
+def test_someone_who_calls_every_bet_is_soon_believed_to():
+    """Final test J: the bot bet too little on the turn and river against such people."""
+    caller, model = Fixed(0.0, 0.05), TypeModel(make_prior())
+    state = PublicState(1)
+    state.street, state.board, state.last_raiser = "river", ("2c", "7d", "9h", "Js", "3c"), 0
+    state.bets, state.paid = [0, 0], [1000, 1000]
+    state, table = state.after_raise(0, 1500), board_table(("2c", "7d", "9h", "Js", "3c"))
+    weights, folds = table.possible / table.possible.sum(), []
+    for number, record in enumerate(hands_against(caller, 100, me=Fixed(0.0, 0.4))):
+        if number in (0, 99):
+            folds.append(weights @ model.chances(state, 1, weights, table)[:, 0])
+        model.learn(record, None)
+    assert folds[0] > 0.4 and folds[1] < 0.1
+
+
 def test_the_two_parts_of_a_read_make_up_the_whole():
     """What the types and a player near the baseline would do, weighed by their chances."""
     model = learned(OfType("raises often, but folds to raises", 2), 2).models["types"]
