@@ -31,11 +31,12 @@ do. So recognizing a kind helps, but knowing it by heart does not.
 | `one-shot` | Bets nearly every flop after raising, then stops without a real hand |
 | `chaser` | Calls at nearly any price with a draw |
 | `cheapskate` | Calls small bets with nearly anything and folds to big ones |
-| `slow-player` | Checks great hands and bets poor ones |
+| `slow-player` | Checks or only calls with great hands, and bets poor ones |
+| `open-book` | Bets much with great hands and little with weak ones |
 
 Few real people make one mistake that clearly. So the score also has the usual casual player, with
 `--set casual`: the middle of the counted people, varied like the others. It stays out of the average of
-the eight, but it says more about whom the bot will mostly meet.
+the nine, but it says more about whom the bot will mostly meet.
 
 The code is in `pokerbot/weak.py`. `Person.decide(view)` gives the exact chance of every action, so a
 measurement can take luck out by knowing the opponent's play.
@@ -56,8 +57,15 @@ of this repository; only the counts below are.
   here make their own mistake more strongly than their group does: 1.7 to 1.9 standard deviations from
   the casual player, where one in about 25 real people goes that far. (For `cheapskate` that was not
   worked out.) In everything else they follow the group.
-- `chaser` and `slow-player` are the casual player with that one mistake put in by hand, because folded
-  hands are not shown and so these mistakes cannot be counted.
+- `chaser` is the casual player with that one mistake put in by hand. Folded hands are not shown, so
+  it cannot be counted.
+- What someone does with great or poor hands only shows in the hands that they had to show: those of the
+  winner, and of the last to bet the river. Such a hand came up only a few times for each person. So
+  `slow-player` and `open-book` are not fitted to a group. They are 1.8 standard deviations from the
+  casual player in their mistake, by how much people differ once the luck of few hands is out, and the
+  casual player in everything else.
+- The players' own hands were counted by the same rule, because shown hands are not a fair sample: a
+  hand that made the other player fold was never shown.
 
 Real people first, then ours, in % of the times that they could. The counts for each person, without
 names, and the scripts are in `/mnt/project-files/weak-players/population/` in the project's shared
@@ -65,44 +73,59 @@ folder; `groups_table.py` there prints the real numbers from them.
 
 | | casual | station | nit | maniac | fit-or-fold | one-shot | cheapskate |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Raises first on the button | 56 / 56 | 50 / 51 | 50 / 44 | 76 / 82 | 52 / 52 | 72 / 73 | 60 / 60 |
-| Folds to that raise | 44 / 44 | 37 / 38 | 61 / 71 | 48 / 47 | 36 / 36 | 53 / 52 | 47 / 47 |
-| Raises it again | 14 / 14 | 12 / 12 | 12 / 12 | 25 / 33 | 13 / 13 | 17 / 18 | 14 / 14 |
-| Bets the flop after raising | 63 / 64 | 56 / 56 | 62 / 64 | 76 / 85 | 61 / 60 | 75 / 84 | 65 / 64 |
-| Bets the turn after betting | 49 / 49 | 46 / 46 | 46 / 43 | 54 / 70 | 50 / 50 | 43 / 28 | 46 / 47 |
-| Bets the flop otherwise | 20 / 22 | 14 / 20 | 14 / 18 | 24 / 46 | 26 / 28 | 16 / 20 | 19 / 22 |
-| Folds to a bet on the flop | 45 / 44 | 37 / 31 | 49 / 54 | 44 / 40 | 51 / 58 | 47 / 46 | 47 / 43 |
-| on the turn | 42 / 46 | 33 / 28 | 46 / 54 | 44 / 48 | 45 / 52 | 46 / 48 | 40 / 45 |
-| on the river | 52 / 53 | 46 / 36 | 54 / 62 | 54 / 56 | 55 / 54 | 55 / 56 | 53 / 52 |
-| Folds to small bets (up to 0.4 pot) | 26 / 29 | 21 / 17 | 27 / 31 | 26 / 29 | 27 / 32 | 27 / 30 | 23 / 18 |
-| Folds to about the pot | 56 / 55 | 46 / 38 | 66 / 68 | 60 / 58 | 58 / 66 | 63 / 62 | 63 / 61 |
-| Raises a bet on the flop | 13 / 14 | 10 / 11 | 15 / 14 | 19 / 26 | 12 / 11 | 17 / 17 | 14 / 14 |
-| Folds when its bet is raised after the flop | 39 / 42 | 36 / 36 | 39 / 37 | 43 / 43 | 38 / 39 | 43 / 43 | 36 / 37 |
-| Shown river bets that were bluffs | 25 / 28 | 26 / 24 | 18 / 24 | 28 / 33 | 25 / 25 | 21 / 16 | 23 / 29 |
+| Raises first on the button | 56 / 56 | 50 / 50 | 50 / 43 | 76 / 81 | 52 / 52 | 72 / 72 | 60 / 60 |
+| Folds to that raise | 44 / 45 | 37 / 37 | 61 / 69 | 48 / 49 | 36 / 37 | 53 / 53 | 47 / 44 |
+| Raises it again | 14 / 14 | 12 / 12 | 12 / 13 | 25 / 33 | 13 / 13 | 17 / 17 | 14 / 13 |
+| Bets the flop after raising | 63 / 64 | 56 / 58 | 62 / 66 | 76 / 85 | 61 / 61 | 75 / 85 | 65 / 64 |
+| Bets the turn after betting | 49 / 49 | 46 / 48 | 46 / 46 | 54 / 69 | 50 / 51 | 43 / 32 | 46 / 46 |
+| Bets into whoever bet or raised last | 12 / 12 | 7 / 7 | 9 / 8 | 16 / 24 | 18 / 18 | 7 / 7 | 10 / 12 |
+| Bets the flop when the other player seems weak | 31 / 30 | 25 / 26 | 21 / 24 | 36 / 51 | 35 / 31 | 27 / 29 | 26 / 26 |
+| Folds to a bet on the flop | 45 / 45 | 37 / 29 | 49 / 59 | 44 / 46 | 51 / 58 | 47 / 49 | 47 / 45 |
+| on the turn | 42 / 42 | 33 / 26 | 46 / 56 | 44 / 44 | 45 / 52 | 46 / 43 | 40 / 41 |
+| on the river | 52 / 54 | 46 / 36 | 54 / 65 | 54 / 53 | 55 / 56 | 55 / 55 | 53 / 54 |
+| Folds to small bets (up to 0.4 pot) | 26 / 26 | 21 / 13 | 27 / 33 | 26 / 29 | 27 / 38 | 27 / 26 | 23 / 14 |
+| Folds to about the pot | 56 / 57 | 46 / 39 | 66 / 71 | 60 / 61 | 58 / 63 | 63 / 63 | 63 / 63 |
+| Raises a bet on the flop | 13 / 13 | 10 / 10 | 15 / 14 | 19 / 26 | 12 / 13 | 17 / 17 | 14 / 13 |
+| Folds when its bet is raised after the flop | 39 / 38 | 36 / 34 | 39 / 44 | 43 / 44 | 38 / 40 | 43 / 40 | 36 / 36 |
+| Of shown hands: bets two pair or better | 67 / 68 | 61 / 62 | 69 / 73 | 75 / 75 | 65 / 68 | 71 / 72 | 70 / 67 |
+| raises a bet with those | 43 / 44 | 41 / 40 | 45 / 38 | 44 / 45 | 43 / 42 | 41 / 47 | 46 / 43 |
+| bets with nothing or a draw | 21 / 26 | 18 / 18 | 17 / 22 | 38 / 69 | 20 / 28 | 24 / 31 | 20 / 22 |
+| Shown river bets that were bluffs | 25 / 27 | 26 / 24 | 18 / 20 | 28 / 37 | 25 / 24 | 21 / 17 | 23 / 21 |
+
+Three things that the shown hands say, and that the players do too:
+
+- **A check to whoever bet or raised last says nearly nothing.** First to act against that player, real
+  people bet 12% of the time on the flop, 8% on the turn and 15% on the river. With two pair or better
+  that is 10%, 9% and 26%. So their great hands are nearly all still there after the check.
+- **Hiding great hands and betting poor ones seldom go together.** Whoever bets one more also bets the
+  other more (correlation 0.31). So people like `slow-player` exist, but they are not a common type.
+- **Bet sizes give hands away a little.** At the same spot a great hand bets about 1.4 times as much as a
+  weak pair, more so on the later streets. People differ much in this, and for about one in 20 it is the
+  other way round.
 
 People also react to the size of a bet, and the bot bets other sizes than they do. So the casual player
 was also compared with the bot as its opponent, at the sizes that the bot uses (pooled counts of all
-1,064,120 hands, regulars included). It folds 38% to a first raise (real people 43%), 17% when raised after
-only calling (16%), 42% to a second raise (44%), 46%, 46% and 61% to a bet on the flop, turn and river (48%,
-45% and 58%), and 50% when its bet is raised after the flop (54%). Only when a raise is raised again it folds
-too often, 52% instead of 39% (69 cases, about one hand in 350).
+1,064,120 hands, regulars included). It folds 39% to a first raise (real people 43%), 21% when raised after
+only calling (17%), 44% to a second raise (44%), 47%, 47% and 63% to a bet on the flop, turn and river (48%,
+46% and 59%), 49% when its bet is raised after the flop (54%), and 40% when its raise is raised (39%).
 
-In pots of 6 big blinds or more, it folds 73% to 84% to bets of two pots and more on the turn and river, as
-casual people do (69% to 84%). To a bet of about one pot on the river it folds less than they do, 49% instead
-of 60%. The counts by size are in the same folder.
+In pots of 6 big blinds or more, it folds 73% to 78% to bets of two pots and more on the turn (casual people
+69% to 80%), and 80% to 86% on the river (75% to 84%). To a bet of about one pot it folds 49% on the turn (51%)
+and 56% on the river (60%). The counts by size and of shown hands are in the same folder.
 
 ## Rules for the final set
 
-`pokerbot/weak_final.py` holds eight other players, each drawn at random from the counted people. They only
-prove something while nobody tunes the bot to them, so:
+`pokerbot/weak_final.py` holds eight other players. Each is a real person of the counts, drawn at random:
+about half from everyone, and the others from the tenth of the people who most hide great hands and bet
+poor ones, as far as their hands show. They only prove something while nobody tunes the bot to them, so:
 
 - Whoever works on how the bot plays or adapts does not read that file or `tests/test_weak_final.py`, and
   tunes on the practice set.
 - Write the settings and the pass marks down first. Then run the final set once, with a seed that
   nobody has used on it.
-- The players are called final-9 to final-16. Results may be shared, but not how they play.
-- After a final test has been used to change the bot, the next one needs new players. final-1 to final-8
-  were used by run G in pull request 23 on 2026-12-24 and are gone.
+- The players are called final-17 to final-24. Results may be shared, but not how they play.
+- After a final test has been used to change the bot, the next one needs new players. final-1 to final-16
+  were used on 2026-12-24 and are gone.
 
 ## How the score is worked out
 
@@ -112,47 +135,56 @@ prove something while nobody tunes the bot to them, so:
   difference.
 - The average over the players counts each equally. All players of a session share its cards, so the
   95% range is worked out over sessions.
-- 40 sessions against all eight players take about 8 minutes on four processor cores. Solving while
+- 40 sessions against all nine players take about 9 minutes on four processor cores. Solving while
   playing (`--solve`) takes far longer.
 
 ## The bot's score
 
 The default bot for each stack size, without solving, 40 sessions, seed 7, in bb/100 with 95% ranges.
-"Adapting" is the bot with its default settings (0.95 and 10). (Code 46860d1.)
+"Adapting" is the bot with its default settings (0.95 and 10). (Code 86d34d0.)
 
 | Player | Not adapting, 300 hands | Adapting, first 50 | Adapting, first 100 | Adapting, 300 hands | Reachable |
 | --- | --- | --- | --- | --- | --- |
-| station | +18.4 ± 20.0 | +70.1 ± 52.3 | +66.7 ± 34.1 | +121.1 ± 30.1 | +238.8 ± 50.7 |
-| nit | +16.4 ± 11.1 | +41.8 ± 30.6 | +32.6 ± 17.9 | +30.2 ± 11.5 | +151.5 ± 35.6 |
-| maniac | +34.4 ± 16.7 | +36.2 ± 43.5 | +29.7 ± 29.0 | +52.0 ± 19.9 | +233.3 ± 53.3 |
-| fit-or-fold | +25.7 ± 12.5 | +50.8 ± 40.1 | +49.3 ± 30.4 | +52.0 ± 19.0 | +207.0 ± 42.6 |
-| one-shot | +29.3 ± 12.5 | +42.1 ± 36.5 | +37.1 ± 23.3 | +32.7 ± 12.3 | +171.3 ± 48.1 |
-| chaser | +30.7 ± 13.9 | +62.6 ± 50.0 | +68.8 ± 28.7 | +75.5 ± 19.8 | +220.1 ± 47.3 |
-| cheapskate | +20.7 ± 14.1 | +43.1 ± 44.7 | +31.4 ± 25.6 | +45.9 ± 18.7 | +204.3 ± 45.5 |
-| slow-player | +25.8 ± 14.0 | +33.9 ± 43.4 | +30.7 ± 26.3 | +29.6 ± 16.1 | +224.5 ± 46.1 |
-| **average** | **+25.2 ± 8.2** | **+47.6 ± 27.2** | **+43.3 ± 14.6** | **+54.9 ± 8.3** | **+206.3 ± 28.6** |
-| casual (100 sessions) | +22.2 ± 8.7 | +55.0 ± 27.3 | +50.4 ± 18.0 | +56.8 ± 11.2 | +231.3 ± 48.6 |
+| station | +14.2 ± 14.7 | +50.6 ± 45.3 | +32.6 ± 35.8 | +68.5 ± 20.2 | +182.6 ± 46.9 |
+| nit | +20.6 ± 10.7 | +34.1 ± 25.3 | +31.6 ± 16.5 | +29.2 ± 10.9 | +139.2 ± 29.9 |
+| maniac | +22.4 ± 15.7 | +32.1 ± 40.2 | +24.8 ± 28.4 | +30.1 ± 20.1 | +158.6 ± 47.5 |
+| fit-or-fold | +13.2 ± 14.9 | +35.3 ± 40.5 | +23.8 ± 29.4 | +25.4 ± 17.4 | +196.1 ± 41.3 |
+| one-shot | +15.4 ± 13.4 | +35.9 ± 37.9 | +21.8 ± 25.5 | +15.1 ± 13.9 | +137.3 ± 40.5 |
+| chaser | +17.3 ± 14.4 | +57.3 ± 43.8 | +35.3 ± 29.8 | +21.8 ± 17.0 | +156.8 ± 46.2 |
+| cheapskate | +3.7 ± 16.2 | +22.6 ± 29.4 | +17.3 ± 20.6 | +13.5 ± 16.0 | +180.8 ± 40.2 |
+| slow-player | +11.2 ± 14.0 | +26.6 ± 38.6 | +10.6 ± 24.1 | +7.5 ± 14.4 | +162.9 ± 45.4 |
+| open-book | +16.7 ± 15.5 | +42.8 ± 42.5 | +27.2 ± 28.1 | +21.3 ± 17.4 | +159.3 ± 48.1 |
+| **average** | **+15.0 ± 9.5** | **+37.5 ± 25.0** | **+25.0 ± 16.4** | **+25.8 ± 9.1** | **+163.7 ± 26.5** |
+| casual (100 sessions) | +7.9 ± 8.2 | +26.4 ± 23.2 | +32.3 ± 15.2 | +15.7 ± 9.6 | +161.4 ± 43.6 |
 
-- **The bot wins from every kind**, 54.9 ± 8.3 on average over 300 hands.
-- **Adapting adds** 16.7 ± 10.6 over the first 50 hands, 23.2 ± 7.9 over the first 100 and 29.7 ± 7.2 over 300.
-  Over 300 hands it clearly wins more from six of the eight, and from none less. `station` alone brings
-  much of it: without that player the average gain over 300 hands is 19.3 ± 6.3.
-- **The usual casual player is no harder to beat.** There adapting gains 34.7 ± 8.6 over 300 hands, and
-  14.9 ± 12.8 over the first 50.
+- **The bot wins**, 25.8 ± 9.1 on average over 300 hands, and clearly so from seven of the nine. From
+  `cheapskate` and `slow-player` a win is not certain.
+- **Adapting adds little:** 8.6 ± 9.5 over the first 50 hands, 7.9 ± 7.6 over the first 100 and 10.8 ± 6.0
+  over 300. Over 300 hands it clearly wins more from two of the nine, `station` and `cheapskate`, and from
+  none less. Without `station` the average gain is 5.4 ± 5.5.
+- **Against the usual casual player** adapting gains 7.8 ± 6.3 over 300 hands.
+  A longer run with other cards and people (300 sessions, seed 5302, for the comparison of strategies)
+  gave only 0.7 ± 4.1. Together that is little or nothing.
 - **Much is left.** "Reachable" is what someone wins who knows each person's exact habits from the first
   hand (seed 7, 3,000 hands for each player, other cards than the score). That is not perfect play, so
   more may be possible, but no bot that has to learn first can be expected to get there. The bot wins
-  about a quarter of it on average: 51% from `station`, and 13% from `slow-player`.
-- **Results with very big bets are less certain.** `station` calls bets of over 2.5 pots on the river in 3 of
-  10 cases. Of the real people in that group, only 53 such decisions were counted.
+  about a sixth of it on average: 38% from `station`, and 5% from `slow-player`.
+- **The bolder settings help little.** Over the earlier ones (0.8 and 20), with the same cards, they win
+  1.6 ± 2.7 more from the average practice player over 300 hands, which may be nothing, and 5.9 ± 5.0 more
+  from the casual player. From no player they win clearly less.
 
-Two earlier versions of these players gave other results, so scores of different versions can't be
-compared. The first took its habits from poker guides and made too big mistakes: with the earlier settings
-(0.8 and 20) and the same cards, adapting gained 72.9 ± 7.6 from it over 300 hands, and 14.0 ± 5.3 from the
-second, which was fitted to real people. The second folded too often to raises and very big bets. When
-raised after only calling before the flop, it folded half the time, and real people fold 16%. On that version
-the default settings won 4.4 ± 3.5 more than the earlier ones. The check on "the weak practice players" in
-`ADAPTIVE.md` used the first version.
+Three earlier versions of these players gave other results, so scores of different versions can't be
+compared:
+
+1. The first took its habits from poker guides and made too big mistakes. With the earlier settings (0.8
+   and 20) and the same cards, adapting gained 72.9 ± 7.6 from it over 300 hands, and 14.0 ± 5.3 from the
+   second. The check on "the weak practice players" in `ADAPTIVE.md` used the first version.
+2. The second was fitted to real people, but folded too often to raises and very big bets, and after only
+   calling before the flop.
+3. The third (on main from pull request 22) bet great hands into whoever raised last, in 71% to 77% of the
+   cases instead of 9% to 26%. So a check told the bot that no great hand was there. From that version it won
+   54.9 ± 8.3 adapting and 25.2 ± 8.2 not adapting. So most of what adapting gained there came from that
+   fault, or from others that were corrected with it.
 
 Raw results: `/mnt/project-files/weak-players/` in the project's shared folder.
 
@@ -161,6 +193,10 @@ Raw results: `/mnt/project-files/weak-players/` in the project's shared folder.
 - The hands are from 2009, and only from people who chose to play one opponent online for small money.
 - What someone holds is only known when it is shown, so which hands they fold is a guess that fits how
   often they fold. The same goes for how well they judge their draws.
-- Bet sizes only fit on average. Real casual players bet their middling hands smaller than ours do, and
-  the real nits, maniacs and one-shots bet about 0.7 pot more often (51% to 60% of their bets, ours 35%).
+- Bet sizes only fit on average. Real players bet about 0.7 pot more often: 36% of the casual ones' bets
+  and 51% to 60% of those of nits, maniacs and one-shots, where ours do about 20%.
+- After a bet on the flop, the casual player bets the turn a little too often against whoever made that
+  bet: 12% instead of 8% when first to act, and 50% instead of 41% after a check.
+- Poor hands are bet a little too often: of those that were shown, 26% instead of 21%. `maniac` bets
+  them 69% of the time, much more than its group (38%).
 - A person here never changes because of how the bot plays, except as its habits already say.
