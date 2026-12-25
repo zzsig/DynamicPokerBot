@@ -480,8 +480,9 @@ class TypeModel(Beliefs):
     def by_strength(self, state: PublicState, seat: int, strength: np.ndarray) -> np.ndarray:
         """The three chances, along a new last axis, for hands of any strengths.
 
-        This is for an opponent who is of one of the types. If they are close to the baseline instead,
-        they act at `near_rates`. The last of `shares` is the chance of that.
+        This is for spots after the flop, because before it people don't rank hands by strength. It is for
+        an opponent who is of one of the types. If they are close to the baseline instead, they act at
+        `near_rates`. The last of `shares` is the chance of that.
         """
         rules = self._expected(state, seat)[0]
         # Not taken from `shares`, which can all be 0 for the weak types after a long session.
