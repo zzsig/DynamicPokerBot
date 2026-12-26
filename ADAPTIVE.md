@@ -2159,7 +2159,12 @@ hands that the read expected before the action, so that only this action counts.
 before the first hand, or only up to one of eight sizes from 5 to 56 big blinds. From that follows the chance that it holds in a pot of a given size,
 and the trust is multiplied with it. Solving against habits uses the same number for each decision, for the hands that the opponent may have, and for
 whether the bot considers bigger bets. An opponent who does it the other way round, with a false habit in a few large pots, is not
-covered. That costs them far more.
+covered. That probably costs them far more, but it is not measured.
+
+**A limit that stays.** When the bot on the play page thinks about a bet, it uses the trust for the pot in front of it, but the answer comes in a larger pot. The reviewer
+measured it: after 300 hands of `calls` or `passive` faked up to 10 big blinds, trusting only as for the pot of the answer changes +6 ± 18 and -10 ± 18 against near-GTO answers,
+so nothing clear. `gain.py` leaves out small pots. In river pots of 4 to 10 big blinds (16 spots, seed 7791) a perfect player wins 4 ± 4, 1 ± 1 and 2 ± 1 from
+the play page's bot after `folds`, `calls` and `passive`, and 22 ± 20, 4 ± 1 and 15 ± 8 from the full bot.
 
 **A first look,** on spots and hands that were used before. Against f4a0c0e, a perfect player wins this from the play page's bot and the full bot, on the river, 32 spots, seed
 6122: `folds` 48 and 129 before, 15 and 29 now; `bets` 50 and 176, now 3 and 10; `calls` 20 and 59, now 2 and 8; `passive` 71 and 90, now 4 and 19; `nit` 56 and 122, now 33
