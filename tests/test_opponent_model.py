@@ -542,6 +542,17 @@ def test_strong_play_knows_when_no_raise_is_possible(monkeypatch):
     assert model.without_leaks(state, 1)[:, 2].max() == 0
 
 
+def test_strong_play_answers_a_large_bet_with_fewer_hands_than_a_small_one():
+    """Also when one model is asked about both."""
+    model, state = TypeModel(make_prior()), PublicState(0)
+    state.street, state.board = "river", ("2c", "7d", "9h", "Js", "3c")
+    state.bets, state.paid = [0, 0], [600, 600]
+    small, large = (state.after_raise(0, bet) for bet in (200, 2000))
+    assert kind_of(small, 1)[0] == kind_of(large, 1)[0]
+    folds = [model.without_leaks(bet, 1)[:, 0].mean() for bet in (small, large)]
+    assert folds[0] < folds[1] - 0.1
+
+
 def test_strong_play_is_followed_with_the_hands_that_strong_players_have():
     model, state = OpponentModel(make_prior()), PublicState(1)
     table = board_table(())
