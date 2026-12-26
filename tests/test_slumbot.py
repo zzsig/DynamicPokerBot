@@ -1,0 +1,292 @@
+"""Playing against Slumbot, with a made-up site in its place. Nothing here goes online."""
+
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from random import Random
+from threading import Thread
+
+import pytest
+
+from conftest import StubStrategy
+from pokerbot import slumbot
+from pokerbot.aivat import PARTS
+from pokerbot.opponents import OPPONENTS, GtoBot
+from pokerbot.slumbot import (
+    BOT, PAUSE, SLUMBOT, STACK, WAITS, Busy, NoAnswer, Refused, Table, post, read_actions,
+    read_file, read_hand, replay, report, write_action)
+from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
+
+
+class FakeSite:
+    """Answers like Slumbot's site, with one of our scripted opponents behind it."""
+
+    def __init__(self, opponent="solid", seed=1, show=True):
+        self.opponent, self.rng, self.show = OPPONENTS[opponent](), Random(seed), show
+        self.hands, self.requests, self.trouble = [], [], []
+
+    def __call__(self, name, content):
+        self.requests.append((name, content))
+        if self.trouble:
+            error = self.trouble.pop(0)
+            if error is not None:
+                raise error
+        if name == "new_hand":
+            self.hands.append(Hand.deal(self.rng, len(self.hands) % 2, STACK))
+        else:
+            assert content["token"] == f"token-{len(self.hands)}"
+            self.hands[-1].act(read_actions(content["incr"])[0])
+        hand = self.hands[-1]
+        while not hand.finished and hand.actor == SLUMBOT:
+            hand.act(self.opponent.act(hand.view(), self.rng))
+        answer = {"action": self.text(hand), "board": list(hand.board),
+                  "hole_cards": list(hand.holes[BOT]), "token": f"token-{len(self.hands)}"}
+        if name == "new_hand":
+            answer["client_pos"] = 1 if hand.button == BOT else 0
+        if hand.finished:
+            answer["winnings"] = hand.winnings()[BOT]
+            if self.show or hand.folded is None:
+                answer["bot_hole_cards"] = list(hand.holes[SLUMBOT])
+        return answer
+
+    @staticmethod
+    def text(hand):
+        return "".join("/" if isinstance(event, BoardDealt) else write_action(event.action)
+                       for event in hand.history)
+
+
+class Time:
+    """A clock that only moves when somebody sleeps."""
+
+    def __init__(self):
+        self.now, self.slept = 100.0, []
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.slept.append(seconds)
+
+    def clock(self):
+        return self.now
+
+
+def sit_down(site, bot=None):
+    time = Time()
+    return Table(bot or GtoBot(StubStrategy()), site, Random(2), time.sleep, time.clock), time
+
+
+def test_actions_are_read_and_written_in_the_sites_way():
+    actions = [Action("raise", 200), CALL, CHECK, CHECK, Action("raise", 1050), FOLD]
+    assert read_actions("b200c/kk/b1050f") == actions
+    assert "".join(map(write_action, actions)) == "b200ckkb1050f"
+    assert read_actions("") == []
+    for wrong in ("x", "b", "b200 c", "B200"):
+        with pytest.raises(ValueError):
+            read_actions(wrong)
+
+
+def test_a_hand_is_rebuilt_from_what_the_site_says():
+    # The site's own example: the bot is the big blind and Slumbot has raised to 200.
+    view = read_hand(0, ["Ac", "9d"], [], "b200").view()
+    assert (view.seat, view.button, view.hole) == (BOT, SLUMBOT, ("Ac", "9d"))
+    assert (view.to_call, view.pot, view.min_raise_to, view.max_raise_to) == (100, 300, 300, STACK)
+    # On the turn, with the bot on the button and 200 each in the pot, Slumbot bets 400.
+    view = read_hand(1, ["Ac", "9d"], ["2c", "7h", "Kd", "Ks"], "b200c/kk/b400").view()
+    assert (view.seat, view.button, view.street) == (BOT, BOT, "turn")
+    assert view.board == ("2c", "7h", "Kd", "Ks")
+    assert (view.to_call, view.pot, view.min_raise_to) == (400, 800, 800)
+    assert view.max_raise_to == STACK - 200
+
+
+def test_made_up_cards_are_never_known_ones():
+    hole, board = ["Ks", "As"], ["Ah", "Ad", "Ac"]  # taken from the top of the pack
+    hand = read_hand(1, hole, board, "cb300c/")
+    assert len({*hand.holes[0], *hand.holes[1], *hand.runout}) == 9
+    assert read_hand(1, hole, board, "", ["2c", "2d"]).holes[SLUMBOT] == ("2c", "2d")
+
+
+@pytest.mark.parametrize("opponent", ["solid", "always-all-in", "always-calls", "maniac"])
+def test_whole_hands_end_as_on_the_site(opponent):
+    site = FakeSite(opponent)
+    table, _ = sit_down(site)
+    saved = [json.loads(json.dumps(table.play())) for _ in range(60)]
+    assert [hand["winnings"] for hand in saved] == [hand.winnings()[BOT] for hand in site.hands]
+    for ours, theirs in zip(map(replay, saved), site.hands):
+        assert (ours.history, ours.holes) == (theirs.history, theirs.holes)
+    assert {hand["position"] for hand in saved} == {0, 1}
+
+
+def test_cards_folded_unseen_are_allowed():
+    table, _ = sit_down(FakeSite(show=False))
+    saved = [table.play() for _ in range(60)]
+    for hand, theirs in zip(saved, map(replay, saved)):
+        assert (hand["theirs"] is None) == (theirs.folded is not None)
+
+
+def test_requests_keep_their_distance_and_carry_the_latest_token():
+    site = FakeSite()
+    table, time = sit_down(site)
+    times = []
+    table._send = lambda name, content: times.append(time.now) or site(name, content)
+    for _ in range(5):
+        table.play()
+    assert min(later - now for now, later in zip(times, times[1:])) >= PAUSE
+    assert "token" not in site.requests[0][1]
+    assert all("token" in content for _, content in site.requests[1:])
+
+
+def test_a_busy_site_is_asked_again_later():
+    site = FakeSite()
+    table, time = sit_down(site)
+    site.trouble = [None, Busy("429"), Busy("429")]
+    assert "winnings" in table.play()
+    assert [seconds for seconds in time.slept if seconds >= WAITS[0]] == [*WAITS[:2]]
+    # The same action, and the site had not done anything yet.
+    assert site.requests[1] == site.requests[2] == site.requests[3]
+
+
+def test_an_action_without_an_answer_is_not_sent_twice():
+    site = FakeSite("always-calls")
+    table, _ = sit_down(site, GtoBot(StubStrategy(strong=(0, 0, 1), weak=(0, 0, 1))))
+    site.trouble = [None, None, NoAnswer("timed out")]
+    lost = json.loads(json.dumps(table.play()))
+    assert [name for name, _ in site.requests] == ["new_hand", "act", "act"]
+    assert lost["lost"] == "timed out" and lost["tried"].startswith("b")
+    assert lost["paid"] == 300  # what the bot's first raise had put in
+    assert "winnings" not in lost
+    assert "winnings" in table.play()
+    assert site.requests[3][0] == "new_hand"
+
+
+def test_a_new_hand_is_asked_for_until_the_site_is_back():
+    site = FakeSite()
+    table, time = sit_down(site)
+    site.trouble = [NoAnswer("away")] * 3
+    assert "winnings" in table.play()
+    assert [seconds for seconds in time.slept if seconds >= WAITS[0]] == [*WAITS[:3]]
+    site.trouble = [NoAnswer("away")] * (len(WAITS) + 1)
+    with pytest.raises(NoAnswer):
+        table.play()
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"action": "b250c/", "board": ["2c", "7h", "Kd"]}, "did not play b300"),
+    ({"action": "b300", "winnings": None}, "makes no sense"),  # Slumbot has not answered
+    ({"action": "b300f", "winnings": 200}, "We get 100"),  # it lost its big blind
+    ({"action": "b300c/", "board": []}, "makes no sense"),  # no flop
+])
+def test_a_site_that_disagrees_stops_the_match(change, message):
+    first = {"action": "", "board": [], "hole_cards": ["As", "Ad"], "client_pos": 1}
+    answers = [first, {"action": "b300c/", "board": [], **change}]
+    table, _ = sit_down(lambda name, content: answers.pop(0),
+                        GtoBot(StubStrategy(strong=(0, 0, 1))))
+    with pytest.raises(ValueError, match=message):
+        table.play()
+
+
+def test_a_showdown_needs_slumbots_cards():
+    saved = {"position": 1, "hole": ["As", "Ad"], "board": ["2c", "7h", "Kd", "Ks", "3c"],
+             "actions": "ck/kk/kk/kk", "theirs": ["Qc", "Qd"], "winnings": 100}
+    assert replay(saved).winnings() == (100, -100)
+    with pytest.raises(ValueError, match="missing"):
+        replay(saved | {"theirs": None})
+    with pytest.raises(ValueError, match="not what the site says"):
+        replay(saved | {"winnings": -100})
+    with pytest.raises(ValueError, match="board"):
+        replay(saved | {"board": saved["board"][:4]})
+
+
+def test_a_line_that_was_cut_off_is_removed(tmp_path):
+    path = tmp_path / "hands.jsonl"
+    assert read_file(path) == []
+    path.write_text('{"setup": {}}\n{"winnings": 100}\n{"winn')
+    assert read_file(path) == [{"setup": {}}, {"winnings": 100}]
+    assert path.read_text() == '{"setup": {}}\n{"winnings": 100}\n'
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """A real server on this computer that gives the answer it is told to."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append((self.path, self.headers["Content-Type"], json.loads(body)))
+            status, content = answers.pop(0)
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(content)
+
+        def log_message(self, *args):
+            pass
+
+    seen, answers = [], []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(slumbot, "SITE", f"http://127.0.0.1:{server.server_port}/api/")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    yield seen, answers
+    server.shutdown()
+    server.server_close()
+
+
+def test_requests_over_a_real_connection(server):
+    seen, answers = server
+    answers += [(200, b'{"action": ""}'), (429, b""), (503, b""), (400, b"Illegal bet"),
+                (200, b"<html>"), (200, b'{"error_msg": "Hand is over"}')]
+    assert post("act", {"incr": "k", "token": "t"}) == {"action": ""}
+    assert seen == [("/api/act", "application/json", {"incr": "k", "token": "t"})]
+    for error, message in ((Busy, "429"), (NoAnswer, "503"), (Refused, "Illegal bet"),
+                           (NoAnswer, "Expecting value"), (Refused, "Hand is over")):
+        with pytest.raises(error, match=message):
+            post("act", {})
+
+
+def run(monkeypatch, site, *arguments):
+    monkeypatch.setattr(slumbot, "make_strategy", lambda args: StubStrategy())
+    monkeypatch.setattr(slumbot, "PAUSE", 0)
+    monkeypatch.setattr(slumbot, "Table", lambda bot: Table(bot, site, Random(3)))
+    monkeypatch.setattr("sys.argv", ["slumbot", *map(str, arguments)])
+    slumbot.main()
+
+
+def test_a_match_goes_on_where_it_stopped(monkeypatch, tmp_path, capsys):
+    path, site = tmp_path / "new" / "hands.jsonl", FakeSite()
+    site.trouble = [None, NoAnswer("timed out")]
+    run(monkeypatch, site, path, "--hands", 20, "--gaps", "nearest")
+    lines = read_file(path)
+    assert lines[0]["setup"]["adapt"] is False
+    assert sum("winnings" in line for line in lines) == 20
+    assert sum("lost" in line for line in lines) == 1
+    run(monkeypatch, site, path, "--hands", 30, "--gaps", "nearest")
+    assert read_file(path)[:len(lines)] == lines
+    assert sum("winnings" in line for line in read_file(path)) == 30
+    out = capsys.readouterr().out
+    assert "bb/100 over 30 hands" in out and "Without most luck" in out
+    assert "1 more hands were lost without an answer" in out
+    with pytest.raises(SystemExit):
+        run(monkeypatch, site, path, "--hands", 40, "--gaps", "uniform")
+
+
+def test_the_report_needs_slumbots_cards_to_remove_luck():
+    shown = {"winnings": 300, "theirs": ["2c", "2d"], "average": 100.0, "parts": [0.0] * len(PARTS)}
+    assert report([shown, shown | {"winnings": 100}]).splitlines() == [
+        "Chips won:             +200.0 ± 196.0 bb/100 over 2 hands",
+        "Without most luck:     +100.0 ± 0.0 bb/100 over 2 hands"]
+    assert "cannot be removed" in report([shown, {"winnings": 100, "theirs": None}])
+
+
+def test_the_adapting_bot_learns_from_every_hand_once(monkeypatch, tmp_path):
+    class Learner(GtoBot):
+        learned = []
+
+        def hand_over(self, record):
+            self.learned.append((record.hole, record.stack, record.shown))
+
+    path, site = tmp_path / "hands.jsonl", FakeSite(show=False)
+    monkeypatch.setattr(slumbot, "load_prior", lambda *args: None)
+    monkeypatch.setattr(slumbot.AdaptiveBot, "fresh", lambda strategy, prior: Learner(strategy))
+    run(monkeypatch, site, path, "--hands", 12, "--gaps", "nearest", "--adapt")
+    first = [(hand.holes[BOT], STACK, None if hand.folded is not None else hand.holes[SLUMBOT])
+             for hand in site.hands]
+    assert Learner.learned == first
+    Learner.learned.clear()
+    run(monkeypatch, site, path, "--hands", 15, "--gaps", "nearest", "--adapt")
+    assert Learner.learned[:12] == first and len(Learner.learned) == 15

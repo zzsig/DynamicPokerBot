@@ -1,0 +1,189 @@
+"""Taking the luck out of finished hands. What is taken out must be zero on average."""
+
+from dataclasses import replace
+from random import Random
+
+import numpy as np
+import pytest
+
+from conftest import StubStrategy
+from pokerbot import aivat
+from pokerbot.adaptive import AdaptiveBot
+from pokerbot.aivat import PARTS, Score, chances, fit, outcomes, score
+from pokerbot.boards import HOLDS, combo_index
+from pokerbot.cards import COMBOS, DECK, compare
+from pokerbot.opponents import OPPONENTS, GtoBot
+from pokerbot.search import SearchStrategy, views
+from pokerbot.strategy import Decision
+from pokerbot.table import CALL, CHECK, FOLD, Action, Hand
+from test_search import QUICK
+
+CARDS = ("Ac", "Kc", "7d", "7s", "Ah", "9c", "4d", "2h", "Js")
+STACK = 20_000
+
+
+def play(*actions, cards=CARDS, button=0, stack=STACK):
+    hand = Hand(cards, button, stack)
+    for action in actions:
+        hand.act(action)
+    return hand
+
+
+def raise_to(amount):
+    return Action("raise", amount)
+
+
+def part(result, name):
+    return result.parts[PARTS.index(name)]
+
+
+@pytest.mark.parametrize("board", [("Ah", "9c", "4d", "2h"), ("Ah", "9c", "4d", "2h", "Js")])
+def test_outcomes_are_exact_from_the_turn_on(board):
+    theirs, rng = ("7d", "7s"), Random(1)
+    results = outcomes(theirs, board, rng)
+    for hole in (("Ac", "Kc"), ("8h", "8d"), ("Js", "Jd"), ("3c", "5c")):
+        if set(hole) & set(board):
+            continue
+        rest = [card for card in DECK if card not in (*hole, *theirs, *board)]
+        runouts = [()] if len(board) == 5 else [(card,) for card in rest]
+        exact = np.mean([compare(hole, theirs, board + runout) for runout in runouts])
+        assert results[combo_index(hole)] == pytest.approx(exact)
+    assert results[combo_index(("7d", "8c"))] == 0  # cannot be dealt
+
+
+def test_earlier_outcomes_are_close():
+    theirs = ("7d", "7s")
+    assert outcomes(theirs, (), Random(1))[combo_index(("Ac", "Kc"))] == pytest.approx(-0.06, abs=0.05)
+    flop = np.mean([outcomes(theirs, ("Ah", "9c", "4d"), Random(i))[combo_index(("Ac", "Kc"))]
+                    for i in range(40)])
+    rest = [card for card in DECK if card not in ("Ac", "Kc", *theirs, "Ah", "9c", "4d")]
+    exact = np.mean([compare(("Ac", "Kc"), theirs, ("Ah", "9c", "4d", a, b))
+                     for i, a in enumerate(rest) for b in rest[:i]])
+    assert flop == pytest.approx(exact, abs=0.03)
+
+
+def test_the_luck_of_a_river_card_is_zero_over_all_of_them():
+    """Weighed by how likely each card is, given what the bot can have."""
+    bot = GtoBot(StubStrategy(strong=(0, 0.2, 0.8), weak=(0.3, 0.6, 0.1)))
+    turn = CARDS[4:8]
+    actions = (raise_to(300), CALL, CHECK, raise_to(600), CALL, CHECK, CHECK)
+    total = weight = 0.0
+    for river in DECK:
+        if river in (*CARDS[2:4], *turn):
+            continue
+        # Any cards will do for the bot, because its result is averaged over all that it can have.
+        mine = CARDS[:2] if river not in CARDS[:2] else ("Qc", "Qh")
+        hand = play(*actions, CHECK, CHECK, cards=(*mine, *CARDS[2:8], river))
+        # How likely this river is: the bot's hands that leave it in the pack.
+        ours = np.ones(len(COMBOS))
+        for card in (*CARDS[2:4], *turn, river):
+            ours[HOLDS[card]] = 0
+        for view, action in views(hand.button, STACK, hand.history):
+            if view.seat == 0 and view.street != "river":
+                ours *= chances(bot, view, ours)[action]
+        total += ours.sum() * part(score(hand, bot), "river cards")
+        weight += ours.sum() * 900
+    assert total / weight == pytest.approx(0, abs=1e-9)
+
+
+def test_the_luck_of_a_choice_is_zero_over_all_of_them():
+    bot = GtoBot(StubStrategy(strong=(0, 0.2, 0.8), weak=(0.3, 0.6, 0.1)))
+    first = play().view()
+    options = chances(bot, first, np.ones(len(COMBOS)))
+    ours = np.ones(len(COMBOS))
+    ours[HOLDS["7d"] | HOLDS["7s"]] = 0
+    # Each choice, and a way for the hand to end without another choice before the flop.
+    hands = {FOLD: play(FOLD), raise_to(300): play(raise_to(300), FOLD),
+             CALL: play(CALL, CHECK, raise_to(200), FOLD)}
+    assert set(options) == set(hands)
+    names = ("preflop fold", "preflop stay", "preflop raise")
+    luck = {action: np.array([part(score(hand, bot), name) for name in names])
+            for action, hand in hands.items()}
+    average = sum(options[action] @ ours / ours.sum() * luck[action] for action in hands)
+    assert average == pytest.approx(0, abs=1e-9)
+    assert all(abs(luck[action]).max() > 10 for action in hands)
+
+
+def test_an_all_in_counts_as_the_average_over_the_bots_hands_and_the_cards_to_come():
+    always = GtoBot(StubStrategy(strong=(0, 0, 1), weak=(0, 0, 1)))
+    always.strategy.spot = lambda view, spot=always.strategy.spot: _only_all_in(spot(view), view)
+    result = score(play(raise_to(STACK), CALL), always)
+    ours = np.ones(len(COMBOS))
+    ours[HOLDS["7d"] | HOLDS["7s"]] = 0
+    exact = ours @ outcomes(("7d", "7s"), (), Random(1)) / ours.sum()
+    assert result.chips == play(raise_to(STACK), CALL).winnings()[0]
+    assert result.average == pytest.approx(exact * STACK)
+    assert not result.parts.any()  # it had one choice, and the cards are in the average
+
+
+def _only_all_in(spot, view):
+    return replace(spot, actions=(FOLD, view.passive, raise_to(view.max_raise_to)))
+
+
+@pytest.mark.parametrize("opponent", ["solid", "calls-too-much"])
+def test_the_luck_is_zero_on_average_and_worth_removing(opponent):
+    bot, other = GtoBot(StubStrategy()), OPPONENTS[opponent]()
+    scores = []
+    for number in range(700):
+        rng = Random(f"{opponent}-{number}")
+        hand = Hand.deal(rng, number % 2, STACK)
+        while not hand.finished:
+            hand.act((bot, other)[hand.actor].act(hand.view(), rng))
+        scores.append(score(hand, bot))
+    luck = np.array([[s.chips - s.average, *s.parts] for s in scores])
+    error = luck.std(axis=0) / np.sqrt(len(luck))
+    assert (np.abs(luck.mean(axis=0)) < 4 * error + 1e-9).all()
+    assert np.std([s.fair() for s in scores]) < 0.75 * np.std([s.chips for s in scores])
+
+
+def test_solved_streets_are_scored_too():
+    bot = GtoBot(SearchStrategy(StubStrategy(), QUICK))
+    rng = Random(4)
+    hand = play(raise_to(300), CALL, CHECK, CHECK)
+    while not hand.finished:
+        view = hand.view()
+        hand.act(bot.act(view, rng) if view.seat == 0 else view.passive)
+    result = score(hand, bot)
+    assert np.isfinite(result.fair())
+    assert part(result, "river cards") != 0
+
+
+class Shifter(AdaptiveBot):
+    """An adapting bot that moves all its play to checking or calling."""
+
+    def __init__(self, strategy, trust):
+        self.strategy = strategy
+        self.model = type("Model", (), {"trust": trust})
+        self.asked = 0
+
+    def adjust(self, view, base):
+        self.asked += 1
+        return Decision(base.actions, tuple(float(a.kind in ("check", "call")) for a in base.actions),
+                        base.source)
+
+
+def test_the_adapting_bot_is_scored_by_what_it_really_did():
+    view, everyone = play().view(), np.ones(len(COMBOS))
+    shifted = chances(Shifter(StubStrategy(), 0.5), view, everyone)
+    assert (shifted[CALL] == 1).all() and not shifted[FOLD].any()
+    unsure = Shifter(StubStrategy(), aivat.LEAST_TRUST / 2)
+    plain = chances(GtoBot(StubStrategy()), view, everyone)
+    for action, chance in chances(unsure, view, everyone).items():
+        assert (chance == plain[action]).all()
+    assert not unsure.asked
+
+
+def test_a_hand_that_the_bot_cannot_have_played_is_refused():
+    with pytest.raises(ValueError, match="could not raise to 777"):
+        score(play(raise_to(777), FOLD), GtoBot(StubStrategy()))
+    with pytest.raises(ValueError, match="never does fold"):
+        score(play(FOLD), GtoBot(StubStrategy(weak=(0, 0.5, 0.5))))
+
+
+def test_fit_finds_how_much_each_part_counts():
+    rng, true = np.random.default_rng(1), np.linspace(-1, 2, len(PARTS))
+    parts = rng.normal(size=(4000, len(PARTS))) * np.linspace(100, 300, len(PARTS))
+    scores = [Score(0.0, 50 + float(row @ true), row) for row in parts]
+    weights = fit(scores)
+    assert weights == pytest.approx(true, abs=0.02)
+    assert np.std([s.fair(weights) for s in scores]) < 5
