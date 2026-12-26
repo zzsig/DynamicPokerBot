@@ -38,7 +38,7 @@ SMALLEST_RATE = 0.005
 PLENTY = 1e6  # so many decisions that `evidence` holds nothing back
 # A habit holds in every pot, or only in pots of up to one of these sizes (in chips, with the bet to call).
 POTS = (500, 700, 1000, 1400, 2000, 2800, 4000, 5600)
-EVERY_POT = 0.5  # the starting chance that it holds in every pot. The sizes share the rest equally.
+EVERY_POT = 0.8  # the starting chance that it holds in every pot. The sizes share the rest equally.
 BINS = 20  # hand strengths, from 0 to 1, are rounded to this many steps by `StrengthModel`
 
 

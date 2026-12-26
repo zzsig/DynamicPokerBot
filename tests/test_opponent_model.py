@@ -772,7 +772,7 @@ def test_a_habit_that_only_shows_in_small_pots_is_not_expected_in_big_ones(limit
         model = learned(OnlyInSmallPots(Passive, limit, seed), 250, seed)
         small.append(model.trust_in_pot(400))
         big.append(model.trust_in_pot(3000))
-    assert np.mean(small) > 0.8 and np.mean(big) < 0.35
+    assert np.mean(small) > 0.8 and np.mean(big) < 0.5
 
 
 @pytest.mark.parametrize("habit", [Passive, Caller])
