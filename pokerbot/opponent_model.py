@@ -48,7 +48,8 @@ class LearningSettings:
     memory_hands: float = 1000.0  # evidence this old counts about a third
     trust_memory: float = 100.0  # decisions over which predictions are judged
     trust_needed: float = 3.0  # predictive gain (in nats) for full trust
-    strong_margin: float = 5.0  # how much more of it a player close to the baseline has to show
+    strong_margin: float = 4.0  # how much better than strong play it has to predict a strong player
+    strong_memory: float = 400.0  # decisions over which that is judged
     surprise: float = 4.0  # predictive loss that means the opponent has changed
     near_baseline: float = 0.25  # the starting chance of a player close to the baseline
     strong_credit: float = 0.02  # added each hand (in nats) for a player close to the baseline
@@ -485,6 +486,21 @@ class TypeModel(Beliefs):
         # Not taken from `shares`, which can all be 0 for the weak types after a long session.
         return np.einsum("t,txa->xa", _softmax(self._logs[:-1]), rules)[steps_of(strength)]
 
+    def without_leaks(self, state: PublicState, seat: int) -> np.ndarray:
+        """The three chances for each step of strength if the opponent is strong and has no leak.
+
+        They play like the known strong strategies then, each weighed by how well it explains them.
+        """
+        kind, size = kind_of(state, seat)
+        can_raise = state.can_raise(seat)
+        key = kind, size, can_raise
+        if key not in self._cache:
+            spot = spot_of(kind)
+            chances = _softmax(np.where(self.types.leak_free[spot], self._leaks[spot], -np.inf))
+            self._cache[key] = np.einsum("h,ahx->xa", chances,
+                                         self.types.near_rules(kind, size, can_raise))
+        return self._cache[key]
+
     def near_rates(self, state: PublicState, seat: int) -> np.ndarray:
         """How often the opponent folds, plays passively and raises if close to the baseline."""
         return self._expected(state, seat)[1]
@@ -539,6 +555,16 @@ class TypeModel(Beliefs):
             logs *= keep
         self.seen *= keep
         self._cache = {}
+
+
+class StrongPlay(Beliefs):
+    """A strong player without a leak, who plays like one of the known strong strategies."""
+
+    def __init__(self, types: TypeModel):
+        self.types = types
+
+    def chances(self, state, seat, weights, table):
+        return self.types.without_leaks(state, seat)[hand_steps(state.board)]
 
 
 class TypeReader(HandReader):
@@ -609,6 +635,9 @@ class OpponentModel(Beliefs):
                        "strength": StrengthModel(settings)}
         # How much better than the prior each model has predicted lately, in nats.
         self.gains = dict.fromkeys(self.models, 0.0) | {"types": settings.type_head_start}
+        self.strong_play = StrongPlay(self.models["types"])
+        # How much better than strong play without a leak, over a longer time.
+        self.over_strong = {"habits": 0.0, "strength": 0.0}
         self.hands = 0
         self.resets = 0  # how often a wrong read was dropped
 
@@ -634,16 +663,19 @@ class OpponentModel(Beliefs):
     def _trust_in(self, name: str) -> float:
         """The type model says so itself, by how unlikely it finds a player close to the baseline.
 
-        The others are trusted once they have predicted this opponent better than the prior. Strong
-        players differ a little from each other too, and shifting for that only costs. So the
-        closer to the baseline the opponent seems, the more the others have to show.
+        The others are trusted once they have predicted this opponent better than the prior. But they do
+        that against any strong player whose strategy is not the bot's own, and shifting for such a
+        difference only costs. So if the opponent seems strong, the others also have to predict them
+        better than strong play without a leak does.
         """
         types = self.models["types"]
         strong = float(types.shares[-1])
         if name == "types":
             return 1 - strong if types.seen else 0.0
-        shown = self.gains[name] - self.settings.strong_margin * strong
-        return min(1.0, max(0.0, shown / self.settings.trust_needed))
+        settings = self.settings
+        shown = self.gains[name] / settings.trust_needed
+        leak = (self.over_strong[name] - settings.strong_margin) / settings.trust_needed
+        return min(1.0, max(0.0, shown), 1 - strong * (1 - min(1.0, max(0.0, leak))))
 
     def chances(self, state, seat, weights, table):
         return self.models[self.best].chances(state, seat, weights, table)
@@ -657,23 +689,33 @@ class OpponentModel(Beliefs):
     def learn(self, record: HandRecord) -> None:
         """Take in one finished hand."""
         self.hands += 1
-        usual = _scores(self.prior, record)[0]
+        usual, strong = (_scores(beliefs, record)[0] for beliefs in (self.prior, self.strong_play))
         for name, model in self.models.items():
             model.fade(math.exp(-1 / self.settings.memory_hands))
             # Judge the prediction first, and only then learn from the hand.
             scores, decisions = _scores(model, record)
+            if name in self.over_strong:
+                self.over_strong[name] = _add_up(self.over_strong[name], scores - strong,
+                                                 self.settings.strong_memory)
             self._judge(name, scores - usual)
             model.learn(record, decisions)
 
     def _judge(self, name: str, gains: np.ndarray) -> None:
-        for gain in gains:
-            self.gains[name] = (self.gains[name] * math.exp(-1 / self.settings.trust_memory)
-                                + float(gain))
+        self.gains[name] = _add_up(self.gains[name], gains, self.settings.trust_memory)
         if self.gains[name] < -self.settings.surprise:
             # The opponent does not play as learned, or no longer does: mostly start again.
             self.models[name].fade(0.1)
             self.gains[name] = 0.0
+            if name in self.over_strong:
+                self.over_strong[name] = min(0.0, self.over_strong[name])
             self.resets += 1
+
+
+def _add_up(total: float, gains: np.ndarray, memory: float) -> float:
+    """`total` with `gains` added, where what is `memory` decisions old counts about a third."""
+    for gain in gains:
+        total = total * math.exp(-1 / memory) + float(gain)
+    return total
 
 
 def _scores(beliefs: Beliefs, record: HandRecord):

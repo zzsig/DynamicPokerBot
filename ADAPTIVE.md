@@ -1629,3 +1629,85 @@ together it is not clear. For the usual casual player there is no clear differen
 **Still not tested:** an opponent who misleads the bot on purpose, for example with the sizes of bets; stacks below 60 big blinds; and
 other people than the online players of 2009. All five strong strategies have now been played, so the next change
 needs a new one for its final test.
+
+## A strong player with other bet sizes
+
+The test of the full bot (FULL-BOT.md of pull request 34) met two newly trained strong strategies, with the retrained default
+strategy `stack-sizes-v2` for the bot. Against `big`, with larger opening raises and bets, main's adapting costs 20.2 ± 5.0
+bb/100 over 300 hands. Against `small` it costs 4.3 ± 2.6. The reviewer confirmed the first (24.5 ± 10.5), and found the
+fault in the version before pull request 30 too.
+
+**The cause.** After 100 hands the bot was sure that `big` is strong. But then the habits model took over. It only
+had to predict them 5 nats better than the prior does, which is how a player with the bot's own strategy would act. Every
+strong player with another strategy passes that in the end, since what a model gains grows with every hand. No fixed margin is right.
+And shifting for such a difference costs, because it is not a mistake.
+
+**What tells a stranger from a leak.** How well each model predicts, on hands against a bot that doesn't adapt (24 sessions of 300
+hands for each strategy, 16 for each leak, 12 for each weak player), in nats per 100 decisions over the prior:
+
+| Opponent | Habits model | Strong play without a leak | Difference |
+| --- | --- | --- | --- |
+| `big` | 7.7 | 9.9 | -2.2 |
+| `small` | 3.4 | 7.6 | -4.3 |
+| v1, v2, f30, published | -1.1 to 3.1 | 2.9 to 8.3 | -4.0 to -5.2 |
+| `100bb-v1` | 3.0 | 2.7 | +0.3 |
+| `leaky-calls` | 10.9 | 8.1 | +2.8 |
+| `leaky-passive` | 18.5 | 9.0 | +9.5 |
+| `leaky-aggressive`, `leaky-folds` | 3.6, 2.0 | 3.2, 2.2 | +0.4, -0.3 |
+
+"Strong play without a leak" is what the four strong tables of pull request 30 say. In each spot they are weighed by how well they
+explain this player.
+
+**The fix.** If the player seems strong, the habits or strength model is only used once it has predicted them better than strong
+play without a leak: 4 nats better (`strong_margin`) over about the last 400 decisions (`strong_memory`) before it counts at all, and 7
+for full trust. It also has to beat the prior, as before. For a player who does not seem strong, only that counts.
+On the same recorded hands the say of the two models against `big` falls from 0.51 to 0.00. Averaged over 18 weak players
+it goes from 0.12 to 0.11, and their type keeps its say of 0.75.
+
+**First practice,** 40 sessions of 300 hands for each strategy and 20 for each leak, seed 9801. Adapting less baseline:
+
+| Opponent | Main | With the fix |
+| --- | --- | --- |
+| `big` | -15.3 ± 10.9 | -0.3 ± 2.7 |
+| `100bb-v1` | -3.4 ± 4.8 | -4.3 ± 4.7 |
+| Published strategy | -1.4 ± 8.5 | -1.9 ± 2.6 |
+| `leaky-calls` | +540 ± 46 | +361 ± 44 |
+| `leaky-passive` | -26 ± 16 | -24 ± 16 |
+
+**The price** is again paid by strong players with one large leak. The bot is sure of `leaky-calls` later, and wins a third less by
+adapting.
+
+**Tried without use:** strong tables for `big`, `small` and `100bb-v1` as well. None of them made another strategy easier to
+tell from a leak, except `small` and `100bb-v1` together for `big`. The fifth table, for `100bb-v1`, made some weak players look strong (`one-shot`
+0.59 instead of 0.29 after 300 hands). So the four tables stay.
+
+## Plan for run N: strong players with other bet sizes
+
+Written before the run. The settings do not change after this point.
+
+"New" is this branch at the commit that adds this plan, and "main" is main at f4687f4. Both play the default strategy
+`stack-sizes-v2` with 100 big blinds, and neither solves. Everything is played to the end, also if a mark is missed early.
+
+- **Strong players:** `python -m pokerbot.sessions --opponent itself --opponents-from FOLDER`, 300 deals, seed 2071: `big`,
+  `small` and the published strategy with 150 sessions each, `100bb-v1` with 300, and f30, v1 and the bot's own v2 with 100 each.
+- **Weak players:** `python -m pokerbot.score`, 40 sessions of 300 deals for each of the practice, extreme and casual
+  players, 18 in all, seed 97.
+- **Strong players with a leak:** the six of run H, `leaky-calls` and `leaky-passive`, 50 sessions of 300 deals each, seed 2071.
+
+Marks:
+
+1. **Main mark:** against `big`, the whole 95% range of what adapting wins more than the baseline is above -5, and that of the
+   gain over main is above zero.
+2. The same range over the baseline is above -5 against each of the other six strong strategies.
+3. Against none of the seven does the range of the gain over main lie wholly below zero.
+4. Averaged over the 18 weak players, the range of the gain over main does not lie wholly below zero, and its lower end is above -3.
+5. From `leaky-calls` the new bot wins at least 100 more than the baseline.
+6. Averaged over the six leaky players of run H, the range of what adapting wins more than the baseline does not lie wholly below
+   zero.
+
+What the bot wins less than main from the leaky players is reported beside the marks. It is known from practice that there will be
+such a price.
+
+**This run is not the last word.** The rule was found on recorded hands of all seven strategies, and `big` led to it. The final check is
+against strong strategies that nobody has used, with other bet sizes and other groups of cards than the bot's. The test of the full bot
+plays them after this fix.
