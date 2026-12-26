@@ -2096,3 +2096,28 @@ The 18 weak players, who are made after real people, show no such price.
 **Mark 9 is met.** No range lies wholly below zero. Against `leaky-passive`, solving against habits goes from -40.7 ± 15.6 to +0.1 ± 16.9, which is level with
 solving without habits. Against `big`, solving against habits still pays 4.9 ± 6.2 to solving without them (3.7 ± 5.8 before). That is not clear, and
 it is an open question of its own (pull request 36). A loss of up to 7 against the casual player is not ruled out for solving against habits, which is off by default.
+
+## Two strong strategies that nobody had used: a mark narrowly missed
+
+The thread that tests the full bot trained two more strong strategies, `third` and `fourth`, with other bet sizes and other groups of cards. It
+played them with the read of pull request 35 and then with this one, on the same deals: 150 sessions of 300 deals each, seed 6202, 100 big blinds, without
+solving. The mark for this version was set before it was played: the range over not adapting lies above -5, and the range over pull request 35
+is not wholly below zero. Main (f4687f4) was played afterwards, on the same deals, to compare.
+
+| Opponent | Not adapting | Main, less not adapting | Pull request 35 | This version | This version less pull request 35 |
+| --- | --- | --- | --- | --- | --- |
+| `third` | +2.3 ± 6.7 | -4.1 ± 2.0 | -0.9 ± 1.0 | -0.8 ± 1.0 | +0.1 ± 0.1 |
+| `fourth` | +15.2 ± 6.5 | -19.0 ± 5.6 | -3.5 ± 2.4 | **-3.2 ± 2.3** | +0.2 ± 1.3 |
+| average | | -11.5 ± 2.9 | -2.2 ± 1.2 | -2.0 ± 1.2 | +0.1 ± 0.6 |
+
+- **The first mark is missed against `fourth`:** the range goes down to -5.5. Pull request 35 misses it too, with -5.9. Against `third` both marks
+  are met, and against `fourth` the second one.
+- This version changes nothing here for better or worse. Most of main's loss was already repaired by pull request 35.
+- With adapting, the bot still wins 12.0 ± 6.6 from `fourth`. Against `third` it is about level, +1.4 ± 6.4. Main loses 3.7 ± 6.7 to `fourth`.
+- What is left falls mostly in the first 75 hands: -3.4 ± 4.1 and -8.1 ± 7.9. After that it is 0.0 ± 0.1 and -1.6 ± 1.6.
+- With solving, on 384 spots of the two (seed 6213), the trust in habits is above 0.05 in 54 spots, against 49 with pull request 35. In spots with fewer than 30
+  hands learned it is 19 of 30 with both.
+
+So the bot takes some strong players for weak ones at the start, before it has seen enough. Being more careful there would probably
+also win less from weak players, which is not measured. That is a separate change with its own test, and these two strategies are
+practice from now on.
