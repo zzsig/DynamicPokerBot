@@ -365,11 +365,12 @@ def test_every_player_is_what_its_name_says(prior):
     assert players["adapting"].strategy is strategy
     for solved in (players["solving"], players["adapting-solved"].strategy):
         assert type(solved) is SearchStrategy and solved.settings == QUICK
+    assert players["stored"] is strategy
     flop = players["solving-flop"]
     assert type(flop) is SearchStrategy and flop.base is strategy
     assert flop.settings == replace(QUICK, first_street="flop")
     for name, bigger, street in (("both", True, "turn"), ("small-bets", False, "turn"),
-                                 ("from-flop", True, "flop")):
+                                 ("from-flop", True, "flop"), ("small-from-flop", False, "flop")):
         bot = players[name]
         assert type(bot) is ExploitingBot and bot.model is model and not bot.learning
         assert bot.solver.bigger_bets == bigger and bot.solver.reading.model is model

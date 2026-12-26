@@ -43,7 +43,7 @@ from pokerbot.practice import (
     CONFIRM, EASIEST, HELD_OUT, NEAR_BASELINE, OPENINGS, PRACTICE, RETUNED, TUNING)
 from pokerbot.public import HandRecord
 from pokerbot.strategy import GtoStrategy
-from pokerbot.table import Hand
+from pokerbot.table import BIG_BLIND, STACK, Hand
 
 # Each entry makes a new player from the `Setup`.
 PLAYERS = {
@@ -65,7 +65,8 @@ def record_hand(hand: Hand, seat: int) -> HandRecord:
                       hand.stack)
 
 
-def play_session(make_bot, make_opponent, hands: int, seed: int, index: int) -> np.ndarray:
+def play_session(make_bot, make_opponent, hands: int, seed: int, index: int,
+                 stack: int = STACK) -> np.ndarray:
     """The bot's winnings in chips for each deal, averaged over both sides of the deal."""
     winnings = np.zeros(hands)
     for side in (0, 1):
@@ -75,7 +76,7 @@ def play_session(make_bot, make_opponent, hands: int, seed: int, index: int) -> 
             deck = Random(f"session-{name}").sample(DECK, 9)
             if side:
                 deck = deck[2:4] + deck[0:2] + deck[4:]
-            hand = Hand(deck, (number + side) % 2)
+            hand = Hand(deck, (number + side) % 2, stack)
             rngs = [Random(f"{who}-{name}-{side}") for who in ("bot", "opponent")]
             winnings[number] += play_hand(hand, (bot, opponent), rngs) / 2
             if hasattr(bot, "hand_over"):
@@ -111,8 +112,10 @@ class Setup:
     opponent_strategy: object = None
     # Deals played before each session on the stored strategy, which is quick, and not counted. A
     # bot that solves can then start its slow deals with something learned. The bot plays them with
-    # the normal `AdaptSettings`, also when it is a candidate with others.
+    # the normal `AdaptSettings`, also when it is a candidate with others. Both always have the full
+    # stack in them, because the bot learns nothing from short ones.
     learn_first: int = 0
+    stack: int = STACK  # what both have at the start of every deal that counts
 
     def __post_init__(self):
         if self.opponent_strategy is None:
@@ -142,7 +145,7 @@ class Setup:
             return bot
 
         return play_session(make_bot, lambda: met[-1] if met else make_opponent(),
-                            self.hands, self.seed, index)
+                            self.hands, self.seed, index, self.stack)
 
 
 class _Rotation:
@@ -255,7 +258,7 @@ def save(path: Path, setup: Setup, results: dict, **details) -> None:
     path.write_text(json.dumps({
         "commit": commit(), "strategy_sha256": setup.strategy.checksums(),
         "baseline_fingerprint": setup.prior.fingerprint, "seed": setup.seed,
-        "hands": setup.hands, "learn_first": setup.learn_first,
+        "hands": setup.hands, "learn_first": setup.learn_first, "stack": setup.stack,
         "adapt": asdict(setup.adapt), **details,
         "chips_per_hand_by_session_and_quarter": {
             opponent: {player: [[float(part.mean()) for part in np.array_split(row, 4)]
@@ -274,11 +277,12 @@ def load(path: Path) -> dict:
 
 def load_together(paths) -> dict:
     """Saved results of different players on the same cards, as if they had been one run."""
-    alike = ("strategy_sha256", "seed", "hands", "learn_first", "opponents_from", "solve",
+    alike = ("strategy_sha256", "seed", "hands", "learn_first", "stack", "opponents_from", "solve",
              "solve_from", "gaps")
     details = [json.loads(path.read_text()) for path in paths]
     for detail in details:  # older files only say whether hands were solved, always from the turn
         detail.setdefault("solve_from", "turn" if detail.get("solve") else None)
+        detail.setdefault("stack", STACK)
     commits = {detail["commit"] for detail in details}
     if len(commits) > 1:
         print(f"Warning: these results come from different code: {', '.join(map(str, commits))}",
@@ -349,6 +353,8 @@ def main():
                              "`own`, `published`, or the folder of a trained one")
     parser.add_argument("--sessions", type=int, default=40)
     parser.add_argument("--hands", type=int, default=1000, help="deals in each session")
+    parser.add_argument("--stack", type=int, default=STACK // BIG_BLIND, metavar="BIG_BLINDS",
+                        help="what both players have at the start of every deal")
     parser.add_argument("--seed", type=int, default=1)
     add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -366,6 +372,8 @@ def main():
         parser.error("--learn-first cannot be negative")
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
+    if not 1 <= args.stack <= STACK // BIG_BLIND:
+        parser.error(f"--stack must be from 1 to {STACK // BIG_BLIND} big blinds")
     players = args.players or [name for name in PLAYERS if name not in ON_REQUEST]
     if args.changes:
         try:
@@ -384,7 +392,7 @@ def main():
     setup = Setup(strategy, load_prior(strategy, strategy_label(args, solve=False)),
                   hands=args.hands, seed=args.seed, adapt=adapt, candidate=candidate,
                   opponent_strategy=opponents_strategy(args.opponents_from),
-                  learn_first=args.learn_first)
+                  learn_first=args.learn_first, stack=args.stack * BIG_BLIND)
     if "average-model" in players:
         setup.train_average_model()
     results = compare(setup, names, players, args.sessions, args.workers)
