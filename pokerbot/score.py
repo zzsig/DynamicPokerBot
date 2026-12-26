@@ -46,6 +46,7 @@ from pokerbot.match import run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings
 from pokerbot.opponents import GtoBot
 from pokerbot.sessions import play_session, summary
+from pokerbot.table import BIG_BLIND, STACK
 from pokerbot.weak import KnownPerson
 
 SETS = {"practice": weak.PRACTICE, "casual": {"casual": weak.Kind(weak.AVERAGE)},
@@ -55,7 +56,8 @@ WINDOWS = (50, 100, 300)  # the score covers the hands from the first up to each
 BLOCK = 50  # results are kept as an average for every so many deals
 
 
-def play(bots, kinds: dict, sessions: int, deals: int, seed: int, workers: int = 1) -> dict:
+def play(bots, kinds: dict, sessions: int, deals: int, seed: int, workers: int = 1,
+         stack: int = STACK) -> dict:
     """{player: {bot: chips per hand, one row per session and one column per block of deals}}.
 
     `bots` says how to make each bot, and `kinds` holds a `weak.Kind` for each player's name.
@@ -65,7 +67,7 @@ def play(bots, kinds: dict, sessions: int, deals: int, seed: int, workers: int =
     def job(number):
         name, index = jobs[number]
         rows = [play_session(make, lambda: kinds[name].meet(f"{name}-{seed}-{index}"), deals, seed,
-                             index) for make in bots.values()]
+                             index, stack) for make in bots.values()]
         return [row.reshape(-1, BLOCK).mean(axis=1) for row in rows]
 
     played = dict(zip(jobs, run_parallel(job, len(jobs), workers)))
@@ -182,8 +184,8 @@ def load(path: Path) -> tuple[dict, dict]:
 def versions(new: Path, old: Path) -> dict:
     """The adapting bot from two files, ready for `report`."""
     (after, new_details), (before, old_details) = load(new), load(old)
-    for key in ("people", "set", "seed", "deals", "sessions"):
-        if new_details[key] != old_details[key]:
+    for key in ("people", "set", "seed", "deals", "sessions", "stack"):
+        if new_details.get(key, STACK) != old_details.get(key, STACK):  # older files name no stack
             raise ValueError(f"The files differ in {key}, so their hands are not the same")
     if list(after) != list(before):
         raise ValueError("The files have different players")
@@ -201,6 +203,8 @@ def main():
     parser.add_argument("--sessions", type=int, default=40, help="people met of each kind")
     parser.add_argument("--deals", type=int, choices=WINDOWS, default=WINDOWS[-1],
                         help="hands that each copy of the bot plays in a session")
+    parser.add_argument("--stack", type=int, default=STACK // BIG_BLIND, metavar="BIG_BLINDS",
+                        help="what both players have at the start of every deal")
     parser.add_argument("--seed", type=int, default=1, help="other seeds bring other people too")
     add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -220,6 +224,10 @@ def main():
         return
     if args.sessions < 2:
         parser.error("needs at least 2 sessions")
+    if not 1 <= args.stack <= STACK // BIG_BLIND:
+        parser.error(f"--stack must be from 1 to {STACK // BIG_BLIND} big blinds")
+    if args.reachable is not None and args.stack != STACK // BIG_BLIND:
+        parser.error("--reachable is only for the full stack")
     kinds = SETS[args.set]
     for name in args.player or ():
         if name not in kinds:
@@ -239,11 +247,11 @@ def main():
     makers = {"baseline": lambda: GtoBot(strategy),
               "adapting": lambda: AdaptiveBot.fresh(strategy, prior)}
     results = play({bot: makers[bot] for bot in BOTS if bot in args.bots}, kinds, args.sessions,
-                   args.deals, args.seed, args.workers)
+                   args.deals, args.seed, args.workers, args.stack * BIG_BLIND)
     print(report(results))
     if args.save:
         save(args.save, results, set=args.set, seed=args.seed, deals=args.deals,
-             sessions=args.sessions, strategy_sha256=strategy.checksums(),
+             sessions=args.sessions, stack=args.stack * BIG_BLIND, strategy_sha256=strategy.checksums(),
              adapt_settings=asdict(AdaptSettings()),
              learning_settings=asdict(LearningSettings()), **strategy_details(args))
 

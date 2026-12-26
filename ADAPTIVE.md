@@ -2101,6 +2101,12 @@ The 18 weak players, who are made after real people, show no such price.
 solving without habits. Against `big`, solving against habits still pays 4.9 ± 6.2 to solving without them (3.7 ± 5.8 before). That is not clear, and
 it is an open question of its own (pull request 36). A loss of up to 7 against the casual player is not ruled out for solving against habits, which is off by default.
 
+## On other hands, the player who seldom raises still costs a little
+
+For the next change, `leaky-passive` was played on 100 new sessions of 300 deals (seed 2085) with this version. There adapting costs 6.9 ± 5.0, though it was +0.6 ± 3.7 in the
+200 sessions of run P. **All 300 sessions together: -1.9 ± 3.0.** So "nothing" was too good. A loss of up to 5 is
+possible. **The first 75 hands clearly cost something,** -10.2 ± 6.6 over all 300 sessions, and the rest does not, +0.9 ± 3.5. It is the same with `fourth` in the next section: the loss comes before the bot knows the player. Pull request 35 lost 29.0 ± 4.9 in run P.
+
 ## Two strong strategies that nobody had used: a mark narrowly missed
 
 The thread that tests the full bot trained two more strong strategies, `third` and `fourth`, with other bet sizes and other groups of cards. It
@@ -2146,7 +2152,13 @@ river, in bb/100 (32 spots, seed 6122, the same for both versions, without pull 
   of the six habits pay clearly more, two clearly less, and all pay less than 75.
 - It is the other side of what this version is for. It recognizes a strong player with a leak sooner, so it wins more from a real one, and it
   believes a faked one as well. After 300 hands its trust is 0.93 and 0.98 for the first two (six sessions each), against 0.14 and 0.45 before.
-- What it costs to show such a habit is not part of these numbers.
+- On 64 other spots (seed 6132, both versions with pull request 36, by the thread that tests the full bot) it is the same picture. Folding too much pays 25 ± 12
+  before and 43 ± 17 now against the play page's bot, 21 ± 12 and 167 ± 38 against the full bot. Betting too much pays 14 ± 6 and 42 ± 10, 8 ± 4 and 170 ± 34.
+- **Showing the habit costs far less than it wins.** Against this version without solving (200 sessions, seed 6131, by the thread that works on solving), the
+  faker loses this much more than near-GTO play, in hands 1 to 100 and 101 to 300: folds 16.6 ± 7.4 and 14.6 ± 6.7, bets 0.3 ± 8.6 and 6.2 ± 7.9,
+  never raises -1.7 ± 9.5 and 3.9 ± 6.7, `nit` -5.1 ± 12.3 and 13.2 ± 7.7, `station` -16.3 ± 12.5 and 3.5 ± 7.6. Calling too much was not played.
+- Only six of the twelve false habits of FULL-BOT.md were played with this version. `maniac`, the three that start after the flop and the two that
+  fake the sizes of bets are unknown.
 
 **Before the full bot goes on the play page this needs a repair:** a check whether the habit also shows in bigger pots.
 
