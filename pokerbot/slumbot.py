@@ -33,6 +33,8 @@ from random import SystemRandom
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+import numpy as np
+
 from pokerbot import aivat
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import warm_up
@@ -236,8 +238,11 @@ def report(lines: list[dict], scores: list[dict] = ()) -> str:
     if "plain" in scores[0]:
         plain = [score["plain"] for score in scores]
         gain = [a - b for a, b in zip(fair, plain)]
+        counts = np.array([score["counts"] for score in scores])
+        error = 1.96 * counts.std(ddof=1) / math.sqrt(len(counts))
         text += [f"  if it had not adapted:    {summarize(plain, 1)}",
-                 f"  what the adapting gained: {summarize(gain, 1)}"]
+                 f"  what the adapting gained: {summarize(gain, 1)}",
+                 f"  The last two are right only if this is about 1: {counts.mean():.3f} ± {error:.3f}"]
     return "\n".join(text)
 
 
@@ -252,7 +257,7 @@ def score_block(bot, hands: list[dict], first: int, last: int) -> list[dict]:
             line = {"number": number, "average": score.average, "parts": score.parts.tolist(),
                     "reach": score.reach, "fair": score.fair()}
             if adapting:
-                line["plain"] = aivat.as_played_by(GtoBot(bot.strategy), hand, score)
+                line["plain"], line["counts"] = aivat.as_played_by(GtoBot(bot.strategy), hand, score)
                 line["trust"] = bot.model.trust
             scores.append(line)
         if adapting:
@@ -260,11 +265,20 @@ def score_block(bot, hands: list[dict], first: int, last: int) -> list[dict]:
     return scores
 
 
-def score_all(make_bot, hands: list[dict], path: Path, workers: int, stop: float) -> list[dict]:
-    """Score the hands that have no score in the file at `path` yet, in order, and add them to it."""
+def score_all(make_bot, hands: list[dict], path: Path, setup: dict, workers: int,
+              stop: float) -> list[dict]:
+    """Score the hands that have no score in the file at `path` yet, in order, and add them to it.
+
+    The file begins with `setup`, and the code must also be the same for all its scores.
+    """
     if any(not hand["theirs"] for hand in hands):
         raise SystemExit("Slumbot's cards are missing in some hands, so the luck cannot be removed")
-    scores = read_file(path)
+    setup = setup | {"commit": commit()}
+    first, *scores = read_file(path) or [setup]
+    if first != setup:
+        raise SystemExit(f"{path} holds scores from other code or settings")
+    if not path.exists():
+        path.write_text(json.dumps(setup) + "\n")
     while len(scores) < len(hands) and time.monotonic() < stop:
         starts = range(len(scores), len(hands), BLOCK)[:workers]
         blocks = run_parallel(lambda i: score_block(make_bot(), hands, starts[i],
@@ -306,7 +320,8 @@ def main():
         parser.error(f"{args.file} holds hands that were played with other settings")
     if args.score:
         path = args.file.with_suffix(".scores.jsonl")
-        print(report(lines, score_all(make_bot, finished_hands(lines), path, args.workers, stop)))
+        print(report(lines, score_all(make_bot, finished_hands(lines), path, setup, args.workers,
+                                      stop)))
         return
     if not lines:
         lines = [setup]

@@ -160,15 +160,18 @@ def score(hand: Hand, bot, seat: int = 0) -> Score:
     return result
 
 
-def as_played_by(other, hand: Hand, played: Score, seat: int = 0) -> float:
-    """What the hand says about another bot in the same seat, without most of the luck.
+def as_played_by(other, hand: Hand, played: Score, seat: int = 0) -> tuple[float, float]:
+    """What the hand says about another bot in the same seat, without most of the luck, and how
+    much it counts.
 
     The other bot would have bet this way more or less often than the one that played, so the hand
-    counts that much more or less. On average over all hands this is exactly what the other bot
-    wins, as long as the one that played does everything that the other one does at least sometimes.
+    counts that much more or less. On average over all hands the first number is exactly what the
+    other bot wins, as long as the one that played does everything that the other one does at least
+    sometimes. Then the second one is 1 on average. It is less if something never happens.
     """
     result = _score(hand, other, seat)
-    return result.fair() * result.reach / played.reach if result.reach else 0.0
+    counts = result.reach / played.reach
+    return (result.fair() * counts if counts else 0.0), counts
 
 
 def _score(hand: Hand, bot, seat: int) -> Score:

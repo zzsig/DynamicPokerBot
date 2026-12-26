@@ -14,6 +14,7 @@ from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.slumbot import (
     BOT, PAUSE, SLUMBOT, STACK, WAITS, Busy, NoAnswer, Refused, Table, finished_hands, post,
     read_actions, read_file, read_hand, replay, report, score_block, write_action)
+from pokerbot.strategy import Decision
 from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
 
 
@@ -297,10 +298,17 @@ def test_the_report():
         "In the first 2 hands:",
         "  chips won:                  +200.0 ± 196.0 bb/100 over 2 hands",
         "  without most luck:          +100.0 ± 0.0 bb/100 over 2 hands"]
-    scores = [score | {"plain": 130.0} for score in scores]
+    scores = [score | {"plain": 130.0, "counts": counts}
+              for score, counts in zip(scores, (0.9, 1.2))]
     assert report(lines, scores).splitlines()[5:] == [
         "  if it had not adapted:      +130.0 ± 0.0 bb/100 over 2 hands",
-        "  what the adapting gained:    -30.0 ± 0.0 bb/100 over 2 hands"]
+        "  what the adapting gained:    -30.0 ± 0.0 bb/100 over 2 hands",
+        "  The last two are right only if this is about 1: 1.050 ± 0.294"]
+
+
+def test_a_hand_that_failed_at_its_end_does_not_count():
+    lines = [{"winnings": 300}, {"lost": "x", "winnings": 900}, {"begun": 1}]
+    assert finished_hands(lines) == lines[:1]
 
 
 def test_scores_are_worked_out_next_to_the_match(monkeypatch, tmp_path, capsys):
@@ -310,7 +318,8 @@ def test_scores_are_worked_out_next_to_the_match(monkeypatch, tmp_path, capsys):
     run(monkeypatch, site, path, "--hands", 10, *options)
     asked = len(site.requests)
     run(monkeypatch, site, path, "--score", *options)
-    scores = read_file(path.with_suffix(".scores.jsonl"))
+    setup, *scores = read_file(path.with_suffix(".scores.jsonl"))
+    assert setup["commit"] and setup["setup"] == read_file(path)[0]["setup"]
     hands = finished_hands(read_file(path))
     assert [line["number"] for line in scores] == [*range(10)] and len(site.requests) == asked
     for line, saved in zip(scores, hands):
@@ -322,8 +331,11 @@ def test_scores_are_worked_out_next_to_the_match(monkeypatch, tmp_path, capsys):
         file.write('{"begun"')  # the match is writing at this moment
     run(monkeypatch, site, path, "--score", *options)
     assert path.read_text().endswith('{"begun"')
-    after = read_file(path.with_suffix(".scores.jsonl"))
+    after = read_file(path.with_suffix(".scores.jsonl"))[1:]
     assert after[:10] == scores and [line["number"] for line in after] == [*range(13)]
+    monkeypatch.setattr(slumbot, "commit", lambda: "newer")
+    with pytest.raises(SystemExit, match="other code or settings"):
+        run(monkeypatch, site, path, "--score", *options)
 
 
 def test_scores_need_slumbots_cards(monkeypatch, tmp_path):
@@ -344,14 +356,19 @@ def test_each_block_is_scored_by_a_bot_that_knows_the_hands_before(monkeypatch):
             self.model.trust = self.learned / 100
 
         def adjust(self, view, base):
-            return base
+            """Checks and calls twice as often as before."""
+            return Decision(base.actions, tuple(
+                chance * (2 if action.kind in ("check", "call") else 1) / (1 + sum(
+                    c for a, c in zip(base.actions, base.probabilities) if a.kind in ("check", "call")))
+                for action, chance in zip(base.actions, base.probabilities)), base.source)
 
     table, _ = sit_down(FakeSite())
     hands = [table.play() for _ in range(8)]
     scores = score_block(Learner(), hands, 5, 7)
     assert [(line["number"], line["trust"]) for line in scores] == [(5, 0.05), (6, 0.06)]
-    for line in scores:  # it adapts in name only
-        assert line["plain"] == pytest.approx(line["fair"])
+    for line, saved in zip(scores, hands[5:]):
+        reach = slumbot.aivat.score(replay(saved), GtoBot(StubStrategy())).reach
+        assert line["counts"] == pytest.approx(reach / line["reach"]) != pytest.approx(1)
 
 
 def test_the_adapting_bot_learns_from_every_hand_once(monkeypatch, tmp_path):

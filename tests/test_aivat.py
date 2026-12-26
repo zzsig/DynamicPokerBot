@@ -16,7 +16,7 @@ from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.search import SearchStrategy, views
 from pokerbot.strategy import Decision
-from pokerbot.table import CALL, CHECK, FOLD, Action, Hand
+from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
 from test_search import QUICK
 
 CARDS = ("Ac", "Kc", "7d", "7s", "Ah", "9c", "4d", "2h", "Js")
@@ -200,9 +200,41 @@ def test_hands_of_one_bot_give_the_exact_result_of_another():
             except ValueError:
                 continue
             real += result.reach * result.average
-        estimate = sum(result.reach * as_played_by(other, hand, result)
-                       for hand, result in zip(endings, played))
+        said = [as_played_by(other, hand, result) for hand, result in zip(endings, played)]
+        estimate, counted = (sum(result.reach * pair[i] for result, pair in zip(played, said))
+                             for i in (0, 1))
         assert estimate == pytest.approx(real)
+        assert counted == pytest.approx(1)
+    never_folds = GtoBot(StubStrategy(strong=(0, 0.2, 0.8), weak=(0, 0.6, 0.4)))
+    possible = [endings[1], endings[3]]
+    played = [score(hand, never_folds) for hand in possible]
+    assert sum(result.reach for result in played) == pytest.approx(1)
+    counted = sum(result.reach * as_played_by(second, hand, result)[1]
+                  for hand, result in zip(possible, played))
+    assert counted < 0.8  # the second bot also folds, and these hands can't tell what that costs
+
+
+def test_cards_on_the_board_change_how_often_a_hand_happens_unless_both_are_all_in():
+    bot = GtoBot(StubStrategy())
+    early = play(raise_to(300), CALL)  # and then it is checked down
+    while not early.finished:
+        early.act(CHECK)
+    calls = np.ones(len(COMBOS))
+    calls[HOLDS["7d"] | HOLDS["7s"]] = 0
+    dealt, played = calls.sum(), views(0, STACK, early.history)
+    for event in early.history:
+        if isinstance(event, BoardDealt):
+            for card in event.cards:
+                calls[HOLDS[card]] = 0
+            continue
+        view, action = next(played)
+        if event.seat == 0:
+            calls = calls * chances(bot, view, calls)[action]
+    assert score(early, bot).reach == pytest.approx(calls.sum() / dealt)
+    # All in before the flop, the cards that follow say nothing about the bot's betting.
+    always = GtoBot(StubStrategy(strong=(0, 0, 1), weak=(0, 0, 1)))
+    always.strategy.spot = lambda view, spot=always.strategy.spot: _only_all_in(spot(view), view)
+    assert score(play(raise_to(STACK), CALL), always).reach == pytest.approx(1)
 
 
 def test_a_hand_that_the_bot_cannot_have_played_is_refused():
