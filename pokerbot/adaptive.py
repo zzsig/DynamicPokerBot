@@ -25,6 +25,9 @@ class AdaptSettings:
     # read is compared with, were measured at full stacks. So those hands are neither learned from
     # nor adapted to.
     smallest_stack: int = 50 * BIG_BLIND
+    # Solving against the opponent's habits (`exploit`) still wins from them with shorter stacks, down
+    # to this one. It uses what was learned with longer ones.
+    smallest_solved: int = 10 * BIG_BLIND
     # The next two are bold: they win more from weak players than 0.8 and 20 did, but someone who knows
     # exactly how the bot plays wins more from them too (run F in ADAPTIVE.md).
     cap: float = 0.95  # the most probability that may ever move away from the baseline
