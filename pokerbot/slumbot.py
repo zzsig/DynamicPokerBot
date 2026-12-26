@@ -14,11 +14,17 @@ The site is told nothing but the bot's actions. If it does not answer, nobody kn
 has arrived, so it is not sent again: the bot starts another hand. Every hand is noted in the file when
 it begins, and one that was not finished with the chips that the bot had put in. Such hands are long
 ones more often than not, so many of them would make the result unfair.
+
+The same command with `--score` plays nothing and works out the result without most of the luck (see
+`aivat`), from the hands in the file. That takes longer than playing them, so it can run next to the
+match, again and again. With `--adapt` it also says what the bot would have won without adapting.
+Scores are kept in a second file next to the first.
 """
 
 import argparse
 import json
 import math
+import os
 import re
 import time
 from http.client import HTTPException
@@ -27,8 +33,6 @@ from random import SystemRandom
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import numpy as np
-
 from pokerbot import aivat
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import warm_up
@@ -36,7 +40,7 @@ from pokerbot.calibrate import load_prior
 from pokerbot.cards import DECK
 from pokerbot.cli import (
     add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label)
-from pokerbot.match import summarize
+from pokerbot.match import run_parallel, summarize
 from pokerbot.opponents import GtoBot
 from pokerbot.sessions import record_hand
 from pokerbot.table import CALL, CHECK, FOLD, Action, Hand
@@ -46,6 +50,7 @@ STACK = 20_000
 PAUSE = 0.5  # seconds between requests
 WAITS = (5, 15, 60, 300, 900)  # seconds before trying again, when the site is busy or away
 TIMEOUT = 60
+BLOCK = 50  # hands that one process scores at a time
 BOT, SLUMBOT = 0, 1  # the seats
 LETTERS = {"k": CHECK, "c": CALL, "f": FOLD}
 
@@ -191,46 +196,85 @@ def replay(saved: dict) -> Hand:
     return hand
 
 
-def read_file(path: Path) -> list[dict]:
-    """The hands played so far. A last line that was cut off is removed from the file."""
+def read_file(path: Path, mend: bool = True) -> list[dict]:
+    """The lines of a file, without a last one that is not complete.
+
+    With `mend` that line is also removed from the file, so nobody else may be writing there.
+    """
     if not path.exists():
         return []
     content = path.read_bytes()
     whole = content[:content.rfind(b"\n") + 1]
-    if whole != content:
+    if mend and whole != content:
         with path.open("r+b") as file:
             file.truncate(len(whole))
     return [json.loads(line) for line in whole.splitlines()]
 
 
 def finished_hands(lines: list[dict]) -> list[dict]:
-    """The hands that were played to the end, each with its score."""
-    hands = []
-    for line in lines:
-        if "winnings" in line and "lost" not in line:
-            hands.append(line)
-        elif "average" in line:
-            hands[-1] = hands[-1] | line
-    return hands
+    """The hands that were played to the end."""
+    return [line for line in lines if "winnings" in line and "lost" not in line]
 
 
-def report(lines: list[dict]) -> str:
-    """The chips won, and the same without most of the luck. See `aivat`."""
+def report(lines: list[dict], scores: list[dict] = ()) -> str:
+    """The chips won, and the results in `scores`."""
     hands = finished_hands(lines)
-    text = [f"Chips won:           {summarize([hand['winnings'] for hand in hands], 1)}"]
-    scored = [aivat.Score(hand["winnings"], hand["average"], np.array(hand["parts"])).fair()
-              for hand in hands if "average" in hand]
-    if len(scored) == len(hands):
-        text.append(f"Without most luck:   {summarize(scored, 1)}")
-    else:  # leaving them out would be unfair, because they are not just any hands
-        text.append(f"{len(hands) - len(scored)} hands could not be scored without luck.")
+    text = [f"Chips won:                  {summarize([hand['winnings'] for hand in hands], 1)}"]
     never_dealt = sum("lost" in line and "hole" not in line for line in lines)
     unfinished = sum("begun" in line for line in lines) - len(hands) - never_dealt
     if unfinished:
         chips = sum(line.get("paid", 0) for line in lines if "lost" in line)
         text.append(f"{unfinished} more hands were not finished. The bot had put at least {chips:,} "
                     "chips in them.")
+    if len(scores) < 2:
+        return "\n".join(text)
+    chips = [hand["winnings"] for hand in hands[:len(scores)]]
+    fair = [score["fair"] for score in scores]
+    text += [f"In the first {len(scores):,} hands:",
+             f"  chips won:                {summarize(chips, 1)}",
+             f"  without most luck:        {summarize(fair, 1)}"]
+    if "plain" in scores[0]:
+        plain = [score["plain"] for score in scores]
+        gain = [a - b for a, b in zip(fair, plain)]
+        text += [f"  if it had not adapted:    {summarize(plain, 1)}",
+                 f"  what the adapting gained: {summarize(gain, 1)}"]
     return "\n".join(text)
+
+
+def score_block(bot, hands: list[dict], first: int, last: int) -> list[dict]:
+    """Score the hands from number `first` up to `last`, with a new `bot` that learns from all of them."""
+    adapting = isinstance(bot, AdaptiveBot)
+    scores = []
+    for number, saved in enumerate(hands[:last]):
+        hand = replay(saved)
+        if number >= first:
+            score = aivat.score(hand, bot)
+            line = {"number": number, "average": score.average, "parts": score.parts.tolist(),
+                    "reach": score.reach, "fair": score.fair()}
+            if adapting:
+                line["plain"] = aivat.as_played_by(GtoBot(bot.strategy), hand, score)
+                line["trust"] = bot.model.trust
+            scores.append(line)
+        if adapting:
+            bot.hand_over(record_hand(hand, BOT))
+    return scores
+
+
+def score_all(make_bot, hands: list[dict], path: Path, workers: int, stop: float) -> list[dict]:
+    """Score the hands that have no score in the file at `path` yet, in order, and add them to it."""
+    if any(not hand["theirs"] for hand in hands):
+        raise SystemExit("Slumbot's cards are missing in some hands, so the luck cannot be removed")
+    scores = read_file(path)
+    while len(scores) < len(hands) and time.monotonic() < stop:
+        starts = range(len(scores), len(hands), BLOCK)[:workers]
+        blocks = run_parallel(lambda i: score_block(make_bot(), hands, starts[i],
+                                                    min(starts[i] + BLOCK, len(hands))),
+                              len(starts), workers)
+        with path.open("a") as file:
+            for line in (line for block in blocks for line in block):
+                file.write(json.dumps(line) + "\n")
+                scores.append(line)
+    return scores
 
 
 def main():
@@ -239,30 +283,40 @@ def main():
     parser.add_argument("file", type=Path, help="where the hands are kept")
     parser.add_argument("--hands", type=int, default=100, help="how many the file should have")
     parser.add_argument("--minutes", type=float, default=math.inf,
-                        help="begin no more hands after this time")
+                        help="stop after this time, once the hand or block of scores is done")
     parser.add_argument("--adapt", action="store_true", help="shift the betting to Slumbot's play")
+    parser.add_argument("--score", action="store_true", help="play nothing, and score the hands")
+    parser.add_argument("--workers", type=int, default=os.cpu_count(), help="only for --score")
     add_strategy_options(parser)
     args = parser.parse_args()
+    stop = time.monotonic() + 60 * args.minutes
     check_folder(args.file.parent)
     strategy = make_strategy(args)
     if args.adapt:
         warm_up()
-        bot = AdaptiveBot.fresh(strategy, load_prior(strategy, strategy_label(args, solve=False)))
-    else:
-        bot = GtoBot(strategy)
-    lines = read_file(args.file)
+        prior = load_prior(strategy, strategy_label(args, solve=False))
+
+    def make_bot():
+        return AdaptiveBot.fresh(strategy, prior) if args.adapt else GtoBot(strategy)
+
+    lines = read_file(args.file, mend=not args.score)
     setup = {"setup": {**strategy_details(args), "adapt": args.adapt,
                        "strategy_sha256": strategy.checksums()}}
+    if lines and lines[0] != setup:
+        parser.error(f"{args.file} holds hands that were played with other settings")
+    if args.score:
+        path = args.file.with_suffix(".scores.jsonl")
+        print(report(lines, score_all(make_bot, finished_hands(lines), path, args.workers, stop)))
+        return
     if not lines:
         lines = [setup]
         args.file.write_text(json.dumps(setup) + "\n")
-    elif lines[0] != setup:
-        parser.error(f"{args.file} holds hands that were played with other settings")
+    bot = make_bot()
     if args.adapt:
         for hand in finished_hands(lines):
             bot.hand_over(record_hand(replay(hand), BOT))
     table, version = Table(bot), commit()
-    count, stop = len(finished_hands(lines)), time.monotonic() + 60 * args.minutes
+    count = len(finished_hands(lines))
     with args.file.open("a") as file:
         def note(line):
             file.write(json.dumps(line) + "\n")
@@ -281,15 +335,9 @@ def main():
                 print(f"Lost a hand: {error}", flush=True)
                 continue
             note(saved | {"seconds": round(time.time() - begin, 1)})
-            hand, count = replay(saved), count + 1
-            if saved["theirs"]:  # now, while the bot still knows how it chose
-                try:
-                    score = aivat.score(hand, bot)
-                    note({"average": score.average, "parts": score.parts.tolist()})
-                except ValueError as error:
-                    note({"unscored": str(error)})
+            count += 1
             if args.adapt:
-                bot.hand_over(record_hand(hand, BOT))
+                bot.hand_over(record_hand(replay(saved), BOT))
             if count % 50 == 0:
                 print(report(lines), flush=True)
     if count > 1:

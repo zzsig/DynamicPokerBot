@@ -60,6 +60,8 @@ class Score:
     chips: float  # won in the hand
     average: float  # the same, averaged over the hands that the bot can have
     parts: np.ndarray  # the luck in each of `PARTS`, which is zero on average
+    # How likely the bot was to bet this way, over all the hands it could have been dealt.
+    reach: float = 1.0
 
     def fair(self, weights: np.ndarray | None = None) -> float:
         return self.average - float(self.parts @ (WEIGHTS if weights is None else weights))
@@ -152,16 +154,35 @@ def score(hand: Hand, bot, seat: int = 0) -> Score:
 
     `bot` is a `GtoBot`, or an `AdaptiveBot` that has not learned from this hand yet.
     """
+    result = _score(hand, bot, seat)
+    if not result.reach:
+        raise ValueError("The bot never plays a hand this way")
+    return result
+
+
+def as_played_by(other, hand: Hand, played: Score, seat: int = 0) -> float:
+    """What the hand says about another bot in the same seat, without most of the luck.
+
+    The other bot would have bet this way more or less often than the one that played, so the hand
+    counts that much more or less. On average over all hands this is exactly what the other bot
+    wins, as long as the one that played does everything that the other one does at least sometimes.
+    """
+    result = _score(hand, other, seat)
+    return result.fair() * result.reach / played.reach if result.reach else 0.0
+
+
+def _score(hand: Hand, bot, seat: int) -> Score:
     theirs = hand.holes[1 - seat]
     weights = np.ones(len(COMBOS))
     weights[HOLDS[theirs[0]] | HOLDS[theirs[1]]] = 0
+    dealt = weights.sum()
     results = outcomes(theirs, ())
     parts = dict.fromkeys(PARTS, 0.0)
     paid = [min(BIG_BLIND, hand.stack)] * 2
     paid[hand.button] = min(SMALL_BLIND, hand.stack)
     # Only for the guess, so the stored strategy will do. Solving again would take much longer.
     strategy = bot.strategy.base if isinstance(bot.strategy, SearchStrategy) else bot.strategy
-    all_in, board, played = 0.0, (), views(hand.button, hand.stack, hand.history)
+    reach, all_in, board, played = None, 0.0, (), views(hand.button, hand.stack, hand.history)
 
     def average(weights):
         return float(weights @ results / weights.sum())
@@ -169,6 +190,8 @@ def score(hand: Hand, bot, seat: int = 0) -> Score:
     for event in hand.history:
         if isinstance(event, BoardDealt):
             before, stake = average(weights), min(paid)
+            if stake == hand.stack and reach is None:
+                reach = weights.sum()  # these cards come whatever the bot can have
             board += event.cards
             for card in event.cards:
                 weights[HOLDS[card]] = 0
@@ -185,18 +208,19 @@ def score(hand: Hand, bot, seat: int = 0) -> Score:
             if action not in options:
                 raise ValueError(f"The bot could not {action} here, only {[*map(str, options)]}")
             if not weights @ options[action]:
-                raise ValueError(f"The bot never does {action} here")
+                return Score(hand.winnings()[seat], 0.0, np.zeros(len(PARTS)), 0.0)
             for option, chance in options.items():
-                reach = weights * chance
-                if reach.sum() > 0:
-                    what, guess = _guess(strategy, view, option, average(reach), theirs)
-                    share = reach.sum() / weights.sum()
+                taking = weights * chance
+                if taking.sum() > 0:
+                    what, guess = _guess(strategy, view, option, average(taking), theirs)
+                    share = taking.sum() / weights.sum()
                     parts[f"{event.street} {what}"] += guess * ((option == action) - share)
             weights = weights * options[action]
         paid[event.seat] += event.paid
     chips = hand.winnings()[seat]
     mine = chips if hand.folded is not None else average(weights) * min(paid) - all_in
-    return Score(chips, mine, np.array([parts[name] for name in PARTS]))
+    return Score(chips, mine, np.array([parts[name] for name in PARTS]),
+                 float((weights.sum() if reach is None else reach) / dealt))
 
 
 def fit(scores: list[Score]) -> np.ndarray:

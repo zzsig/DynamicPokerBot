@@ -10,7 +10,7 @@ import pytest
 from conftest import StubStrategy
 from pokerbot import aivat
 from pokerbot.adaptive import AdaptiveBot
-from pokerbot.aivat import PARTS, Score, chances, fit, outcomes, score
+from pokerbot.aivat import PARTS, Score, as_played_by, chances, fit, outcomes, score
 from pokerbot.boards import HOLDS, combo_index
 from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.opponents import OPPONENTS, GtoBot
@@ -183,10 +183,32 @@ def test_the_adapting_bot_is_scored_by_what_it_really_did():
     assert not unsure.asked
 
 
+def test_hands_of_one_bot_give_the_exact_result_of_another():
+    """With 2 big blinds each, against a player who folds to an all in and goes all in over a call."""
+    endings = [play(*actions, stack=200) for actions in (
+        (FOLD,), (raise_to(200), FOLD), (CALL, raise_to(200), FOLD), (CALL, raise_to(200), CALL))]
+    first = GtoBot(StubStrategy(strong=(0, 0.2, 0.8), weak=(0.3, 0.6, 0.1)))
+    second = GtoBot(StubStrategy(strong=(0, 0.9, 0.1), weak=(0.7, 0.2, 0.1)))
+    folds = GtoBot(StubStrategy(strong=(1, 0, 0), weak=(1, 0, 0)))  # it only plays one of them
+    played = [score(hand, first) for hand in endings]
+    assert sum(result.reach for result in played) == pytest.approx(1)
+    for other in (first, second, folds):
+        real = 0.0
+        for hand in endings:
+            try:
+                result = score(hand, other)
+            except ValueError:
+                continue
+            real += result.reach * result.average
+        estimate = sum(result.reach * as_played_by(other, hand, result)
+                       for hand, result in zip(endings, played))
+        assert estimate == pytest.approx(real)
+
+
 def test_a_hand_that_the_bot_cannot_have_played_is_refused():
     with pytest.raises(ValueError, match="could not raise to 777"):
         score(play(raise_to(777), FOLD), GtoBot(StubStrategy()))
-    with pytest.raises(ValueError, match="never does fold"):
+    with pytest.raises(ValueError, match="never plays a hand this way"):
         score(play(FOLD), GtoBot(StubStrategy(weak=(0, 0.5, 0.5))))
 
 

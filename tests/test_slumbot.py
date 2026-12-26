@@ -9,11 +9,11 @@ import pytest
 
 from conftest import StubStrategy
 from pokerbot import slumbot
-from pokerbot.aivat import PARTS
+from pokerbot.adaptive import AdaptiveBot
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.slumbot import (
     BOT, PAUSE, SLUMBOT, STACK, WAITS, Busy, NoAnswer, Refused, Table, finished_hands, post,
-    read_actions, read_file, read_hand, replay, report, write_action)
+    read_actions, read_file, read_hand, replay, report, score_block, write_action)
 from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
 
 
@@ -263,7 +263,7 @@ def test_a_match_goes_on_where_it_stopped(monkeypatch, tmp_path, capsys):
     assert read_file(path)[:len(lines)] == lines
     assert len(finished_hands(read_file(path))) == 30
     out = capsys.readouterr().out
-    assert "bb/100 over 30 hands" in out and "Without most luck" in out
+    assert "bb/100 over 30 hands" in out
     assert "1 more hands were not finished" in out
     with pytest.raises(SystemExit):
         run(monkeypatch, site, path, "--hands", 40, "--gaps", "uniform")
@@ -282,32 +282,76 @@ def test_a_match_that_stops_in_a_hand_says_so(monkeypatch, tmp_path, error):
     assert "1 more hands were not finished" in report(read_file(path))
 
 
-def test_a_hand_is_kept_when_its_score_fails(monkeypatch, tmp_path):
-    def fail(hand, bot):
-        raise ValueError("The bot never does fold here")
-
-    path = tmp_path / "hands.jsonl"
-    monkeypatch.setattr(slumbot.aivat, "score", fail)
-    run(monkeypatch, FakeSite(), path, "--hands", 5, "--gaps", "nearest")
-    lines = read_file(path)
-    assert len(finished_hands(lines)) == 5
-    assert sum(line.get("unscored") == "The bot never does fold here" for line in lines) == 5
-    assert "5 hands could not be scored" in report(lines)
-
-
 def test_the_report():
     start = {"begun": 1}
-    hand, mark = {"winnings": 300, "theirs": ["2c", "2d"]}, {"average": 100.0,
-                                                            "parts": [0.0] * len(PARTS)}
-    lines = [{"setup": {}}, start, hand, mark, start, hand | {"winnings": 100}, mark]
-    assert report(lines).splitlines() == [
-        "Chips won:             +200.0 ± 196.0 bb/100 over 2 hands",
-        "Without most luck:     +100.0 ± 0.0 bb/100 over 2 hands"]
-    assert "1 hands could not be scored" in report(lines[:-1])
+    hand = {"winnings": 300, "theirs": ["2c", "2d"]}
+    lines = [{"setup": {}}, start, hand, start, hand | {"winnings": 100}]
+    assert report(lines) == "Chips won:                    +200.0 ± 196.0 bb/100 over 2 hands"
     # One hand that was cut off, one where the machine stopped, and one that was never dealt.
     lines += [start, {"lost": "x", "hole": ["As", "Ad"], "paid": 1200}, start, start, {"lost": "x"}]
     assert "2 more hands were not finished. The bot had put at least 1,200 chips" in report(lines)
     assert "over 2 hands" in report(lines)
+    lines += [start, hand]
+    scores = [{"fair": 100.0}, {"fair": 100.0}]
+    assert report(lines, scores).splitlines()[2:] == [
+        "In the first 2 hands:",
+        "  chips won:                  +200.0 ± 196.0 bb/100 over 2 hands",
+        "  without most luck:          +100.0 ± 0.0 bb/100 over 2 hands"]
+    scores = [score | {"plain": 130.0} for score in scores]
+    assert report(lines, scores).splitlines()[5:] == [
+        "  if it had not adapted:      +130.0 ± 0.0 bb/100 over 2 hands",
+        "  what the adapting gained:    -30.0 ± 0.0 bb/100 over 2 hands"]
+
+
+def test_scores_are_worked_out_next_to_the_match(monkeypatch, tmp_path, capsys):
+    path, site = tmp_path / "hands.jsonl", FakeSite()
+    monkeypatch.setattr(slumbot, "BLOCK", 4)
+    options = ("--gaps", "nearest", "--workers", 2)
+    run(monkeypatch, site, path, "--hands", 10, *options)
+    asked = len(site.requests)
+    run(monkeypatch, site, path, "--score", *options)
+    scores = read_file(path.with_suffix(".scores.jsonl"))
+    hands = finished_hands(read_file(path))
+    assert [line["number"] for line in scores] == [*range(10)] and len(site.requests) == asked
+    for line, saved in zip(scores, hands):
+        assert line["fair"] == pytest.approx(
+            slumbot.aivat.score(replay(saved), GtoBot(StubStrategy())).fair())
+    assert "In the first 10 hands" in capsys.readouterr().out
+    run(monkeypatch, site, path, "--hands", 13, *options)
+    with path.open("a") as file:
+        file.write('{"begun"')  # the match is writing at this moment
+    run(monkeypatch, site, path, "--score", *options)
+    assert path.read_text().endswith('{"begun"')
+    after = read_file(path.with_suffix(".scores.jsonl"))
+    assert after[:10] == scores and [line["number"] for line in after] == [*range(13)]
+
+
+def test_scores_need_slumbots_cards(monkeypatch, tmp_path):
+    path, site = tmp_path / "hands.jsonl", FakeSite(show=False)
+    run(monkeypatch, site, path, "--hands", 20, "--gaps", "nearest")
+    with pytest.raises(SystemExit, match="cards are missing"):
+        run(monkeypatch, site, path, "--score", "--gaps", "nearest")
+
+
+def test_each_block_is_scored_by_a_bot_that_knows_the_hands_before(monkeypatch):
+    class Learner(AdaptiveBot):
+        def __init__(self):
+            self.strategy, self.learned = StubStrategy(), 0
+            self.model = type("Model", (), {"trust": 0.0})
+
+        def hand_over(self, record):
+            self.learned += 1
+            self.model.trust = self.learned / 100
+
+        def adjust(self, view, base):
+            return base
+
+    table, _ = sit_down(FakeSite())
+    hands = [table.play() for _ in range(8)]
+    scores = score_block(Learner(), hands, 5, 7)
+    assert [(line["number"], line["trust"]) for line in scores] == [(5, 0.05), (6, 0.06)]
+    for line in scores:  # it adapts in name only
+        assert line["plain"] == pytest.approx(line["fair"])
 
 
 def test_the_adapting_bot_learns_from_every_hand_once(monkeypatch, tmp_path):
