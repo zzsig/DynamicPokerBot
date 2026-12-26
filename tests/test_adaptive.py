@@ -334,7 +334,7 @@ def test_short_stacks_are_played_and_remembered_as_the_baseline_would(stub_strat
     record = HandRecord(0, 0, hand.holes[0], tuple(hand.history), None, stack)
     bot.hand_over(record)
     assert bot.model.hands == int(uses)
-    bot.model.gains["habits"] = 100.0  # full trust
+    bot.model.gains["habits"] = bot.model.over_strong["habits"] = 100.0  # full trust
     for _ in range(200):
         bot.model.models["habits"].learn(record, [(PublicState(1), None, 0, 1.0)])
     view = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 0, stack).view()

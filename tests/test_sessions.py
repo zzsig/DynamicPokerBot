@@ -21,7 +21,7 @@ from pokerbot.sessions import (
     Setup, average_gain, by_progress, changed_settings, compare, opponent_groups, play_session, report, summary,
     t_quantile)
 from pokerbot.stacks import AnyStack
-from pokerbot.table import CALL, CHECK, FOLD, STREETS, Action, Hand
+from pokerbot.table import CALL, CHECK, FOLD, STACK, STREETS, Action, Hand
 from pokerbot.trained import TrainedStrategy
 from test_opponent_model import make_prior
 
@@ -605,6 +605,41 @@ def test_learning_first_is_not_counted_and_carries_over(stub_strategy, monkeypat
     assert [opponent.hands for opponent in opponents] == [13] * 4 and lengths == [13] * 4
 
 
+def test_only_the_deals_that_count_have_another_stack(stub_strategy, monkeypatch):
+    stacks = []
+
+    class Watched(GtoBot):
+        def act(self, view, rng):
+            stacks.append(view.stack)
+            return super().act(view, rng)
+
+    monkeypatch.setitem(PRACTICE, "maniac", lambda s, n: Watched(s))
+    replace(Setup(stub_strategy, make_prior(), hands=5), stack=2500).session("adapting", "maniac", 0)
+    assert set(stacks) == {2500}
+    stacks.clear()
+    setup = Setup(stub_strategy, make_prior(), hands=0, learn_first=8, stack=2500)
+    setup.session("adapting", "maniac", 0)
+    assert set(stacks) == {STACK}
+
+
+def test_stack_option(command, tmp_path, capsys):
+    command(calibrate, *PUBLISHED, "--hands", "40", "--workers", "1")
+    saved = tmp_path / "result.json"
+    command(sessions, *SHORT, *PUBLISHED, "--players", "baseline", "--stack", "25",
+            "--save", str(saved))
+    details = json.loads(saved.read_text())
+    assert details["stack"] == 2500
+    older = tmp_path / "older.json"  # from before there was a choice
+    del details["stack"]
+    older.write_text(json.dumps(details | {"commit": "older"}))
+    with pytest.raises(ValueError, match="same cards.*: stack"):
+        sessions.load_together([saved, older])
+    for stack in ("0", "101"):
+        with pytest.raises(SystemExit):
+            command(sessions, *SHORT, "--stack", stack)
+        assert "--stack must be from 1 to 100" in capsys.readouterr().err
+
+
 def test_learning_first_never_solves(stub_strategy, monkeypatch):
     solving = SearchStrategy(stub_strategy)
     monkeypatch.setattr(solving, "decide", None)
@@ -635,7 +670,7 @@ def test_players_saved_apart_are_reported_together(setup, tmp_path):
         sessions.load_together([first, tmp_path / "longer"])
 
 
-@pytest.mark.parametrize("key", ["strategy_sha256", "seed", "hands", "learn_first",
+@pytest.mark.parametrize("key", ["strategy_sha256", "seed", "hands", "learn_first", "stack",
                                  "opponents_from", "solve", "solve_from", "gaps"])
 def test_results_that_differ_in_anything_are_not_compared(setup, tmp_path, key):
     for name, player in (("first", "adapting"), ("second", "candidate")):
@@ -659,6 +694,16 @@ def test_older_results_with_solving_were_solved_from_the_turn(setup, tmp_path):
     sessions.save(paths[1], setup, results, solve=True, solve_from="flop")
     with pytest.raises(ValueError, match="same cards.*: solve_from"):
         sessions.load_together(paths)
+
+
+def test_older_results_had_the_full_stack(setup, tmp_path):
+    paths = [tmp_path / "old", tmp_path / "new"]
+    for path, player in zip(paths, ("adapting", "candidate")):
+        sessions.save(path, setup, compare(setup, ["maniac"], [player], 2, 1))
+    details = json.loads(paths[0].read_text())
+    assert details.pop("stack") == STACK
+    paths[0].write_text(json.dumps(details))
+    sessions.load_together(paths)
 
 
 def test_results_from_different_code_give_a_warning(setup, tmp_path, capsys):

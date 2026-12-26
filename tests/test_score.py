@@ -13,6 +13,7 @@ from pokerbot.opponent_model import LearningSettings
 from pokerbot.opponents import GtoBot
 from pokerbot.score import BLOCK, play, report, versions, windows
 from pokerbot.sessions import play_session
+from pokerbot.table import STACK
 from pokerbot.weak import PRACTICE
 from test_opponent_model import make_prior
 
@@ -160,13 +161,28 @@ def save_made_up(path, *names):
 
 
 @pytest.mark.parametrize("key, value", [("seed", 2), ("people", "others"), ("deals", 100),
-                                        ("sessions", 3), ("set", "final")])
+                                        ("sessions", 3), ("set", "final"), ("stack", 2500)])
 def test_results_on_other_hands_are_not_compared(tmp_path, key, value):
     old, new = tmp_path / "old.json", tmp_path / "new.json"
     save_made_up(old, "nit", "station")
     new.write_text(json.dumps(json.loads(old.read_text()) | {key: value}))
     with pytest.raises(ValueError, match=key):
         versions(new, old)
+
+
+def test_results_from_before_there_were_stacks_had_the_full_one(tmp_path):
+    save_made_up(tmp_path / "old.json", "nit")
+    details = json.loads((tmp_path / "old.json").read_text())
+    (tmp_path / "new.json").write_text(json.dumps(details | {"stack": STACK}))
+    assert versions(tmp_path / "new.json", tmp_path / "old.json")
+
+
+def test_other_stacks(run, tmp_path, monkeypatch):
+    stacks, meet = [], score.play_session
+    monkeypatch.setattr(score, "play_session", lambda *args: stacks.append(args[-1]) or meet(*args))
+    saved = tmp_path / "short.json"
+    run(*SMALL, "--stack", 25, "--save", saved)
+    assert set(stacks) == {2500} and json.loads(saved.read_text())["stack"] == 2500
 
 
 def test_different_players_are_not_compared(tmp_path):
@@ -192,7 +208,8 @@ def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_p
 
 @pytest.mark.parametrize("args", [
     ("--sessions", 1), ("--over", "x.json"), ("--player", "final-49"), ("--deals", 75),
-    ("--set", "final", "--player", "nit"), ("--reachable", 2)])
+    ("--set", "final", "--player", "nit"), ("--reachable", 2), ("--stack", 0), ("--stack", 101),
+    ("--reachable", 4, "--stack", 25)])
 def test_bad_options(run, args):
     with pytest.raises(SystemExit):
         run(*args)

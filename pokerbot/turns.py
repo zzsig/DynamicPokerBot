@@ -2,6 +2,7 @@
 
 `python -m pokerbot.turns` compares, against the people in `weak`:
 
+- stored: the strategy that the bot starts from, looked up and never changed.
 - adapting: `AdaptiveBot`, which looks one action ahead.
 - solving: `SearchStrategy`, which solves the hand without regard to the opponent.
 - solving-flop: the same from the flop on. It only differs with `--street flop`, like from-flop.
@@ -9,6 +10,7 @@
 - both: `ExploitingBot`, which solves the turn and river against the opponent's habits.
 - small-bets: the same without its bigger bets.
 - from-flop: `ExploitingBot` that solves the flop in that way too. It only differs with `--street flop`.
+- small-from-flop: the same without its bigger bets.
 
 Each spot takes a new person, and an adapting bot that has played 0 to 300 hands against them. It
 then plays on until a hand reaches the turn, or the flop with `--street flop`, with chips left to bet. From
@@ -22,7 +24,7 @@ that do not change the average: those hands of the bot, the cards to come, one o
 sizes each time they bet, and which of the unlikeliest lines are followed.
 
 `--set gto` plays against near-GTO players instead, to see what the bot gives up against them for the
-sake of the others. "stored" is the strategy that the bot starts from. "solved" plays by it as well, but
+sake of the others. The opponent "stored" plays the strategy that the bot starts from. "solved" plays by it as well, but
 solves the turn and river as `SearchStrategy` does. The bot knows its own strategy best, so also meet
 strong players who play another one, with `--opponents-from FOLDER`.
 
@@ -59,7 +61,8 @@ from pokerbot.sessions import record_hand
 from pokerbot.table import BIG_BLIND, STACK, STREETS, Hand, PlayerActed
 from pokerbot.weak import KnownPerson
 
-PLAYERS = ("adapting", "solving", "solving-flop", "adapting-solved", "small-bets", "both", "from-flop")
+PLAYERS = ("stored", "adapting", "solving", "solving-flop", "adapting-solved", "small-bets", "both",
+           "from-flop", "small-from-flop")
 NEAR_GTO = ("stored", "solved")
 HOLES = 40  # hands of the bot in each spot
 TRIES = 25  # hands dealt to find one that reaches the turn
@@ -79,13 +82,15 @@ def make_players(strategy, model: OpponentModel, solving: Settings = Settings())
         bot.solver.bigger_bets = bigger_bets
         return bot
 
-    return {"adapting": AdaptiveBot(strategy, model, learning=False),
+    return {"stored": strategy,
+            "adapting": AdaptiveBot(strategy, model, learning=False),
             "solving": solved,
             "solving-flop": SearchStrategy(strategy, from_flop),
             "adapting-solved": AdaptiveBot(solved, model, learning=False),
             "small-bets": exploiting(solving, bigger_bets=False),
             "both": exploiting(solving),
-            "from-flop": exploiting(from_flop)}
+            "from-flop": exploiting(from_flop),
+            "small-from-flop": exploiting(from_flop, bigger_bets=False)}
 
 
 def chance_table(view, decide, holes) -> dict:
