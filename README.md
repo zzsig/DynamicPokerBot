@@ -166,11 +166,14 @@ To see how the bot does against a strong bot that we did not make, let it play S
 
 ```sh
 python -m pokerbot.slumbot results/slumbot.jsonl --hands 1000 --solve --adapt --trained FOLDER
+python -m pokerbot.slumbot results/slumbot.jsonl --score --workers 4 --solve --adapt --trained FOLDER
 ```
 
 Slumbot plays with 200 big blinds, so FOLDER needs a strategy for that size as well, and the default one
 has none. The site is free and shared by everyone, so the bot plays one hand at a time and waits between
-its requests. The score comes with most of the luck taken out, which `pokerbot/aivat.py` explains.
+its requests. The first command plays and counts the chips won. The second one plays nothing: it takes most
+of the luck out of these hands, which `pokerbot/aivat.py` explains, and also tells what the bot would have won
+without adapting. It needs the same options as the first, and can run while the match is still going on.
 
 `--help` after any command lists its options. The same `--seed` always gives the same result.
 
