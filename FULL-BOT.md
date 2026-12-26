@@ -153,3 +153,32 @@ something too, and against the full bot the false habits cost more than against 
 
 It is repeated for someone who plays like a whole weak practice player for 300 hands and then plays near-GTO,
 as in `EXPLOITING.md`, to see whether the improved read of pull request 30 unlearns as fast as the one before.
+
+## Changes to the plan before the strong runs
+
+Written on 26 December 2026 at 04:29 UTC, after the reviewer's remarks. Only the first whole hands had been
+started, and none of their results had been looked at.
+
+1. **More strong spots.** With 100 big blinds there are 96 spots instead of 40 for each of "stored" and
+   "solved" and each strong player, without `both` and `small-from-flop`. Those two are only played on the
+   first 40 spots.
+2. **Are `small` and `big` strong?** Each counts as strong if, with 100 big blinds, (a) the stored strategy
+   wins at most 10 bb/100 from it in the best estimate, which is what it wins from the default strategy before
+   it, and (b) a perfect opponent wins at most 1.5 times as much from it as from the bot's stored strategy,
+   from the turn on (`pokerbot.exact --worst-case turn`). One that fails is trained three times as long, once.
+   If it fails again, the marks for strong players are judged with the other one and `100bb-v1`, the
+   long-trained strategy of the test in `EXPLOITING.md`.
+3. **What counts in the marks.** Marks 5 and 6 are about the average of all four: "stored" and "solved" of
+   `small` and of `big`. The four are averaged within each spot first. The total in mark 4 has three parts for
+   strong players, so three ranges: the stored strategy in whole hands, what adapting changes there, and
+   `turns`. The lower end of every range is reported, and a pass doesn't mean that nothing is lost.
+4. **Totals with 50 and 25 big blinds** are for an opponent the bot has met before with 100, because `turns`
+   always learns there. In `score` and `sessions` with 50 it learns with 50.
+5. **Misleading.** One street at a time, added up, is an estimate and not an upper limit, because a plan over
+   several streets could win more. Mark 7 becomes: for every false habit, what it wins less what it costs is
+   at or below zero in the best estimate, and not clearly above it. A habit that misses this is measured once
+   more with a new seed and twice as many spots, and then only the repeat counts.
+6. **Thinking time** is measured on this cloud machine with nothing else running (four cores at 2.3 GHz). The
+   play page's bot, habits and the full bot each play 60 hands against the same casual players after learning
+   from 100 quick hands, and every decision is timed. For a Mac, GitHub's test job times the solving and the
+   full bot's decisions on an M1.
