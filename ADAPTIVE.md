@@ -1889,8 +1889,9 @@ all hands, and every leaky player above has a leak of just that form. People don
 
 - **Leaks that depend on the hand:** `leaky-value-only` (leaves out most bluffs), `leaky-calls-fair`, `leaky-folds-weak` and
   `leaky-bluffs-weak`. **Leaks of the opposite kind:** `leaky-aggressive` and `leaky-folds`. 60 sessions of 300 deals each, seed 2082.
-- **With solving against habits from the flop on:** `python -m pokerbot.turns --street flop`, before and new on the same spots, against
-  `leaky-passive`, `big` and the usual casual player.
+- **With solving against habits from the flop on:** as `python -m pokerbot.turns --street flop` does it, before and new, against
+  `leaky-passive` (48 spots, seed 4931), `big` (48, seed 4930) and the usual casual player (64, seed 4922). One change: in the hands
+  before a spot the bot plays its stored strategy. So both versions learn from the same hands and get the same spots.
 
 7. Averaged over the four leaks that depend on the hand, neither the range of what adapting wins more than the baseline nor that of the gain
    over before lies wholly below zero. The same for the average of the two others.
