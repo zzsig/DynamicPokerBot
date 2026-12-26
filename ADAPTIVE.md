@@ -1816,8 +1816,9 @@ they fold less later and win more often when they call. That is no second mistak
 hands. With only the bot's chance of winning after a call corrected, a loss of 73 becomes a gain of 17.
 
 **The fix: leaks instead of habits.** The new model takes the player for strong, with the four strong tables, and looks for a leak:
-how many times as often as usual they fold, and how many times as often they raise, whatever their hand. There are seven steps for each, from
-a quarter to four times as often.
+a share of their folds, or of their raises, that they check or call with instead, or a share of their checks and calls that they fold or raise
+instead. The share is the same whatever their hand. There are seven steps for each of the two, from giving up three quarters of the
+folds or raises to doing that instead of three quarters of the checks and calls.
 
 - Every action is weighed with the hands that the player could hold at that point, given the same leak on the streets before. So what
   follows from a leak does not look like another one.
@@ -1882,3 +1883,18 @@ Marks:
 5. From `leaky-calls` the new bot wins at least 100 more than the baseline. Averaged over the six leaky players of run H, the range of the
    gain over before does not lie wholly below zero.
 6. Averaged over the three who change style, the range of the gain over before does not lie wholly below zero.
+
+**Added after the review,** while run O was running and before any of its results were seen. The new model pictures a leak as one share for
+all hands, and every leaky player above has a leak of just that form. People don't. So these play too, with the same commits:
+
+- **Leaks that depend on the hand:** `leaky-value-only` (leaves out most bluffs), `leaky-calls-fair`, `leaky-folds-weak` and
+  `leaky-bluffs-weak`. **Leaks of the opposite kind:** `leaky-aggressive` and `leaky-folds`. 60 sessions of 300 deals each, seed 2082.
+- **With solving against habits from the flop on:** `python -m pokerbot.turns --street flop`, before and new on the same spots, against
+  `leaky-passive`, `big` and the usual casual player.
+
+7. Averaged over the four leaks that depend on the hand, neither the range of what adapting wins more than the baseline nor that of the gain
+   over before lies wholly below zero. The same for the average of the two others.
+8. Against none of these six does the range of what adapting wins more than the baseline lie wholly below -5.
+9. With solving, the range of the gain over before lies wholly below zero against none of the three.
+
+The test of the full bot (pull request 34) plays its final players with the read of pull request 35. Its results say nothing about this change.

@@ -264,8 +264,9 @@ def style_likelihood(beliefs: RateBeliefs, record: HandRecord) -> np.ndarray:
 def leaking(folds: float, raises: float) -> np.ndarray:
     """What a leak makes of a strong player's actions: a row for each action after it, a column for each before.
 
-    `folds` and `raises` say how many times as often as usual the player does that. What they leave out becomes
-    passive play, and what they add is taken from it. The share is the same with every hand.
+    With `folds` or `raises` below 1 the player keeps that share of those actions and plays passively instead of
+    the rest. Above 1 it is the other way round: at 4 they keep a quarter of their passive play and fold or
+    raise instead of the rest. The share is the same with every hand.
     """
     result = np.eye(3)
     for action, factor in ((FOLD_, folds), (RAISE_, raises)):
@@ -286,7 +287,7 @@ class LeakModel(Beliefs):
     with the hands that the player could hold then.
     """
 
-    # How many times as often as a strong player, for folds and for raises. In between is no leak.
+    # For folds and for raises, as in `leaking`. The one in the middle is no leak.
     FACTORS = tuple(10 ** (step / 5) for step in range(-3, 4))
     SPREAD = 0.9  # how large leaks are, as the standard deviation of the logarithm of the factors
     ONE_KIND = 3.0  # how much likelier a leak is that is only about folding or only about raising
