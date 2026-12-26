@@ -1711,3 +1711,87 @@ such a price.
 **This run is not the last word.** The rule was found on recorded hands of all seven strategies, and `big` led to it. The final check is
 against strong strategies that nobody has used, with other bet sizes and other groups of cards than the bot's. The test of the full bot
 plays them after this fix.
+
+## Results of run N
+
+Commit 3d69a3e against main at f4687f4, on 26 December 2026, both with `stack-sizes-v2`. Everything was played to the end, in bb/100
+with 95% ranges. **All six marks are met.**
+
+**Strong strategies.** "Baseline" is what the same bot wins without adapting, over 300 hands:
+
+| Opponent | Sessions | Baseline | New less baseline | Main less baseline | New less main |
+| --- | --- | --- | --- | --- | --- |
+| `big` | 150 | +3.3 ± 6.8 | -2.7 ± 1.8 | -18.1 ± 5.5 | +15.4 ± 5.0 |
+| `small` | 150 | -0.1 ± 6.5 | -1.4 ± 1.6 | -5.8 ± 2.8 | +4.4 ± 2.3 |
+| `100bb-v1` | 300 | +20.4 ± 4.3 | -2.3 ± 1.6 | -2.5 ± 1.5 | +0.3 ± 1.4 |
+| Published strategy | 150 | +26.7 ± 8.3 | -0.2 ± 1.5 | -7.2 ± 4.0 | +7.1 ± 3.9 |
+| f30 | 100 | +8.8 ± 8.0 | -0.2 ± 2.1 | +0.2 ± 2.3 | -0.4 ± 0.7 |
+| v1 | 100 | +10.8 ± 8.6 | -0.3 ± 0.9 | -0.4 ± 0.9 | +0.1 ± 0.2 |
+| v2, the bot's own | 100 | +0.4 ± 7.5 | -1.2 ± 1.2 | -2.0 ± 1.5 | +0.8 ± 1.0 |
+
+- **The fault is gone.** Against `big` adapting costs 2.7 instead of 18.1, and most of that falls in the first 75 hands (10 ± 6
+  there, about 1 after that). The published strategy and `small` gain clearly too.
+- On average over the seven, adapting costs 1.2 ± 0.6, and 5.1 ± 1.1 on main. The lowest end of any range is -4.5.
+  Before the bot knows a player, it can't tell a strong one from a weak one, so some cost is left.
+
+**Weak players:**
+
+| Weak player | Main | New | Gain, first 50 | First 100 | All 300 |
+| --- | --- | --- | --- | --- | --- |
+| station | +54.1 ± 18.8 | +54.6 ± 18.8 | +0.1 ± 0.7 | -0.4 ± 0.7 | +0.5 ± 2.7 |
+| nit | +33.2 ± 8.9 | +32.9 ± 8.9 | +0.8 ± 1.5 | +0.1 ± 1.0 | -0.3 ± 1.0 |
+| maniac | +50.4 ± 16.8 | +43.5 ± 16.7 | -7.3 ± 11.5 | -6.7 ± 7.3 | -6.9 ± 4.9 |
+| fit-or-fold | +52.9 ± 14.0 | +50.4 ± 14.4 | +1.1 ± 1.7 | -5.2 ± 6.3 | -2.5 ± 4.9 |
+| one-shot | +43.8 ± 12.9 | +41.7 ± 12.6 | +1.0 ± 1.6 | -0.9 ± 2.4 | -2.2 ± 2.1 |
+| chaser | +55.7 ± 23.5 | +59.3 ± 23.1 | +0.2 ± 0.7 | +3.4 ± 2.8 | +3.6 ± 3.8 |
+| cheapskate | +39.4 ± 14.0 | +38.9 ± 13.8 | +0.9 ± 1.1 | +0.9 ± 0.9 | -0.5 ± 3.1 |
+| slow-player | +37.6 ± 16.3 | +37.2 ± 16.5 | -0.1 ± 0.5 | -2.8 ± 6.7 | -0.3 ± 3.7 |
+| open-book | +36.6 ± 15.9 | +37.1 ± 14.8 | +3.6 ± 6.1 | +2.1 ± 5.5 | +0.5 ± 4.2 |
+| extreme-1 | +114.4 ± 22.5 | +118.9 ± 21.1 | -2.9 ± 11.4 | +1.5 ± 9.6 | +4.5 ± 5.2 |
+| extreme-2 | +35.1 ± 11.9 | +35.1 ± 11.9 | +0.0 ± 0.0 | +0.0 ± 0.0 | +0.0 ± 0.0 |
+| extreme-3 | +37.4 ± 17.6 | +37.4 ± 17.5 | -0.3 ± 0.5 | +1.7 ± 3.8 | -0.0 ± 1.8 |
+| extreme-4 | +65.8 ± 19.9 | +63.7 ± 19.2 | -4.2 ± 9.0 | -3.3 ± 5.7 | -2.1 ± 2.4 |
+| extreme-5 | +43.3 ± 15.3 | +44.3 ± 15.7 | +1.0 ± 2.1 | +1.6 ± 6.2 | +1.0 ± 3.5 |
+| extreme-6 | +45.7 ± 13.6 | +45.7 ± 13.6 | +0.0 ± 0.0 | +0.0 ± 0.0 | +0.0 ± 0.0 |
+| extreme-7 | +95.5 ± 19.4 | +98.5 ± 20.0 | +3.3 ± 7.4 | +1.3 ± 4.8 | +3.0 ± 4.2 |
+| extreme-8 | +111.9 ± 13.8 | +111.9 ± 13.9 | -3.2 ± 6.3 | -1.9 ± 4.4 | -0.0 ± 2.1 |
+| casual | +44.7 ± 14.3 | +45.0 ± 15.1 | +3.9 ± 4.7 | +2.2 ± 4.2 | +0.4 ± 4.6 |
+| **Average of 18** | +55.4 ± 8.8 | +55.3 ± 8.9 | -0.1 ± 1.3 | -0.4 ± 1.2 | -0.1 ± 0.6 |
+
+On average nothing is lost or won. Only `maniac` is clearly worse, by 6.9 ± 4.9. A likely reason, not checked: half of the maniacs
+are taken for strong players (run M), and the bot now waits longer before it believes their habits. With 18 players one such
+difference may also be luck.
+
+**Strong players with one leak:**
+
+| Opponent | Sessions | Baseline | New less baseline | Main less baseline | New less main |
+| --- | --- | --- | --- | --- | --- |
+| `leaky-calls-flop` | 50 | +6.8 ± 10.6 | +4.5 ± 2.2 | +8.7 ± 4.5 | -4.2 ± 3.9 |
+| `leaky-folds-river` | 50 | +14.2 ± 9.8 | -1.1 ± 1.7 | -0.6 ± 2.2 | -0.6 ± 1.4 |
+| `leaky-raises-river` | 50 | +5.1 ± 11.9 | -2.2 ± 2.1 | -2.3 ± 3.1 | +0.2 ± 2.1 |
+| `leaky-passive-late` | 50 | +9.7 ± 8.2 | -7.8 ± 5.7 | -16.2 ± 5.2 | +8.4 ± 6.3 |
+| `leaky-bluffs-early` | 50 | +6.3 ± 10.6 | -1.8 ± 1.7 | -2.0 ± 2.1 | +0.2 ± 1.5 |
+| `leaky-tightens-up` | 50 | +48.0 ± 12.1 | +16.9 ± 7.8 | +59.6 ± 13.2 | -42.7 ± 13.8 |
+| average of six | 50 | +15.0 ± 8.6 | +1.4 ± 2.1 | +7.9 ± 3.0 | -6.5 ± 3.0 |
+| `leaky-calls` | 50 | +101.0 ± 18.6 | +367.8 ± 41.8 | +535.0 ± 31.5 | -167.2 ± 37.9 |
+| `leaky-passive` | 50 | +15.1 ± 8.7 | -41.7 ± 10.5 | -39.1 ± 10.5 | -2.6 ± 2.2 |
+
+- **The price,** on top of the one in run M: from the six of run H the new bot wins 6.5 ± 3.0 less than main, nearly all of it from
+  `leaky-tightens-up` (42.7 ± 13.8 less). From `leaky-calls` it wins 167.2 ± 37.9 less. It still wins far more from both than without
+  adapting.
+- **An old fault that stays, and is larger than we knew:** against `leaky-passive`, a strong player who checks or calls instead of 60% of
+  the raises, adapting costs 41.7 ± 10.5, and 39.1 ± 10.5 on main. The bot then loses 26.6 to them, and would win 15.1 without
+  adapting. With the old default strategy it was 17.0 ± 6.6 (run M). In the four quarters of a session it is 37, 34, 44
+  and 52, so more hands don't help: the bot seems to answer this leak wrongly. This fix doesn't touch that. It is the first
+  thing to look at next.
+
+**Other checks of the same commit:**
+
+- The reviewer played it on other hands (36 sessions of 300 deals each, seeds 7750 and 7760). Adapting less baseline: `big` +0.6 ± 3.8, and
+  -23.2 ± 9.9 on main; f30 +1.4 ± 3.3. `100bb-v1` was -5.5 ± 4.9 there and +1.6 ± 3.4 in 64 more sessions (seed 7770).
+- With solving against habits from the flop on (48 spots for each kind, seed 4930, by the thread that works on solving): against `big` the
+  habits cost 2.3 ± 4.1. From the usual casual player it wins 44.6 ± 15.2 more than the play page's bot, and 42.2 ± 15.4 with
+  the read before.
+
+**Still not tested:** strong strategies that nobody has used, with other bet sizes and other groups of cards; an opponent who misleads the bot on
+purpose; and other people than the online players of 2009. The first is part of the test of the full bot, before this counts as settled.
