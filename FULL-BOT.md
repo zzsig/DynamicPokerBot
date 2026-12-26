@@ -10,13 +10,13 @@ players." The goal stays to win from weak ones.
 
 | 100 big blinds, 300 hands | Eight new weak players | Casual player | Two new strong players |
 | --- | --- | --- | --- |
-| What people play today, with the fix | +64 ± 9 | +50 ± 12 | +11 ± 5 |
+| The play page's bot, with the fix | +64 ± 9 | +50 ± 12 | +11 ± 5 |
 | **The full bot** | **+92 ± 17** | **+73 ± 19** | **+12 ± 6** |
 
 - The full bot wins clearly more from weak players and does not lose to the strong ones.
-- **It still stays off the play page for now.** It misses two of seven marks set beforehand. Using habits costs
-  it 4.3 ± 2.3 against strong players, compared with not using them, and it can be misled on purpose. The play
-  page's bot has both faults too, the first one less (1.8 ± 0.9).
+- **By the rule set beforehand, the advice is to keep it off the play page for now.** It misses two of seven
+  marks. Using habits costs it 4.3 ± 2.3 against strong players, compared with not using them, and it can be
+  misled on purpose. The play page's bot has both faults too, the first one less (1.8 ± 0.9).
 - **The test found a fault in today's bot:** adapting to a strong player who bets bigger costs it 20 ± 5,
   measured without solving. Pull request 35 repairs it.
 - No two parts overlap clearly. The gain against weak players comes from using their habits on the flop.
@@ -281,8 +281,8 @@ repository; `marks.py` there works out every mark from them. The reviewer recomp
 | 6 | It does not lose clearly to the play page's bot there | +1.5 ± 2.9 | met |
 | 7 | No false habit pays clearly | two false habits win about 100 on the river alone | **missed** |
 
-By the rule set before the first result, **the full bot stays off the play page for now**, because mark 5 was
-missed: `third` -4.8 ± 3.3, `fourth` -3.8 ± 3.3. Beside that, both bots win from the new strong players over
+By the rule set before the first result, **the advice is to keep the full bot off the play page for now**,
+because mark 5 was missed: `third` -4.8 ± 3.3, `fourth` -3.8 ± 3.3. Beside that, both bots win from the new strong players over
 whole hands, and the full bot does not win clearly less from them than the play page's bot. The play page's
 own shifting costs there too, 1.8 ± 0.9 over solving without it. With 50 and 25 big blinds, which has no mark
 of its own, the full bot over the play page is -1.8 ± 3.9 there.
@@ -311,18 +311,29 @@ With 100 big blinds, from the flop on:
 | Solving the turn and river | +4.8 ± 4.9 | +12.3 ± 10.7 | +5.7 ± 2.8 |
 | Shifting one action ahead, without solving | +8.3 ± 6.5 | +13.3 ± 6.1 | -1.6 ± 0.7 |
 | Shifting one action ahead, with solving | +10.8 ± 5.9 | +7.7 ± 7.9 | -1.8 ± 0.9 |
-| Using habits in the solving of the turn and river | +9.3 ± 11.3 | +1.3 ± 12.6 | still running |
-| Solving the flop in the same way | +18.8 ± 11.2 | +22.1 ± 13.8 | still running |
+| Using habits in the solving of the turn and river | +9.3 ± 11.3 | +1.3 ± 12.6 | -2.3 ± 2.1 |
+| Solving the flop in the same way | +18.8 ± 11.2 | +22.1 ± 13.8 | +0.8 ± 3.5 |
 | All use of habits, over solving from the flop on without them | +41.9 ± 15.3 | +31.6 ± 17.8 | -4.3 ± 2.3 |
-| The bigger bets | +17.6 ± 11.9 | +29.6 ± 10.5 | still running |
+| The bigger bets | +17.6 ± 11.9 | +29.6 ± 10.5 | -4.1 ± 2.5 |
 | Solving the flop without habits | -3.0 ± 5.6 | -0.5 ± 12.7 | +4.0 ± 2.8 |
 
-In whole hands without solving, adapting wins 20.5 ± 4.0 more from the eight and 12.2 ± 5.5 more from the
-casual player. Against `third` it costs 0.9 ± 1.0 and against `fourth` 3.5 ± 2.4. Before the fix it cost 20
-against `big`.
+Against the strong players, the rows for habits on the turn and river, habits on the flop and the bigger bets
+come from the first 160 of the 384 spots.
 
-- **Nothing overlaps clearly.** Solving and shifting together win +2.4 ± 5.8 (eight) and -5.6 ± 7.6 (casual)
-  more than the sum of each alone.
+In whole hands without solving, adapting wins 20.5 ± 4.0 more from the eight and 12.2 ± 5.5 more from the
+casual player. Against `third` it costs 0.9 ± 1.0 and against `fourth` 3.5 ± 2.4. With main's read, before the
+fix, it costs 4.1 ± 2.0 and 19.0 ± 5.6 on the same deals. So the fix also holds for strong players it was not
+made with.
+
+The next version of the read (f4a0c0e) played the same deals after this test: 0.8 ± 1.0 and 3.3 ± 2.3. In the
+384 spots below its trust is above 0.05 in 54, against 49 with the read tested here. It is made for strong
+players who raise too little, and changes nothing clear against these two.
+
+- **Nothing overlaps clearly.** Solving and shifting together win +2.4 ± 5.8 (eight), -5.6 ± 7.6 (casual) and
+  -0.3 ± 0.5 (strong) more than the sum of each alone.
+- **The bigger bets are a large part of the price against strong players,** and also of the gain against weak
+  ones. In the same 160 spots the full bot loses 7.1 ± 3.0 to solving without habits, and without its bigger
+  bets 3.0 ± 2.6 (bigbets.py).
 - **What slows the bot down for nothing** against weak players, by the rule of the plan, is solving the flop
   *without* using habits. It does help against strong ones. Habits on the turn and river alone are not clear
   either. The gain comes with habits on the flop.
@@ -335,10 +346,13 @@ against `big`.
 | Play page over solving | -11.0 ± 7.1 | -1.4 ± 1.7 | -1.4 ± 1.3 | -0.7 ± 0.8 |
 | Full bot over solving from the flop on | -15.1 ± 12.0 | -3.5 ± 5.8 | -3.3 ± 4.0 | -3.4 ± 3.2 |
 
+The ranges in this section take every spot as its own. The four spots that share a number (two strong players,
+each with two kinds of play) also share a seed, but averaging those first hardly changes the ranges.
+
 There are two reasons:
 
-- **Sometimes the bot takes a strong player for a weak one,** mostly in the first 30 hands. In 49 of the 384
-  spots its trust in the read was above 0.05. There the full bot lost 14.8 ± 9.9 and the play page's bot 13.4 ±
+- **Sometimes the bot takes a strong player for a weak one.** In 49 of the 384 spots its trust in the read was
+  above 0.05: in 19 of the 30 spots with fewer than 30 hands learned, and in 6 of the 182 with 150 or more. There the full bot lost 14.8 ± 9.9 and the play page's bot 13.4 ±
   5.6, which is all that the play page's bot loses by adapting.
 - **The full bot also pays when the read is right.** It solves against the habits of strong players in general,
   however small its trust in the read. In the other 335 spots it lost 2.8 ± 2.2 and the play page's bot 0.1.
@@ -395,5 +409,5 @@ perfect player then wins more on the river than after no false habit (gain.py, 3
   program may play in ways that none of them do.
 - With solving, only "stored" strangers count in the totals, and the total joins two measurements.
 - The weak players follow counts of real online hands of 2009.
-- The bet sizes of `third` and `fourth` are not written here yet, because the next version of the read is
-  still to be checked against both.
+- `third` opens to 2 or 3.5 big blinds and bets 0.33 or 1.25 of the pot on the flop, 0.75 or 2 on the turn and
+  0.33, 1 or 2.5 on the river. `fourth` opens to 2.5 or 4 and bets 0.75, then 0.5 or 1.25, then 0.75 or 1.5.
