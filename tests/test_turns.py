@@ -544,8 +544,8 @@ def test_the_command_saves_every_spot(prior, monkeypatch, tmp_path, capsys):
     assert list(saved["chips_by_spot"]) == list(weak.PRACTICE)
     assert saved["chips_by_spot"]["nit"] == {"solving": [0.0] * 3, "both": [1.0] * 3}
     assert "both over solving: +1.0 ± 0.0" in capsys.readouterr().out
-    for wrong in (["--spots", "1"], ["--hands", "-1"], ["--stack", "101"], ["--opponents-from", "x"],
-                  ["--over", "adapting"]):
+    for wrong in (["--spots", "1"], ["--hands", "-1"], ["--stack", "101"], ["--stack", "0"],
+                  ["--opponents-from", "x"], ["--over", "adapting"]):
         monkeypatch.setattr("sys.argv", [*common, *wrong])
         with pytest.raises(SystemExit):
             turns.main()
