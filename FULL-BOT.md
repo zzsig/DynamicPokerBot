@@ -58,6 +58,9 @@ and are added as squares.
   blinds, as long as the bot's own strategies or longer. In `turns` each one is met twice: as "stored", and as
   "solved", which also solves the turn and river.
 
+  Only their bet sizes are new. Their hands are sorted into the same groups as the bot's own, and the same
+  trainer made them, so the bot may still see sooner that they are strong than with a complete stranger.
+
 ## Plan
 
 Written before the first result. The bot does not change after this point: it is pull request 32 at 4bdb670.

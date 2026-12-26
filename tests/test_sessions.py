@@ -696,6 +696,16 @@ def test_older_results_with_solving_were_solved_from_the_turn(setup, tmp_path):
         sessions.load_together(paths)
 
 
+def test_older_results_had_the_full_stack(setup, tmp_path):
+    paths = [tmp_path / "old", tmp_path / "new"]
+    for path, player in zip(paths, ("adapting", "candidate")):
+        sessions.save(path, setup, compare(setup, ["maniac"], [player], 2, 1))
+    details = json.loads(paths[0].read_text())
+    assert details.pop("stack") == STACK
+    paths[0].write_text(json.dumps(details))
+    sessions.load_together(paths)
+
+
 def test_results_from_different_code_give_a_warning(setup, tmp_path, capsys):
     for name, player in (("first", "adapting"), ("second", "candidate")):
         sessions.save(tmp_path / name, setup, compare(setup, ["maniac"], [player], 2, 1))
