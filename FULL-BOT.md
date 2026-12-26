@@ -185,3 +185,56 @@ started, and none of their results had been looked at.
    play page's bot, habits and the full bot each play 60 hands against the same casual players after learning
    from 100 quick hands, and every decision is timed. For a Mac, GitHub's test job times the solving and the
    full bot's decisions on an M1.
+
+## The first result, and what changes because of it
+
+Written on 26 December 2026 at 06:15 UTC. Up to then only `small` and `big` had been played, with 100 big
+blinds.
+
+**Both are strong.** A perfect opponent from the turn on wins 83 ± 4 from `small`, 77 ± 4 from `big` and
+86 ± 4 bb/100 from the bot's own strategy. The stored strategy wins +1.0 ± 2.5 from `small`, and +1.6 ± 6.5
+from `big` in the sessions.
+
+**Adapting loses to them.** This is main's read, the one that people play against today (150 sessions of 300
+hands for each, seed 6102; 24 spots for "stored" and for "solved", seed 6113):
+
+| Adapting over not adapting, bb/100 | `small` | `big` |
+| --- | --- | --- |
+| Whole hands, without solving | -4.3 ± 2.6 | **-20.2 ± 5.0** |
+| From the flop on, play page over solving the turn and river | | -7.9 ± 6.2 |
+| From the flop on, full bot over solving from the flop without habits | | -9.4 ± 7.5 |
+
+The bot sees rightly that both are strong. But then the habit model takes over, because it predicts any strong
+player with another strategy better than the bot's starting expectations do. When no other model may take over,
+adapting costs 1.0 ± 2.7 instead of 18.5 ± 9.8 against `big` (the same 40 sessions).
+
+Solving wins part of it back. In total the play page's bot wins -6.4 ± 11.7 from `big` as "stored" and the full
+bot +1.0 ± 13.0, where only solving, without adapting, would win about +4 and +7. So adapting makes both worse
+against strong players, which is what the limit is about. The fault is being fixed in pull request 35. The rest
+of the plan is played by the fixed bot, with these changes:
+
+1. **The bot under test** is this branch joined with pull request 35, as it is when its own tests have passed.
+2. **Two other strong strangers.** The fix was found with `small` and `big`, so they are practice now. In their
+   place come `third` and `fourth`. They have other bet sizes than the bot, `small` and `big`, and also **other
+   groups of hands**: 80 on each flop instead of 100, 267 on the turn instead of 7,818 and 650 on the river
+   instead of 1,950. Their bet sizes are only written down here after the runs, so that nobody can prepare the
+   bot for them. The betting trees with 100 big blinds have the SHA-256 sums `d4b7cef924e2` and `88cb06a96881`.
+   They have to pass the same check of their strength.
+3. **The marks stay the same,** with `third` and `fourth` in the place of `small` and `big`. The seeds for them
+   are 6202 (sessions), 6203 (level) and 6213 (from the flop on).
+4. **The new weak players and the casual player** have not been played yet, by any version. They were held
+   back, because each final player can only be used once. Their part of the plan stays as it is.
+5. **What doesn't adapt is played first:** the stored strategy and the two that only solve, against `third`,
+   `fourth` and the casual player. Pull request 35 doesn't touch those, and the hands are the same.
+
+**Thinking time**, measured before the fix: 60 hands with 100 big blinds against casual players on
+the idle cloud machine, in seconds.
+
+| | Flop, middle / longest | Turn, middle / longest | River, longest | A whole hand on average |
+| --- | --- | --- | --- | --- |
+| Play page | 0.0 / 0.0 | 1.9 / 4.0 | 0.2 | 0.8 |
+| Habits | 0.0 / 0.0 | 5.1 / 11.5 | 0.4 | 2.2 |
+| Full bot | 3.6 / 4.1 | 4.6 / 11.7 | 0.3 | 3.7 |
+| Solving from the flop on, no habits | 1.7 / 2.5 | 1.6 / 3.8 | 0.2 | 1.7 |
+
+On GitHub's Apple M1 the full bot takes 2.1 to 5.8 seconds on the flop and 3.8 to 7.4 on the turn.
