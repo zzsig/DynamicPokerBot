@@ -2100,8 +2100,8 @@ it is an open question of its own (pull request 36). A loss of up to 7 against t
 ## On other hands, the player who seldom raises still costs a little
 
 For the next change, `leaky-passive` was played on 100 new sessions of 300 deals (seed 2085) with this version. There adapting costs 6.9 ± 5.0, though it was +0.6 ± 3.7 in the
-200 sessions of run P. **All 300 sessions together: -1.9 ± 3.0.** So "nothing" was too good. A small loss is likely, and more than 5 is ruled out. In both runs it
-falls mostly in the first 75 hands, with -18.4 ± 11.9 and -6.2 ± 7.9. Pull request 35 lost 29.0 ± 4.9 in run P.
+200 sessions of run P. **All 300 sessions together: -1.9 ± 3.0.** So "nothing" was too good. A loss of up to 5 is
+possible. **The first 75 hands clearly cost something,** -10.2 ± 6.6 over all 300 sessions, and the rest does not, +0.9 ± 3.5. It is the same with `fourth` in the next section: the loss comes before the bot knows the player. Pull request 35 lost 29.0 ± 4.9 in run P.
 
 ## Two strong strategies that nobody had used: a mark narrowly missed
 
