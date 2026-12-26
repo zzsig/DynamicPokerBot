@@ -169,7 +169,8 @@ class Table:
                 raise ValueError(f"The site did not play {tried} after {actions}: {answer}")
             actions, board = answer["action"], answer["board"]
         saved = {"position": position, "hole": hole, "board": board, "actions": actions,
-                 "theirs": answer.get("bot_hole_cards") or None, "winnings": answer["winnings"]}
+                 "theirs": answer.get("bot_hole_cards") or None, "winnings": answer["winnings"],
+                 "baseline": answer.get("baseline_winnings")}  # the site's own yardstick, not used here
         replay(saved)  # makes sure that our own rules agree
         return saved
 
