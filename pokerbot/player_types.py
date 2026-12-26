@@ -129,6 +129,7 @@ class PlayerTypes:
         # Type (or strong strategy, in `_near`), block, knot of strength, action.
         self._logits, self._near = saved["logits"].astype(float), saved["near"].astype(float)
         self.common = saved["shares"].astype(float)  # how common each type is
+        self.strategies = len(self._near)
         self._knots, self._sizes = saved["knots"], saved["sizes"]
         self._first = {}
         place = 0
@@ -149,7 +150,6 @@ class PlayerTypes:
         leaks = np.exp(rng.normal(0, 0.8, (len(SPOTS), LEAKS, 2)))
         leaks[:, :LEAKS // 2] = 1
         self._leaks = dict(zip(SPOTS, np.tile(leaks, (1, len(self._near), 1))))
-        self.leak_free = {spot: (rows == 1).all(axis=1) for spot, rows in self._leaks.items()}
         self._tables, self._bets = {}, {}
 
     def __deepcopy__(self, memo):
@@ -190,6 +190,14 @@ class PlayerTypes:
             folds, raises = np.log(self._leaks[spot_of(kind)][:LEAKS]).T[:, None, :, None]
             rules = self._table(self._near, kind, size, can_raise, folds, raises)
             self._tables[key] = rules.reshape(3, -1, STEPS)
+        return self._tables[key]
+
+    def strong_rules(self, kind: str, size: float, can_raise: bool = True) -> np.ndarray:
+        """The three chances (first axis) for each strong strategy, without a leak, and step of strength."""
+        key = "strong", kind, size, can_raise
+        if key not in self._tables:
+            none = np.zeros((1, 1, 1))
+            self._tables[key] = self._table(self._near, kind, size, can_raise, none, none)[:, :, 0]
         return self._tables[key]
 
     def _table(self, tables, kind, size, can_raise, folds, raises) -> np.ndarray:

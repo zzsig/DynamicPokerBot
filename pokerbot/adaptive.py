@@ -159,7 +159,7 @@ class AdaptiveBot:
                 or view.stack < self.settings.smallest_stack):
             return base
         learned = action_values(view, base.actions, model, self.settings)
-        usual = action_values(view, base.actions, model.prior, self.settings)
+        usual = action_values(view, base.actions, model.usual, self.settings)
         evidence = np.array([
             np.mean([model.evidence(name) for name in names]) if names else 0.0
             for names in learned.situations])
