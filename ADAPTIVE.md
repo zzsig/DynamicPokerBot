@@ -2094,4 +2094,5 @@ The 18 weak players, who are made after real people, show no such price.
 | The usual casual player | 64 | -2.7 ± 4.1 | -0.5 ± 1.5 |
 
 **Mark 9 is met.** No range lies wholly below zero. Against `leaky-passive`, solving against habits goes from -40.7 ± 15.6 to +0.1 ± 16.9, which is level with
-solving without habits. A loss of up to 7 against the casual player is not ruled out for solving against habits, which is off by default.
+solving without habits. Against `big`, solving against habits still pays 4.9 ± 6.2 to solving without them (3.7 ± 5.8 before). That is not clear, and
+it is an open question of its own (pull request 36). A loss of up to 7 against the casual player is not ruled out for solving against habits, which is off by default.
