@@ -1246,6 +1246,17 @@ def test_the_type_model_forgets_everything_in_the_end():
 
 
 @pytest.mark.parametrize("name", ["random", "always-all-in", "always-calls"])
+def test_strong_play_never_rules_out_a_legal_action(name):
+    """Every action is compared with strong play, so nothing may be impossible for it, whatever hands are left."""
+    model = learned(OPPONENTS[name](), 60)
+    assert all(np.isfinite(gains).all() and gains.any() for gains in model.by_pot.values())
+    for record in hands_against(OPPONENTS[name](), 5, seed=9):
+        for state, *_ in follow(model, record.history, record.button, 0, record.hole)[1]:
+            chances = model.strong_play.chances(state, 1, None, board_table(state.board))
+            assert chances[:, legal_mask(state.situation(1)) == 1].min() > 0.001
+
+
+@pytest.mark.parametrize("name", ["random", "always-all-in", "always-calls"])
 def test_the_type_model_copes_with_any_player(name):
     model = learned(OPPONENTS[name](), 60)
     types = model.models["types"]

@@ -79,6 +79,10 @@ The bot trusts this read as far as it doubts that the opponent is close to the b
 hand it does not use it at all, so it opens with the baseline.
 `pokerbot watch --adapt` and the page for playing the bot name the likeliest type.
 
+In large pots the trust can be lower. Someone may show a habit only while it is cheap, for example to mislead the bot. So the bot compares, for
+nine sizes of pots, how well the habit and strong play foresaw what the opponent did there. The habit is taken to hold in every pot or
+only up to some size, and what is seen in large pots decides.
+
 **Deciding.** For each action the bot estimates the winnings against the opponent as learned, and
 against a player with the baseline's habits. A strong player with a leak is compared with the same strong
 player without it instead. The bot moves toward the action that gains most from
@@ -2145,3 +2149,47 @@ river, in bb/100 (32 spots, seed 6122, the same for both versions, without pull 
 - What it costs to show such a habit is not part of these numbers.
 
 **Before the full bot goes on the play page this needs a repair:** a check whether the habit also shows in bigger pots.
+
+## Plan for run Q: trust by the size of the pot
+
+Written before the run. The settings do not change after this point.
+
+**The change.** The bot now compares, for nine sizes of pots, how well the habit and strong play foresaw each action of the opponent there. Both go by the
+hands that the read expected before the action, so that only this action counts. The habit holds in every pot, which has a chance of one half
+before the first hand, or only up to one of eight sizes from 5 to 56 big blinds. From that follows the chance that it holds in a pot of a given size,
+and the trust is multiplied with it. Solving against habits uses the same number for each decision, for the hands that the opponent may have, and for
+whether the bot considers bigger bets. An opponent who does it the other way round, with a false habit in a few large pots, is not
+covered. That costs them far more.
+
+**A first look,** on spots and hands that were used before. Against f4a0c0e, a perfect player wins this from the play page's bot and the full bot, on the river, 32 spots, seed
+6122: `folds` 48 and 129 before, 15 and 29 now; `bets` 50 and 176, now 3 and 10; `calls` 20 and 59, now 2 and 8; `passive` 71 and 90, now 4 and 19; `nit` 56 and 122, now 33
+and 27; `station` 37 and 55, now 25 and 28. From weak players the bot wins the same, and from strong players with a leak hardly less: 744 ± 38 instead of 748 from `leaky-calls`, 15.1 instead of 16.1 on
+average from the six of run H. The first version had four sizes and a starting chance of 0.8. No other values were tried.
+
+"New" is the commit that adds this plan, on top of pull request 36, and "before" is f4a0c0e joined with pull request 36. Neither the spots nor the hands were used for
+the change, except where it says so. Everything is played to the end, also if a mark is missed early.
+
+- **False habits:** what a perfect player wins on the river after 300 hands of each, 32 spots, seed 6141, all twelve habits of FULL-BOT.md shown in
+  pots of up to 10 big blinds, new and before.
+- **Other limits:** someone who knows the repair would pick another size. So `folds`, `bets`, `calls`, `passive`, `nit` and `station` are also shown
+  in pots of up to 5 and up to 20 big blinds, new only, seed 6142. What it costs to show them up to 20 is measured too (`cost.py`, 100 sessions, seed
+  6143), without a mark.
+- **Weak players:** `python -m pokerbot.score`, 40 sessions of 300 deals for each of the 18 and the usual casual player, seed 105, new and before.
+- **Strong players with a leak:** `leaky-calls` and the six of run H, 50 sessions of 300 deals each, and `leaky-passive`, 100 sessions, seed 2085, new
+  and before.
+- **Strong players:** `big`, `small`, `100bb-v1`, `third`, `fourth` and the bot's own strategy, 100 sessions of 300 deals each, seed 2085, new, before
+  and not adapting.
+- **With solving against habits from the flop on:** `leaky-passive` (48 spots, seed 4931), `big` (48, 4930) and the usual casual player (64, 4922), new and
+  before. These spots were used before.
+
+Marks:
+
+1. **Main mark:** the false habit that pays best against the full bot, of all twelve, pays less than the best one before, and its mean is at most 60. The
+   same for the play page's bot, without the 60.
+2. For the full bot, averaged over the twelve habits, the range of new less before lies wholly below zero.
+3. With each of the other limits, none of the six habits pays more than 80 on average against the full bot or the play page's bot.
+4. Averaged over the 18 weak players, the range of new less before is above -3 over 300 hands and above -6 over the first 100. The same for the casual player
+   with -10 and -20, because it is only one.
+5. From `leaky-calls`, and averaged over the six, the bot wins at least 90% of what it won by adapting before.
+6. Against each of the strong players and `leaky-passive` the range of new less before does not lie wholly below zero.
+7. With solving, the range of new less before lies wholly below zero against none of the three.

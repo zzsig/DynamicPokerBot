@@ -280,6 +280,19 @@ def test_a_strong_player_without_a_leak_is_no_reason_to_move(stub_strategy, monk
     assert bot.adjust(view, base).probabilities != pytest.approx(base.probabilities)
 
 
+def test_the_move_goes_by_the_trust_in_a_pot_with_the_bet_to_call(stub_strategy):
+    bot, view = trained(stub_strategy, Fixed(0.9, 0.0), 60), river_view("7s 2h")
+    base = stub_strategy.decide(view)
+    assert bot.adjust(view, base).probabilities != pytest.approx(base.probabilities)
+    asked = []
+    bot.model.trust_in_pot = lambda pot: asked.append(pot) or 0.0
+    assert bot.adjust(view, base).probabilities == pytest.approx(base.probabilities)
+    hand = Hand("Ks Kh 7s 2h As Qd 9h Js 3c".split(), 1)
+    hand.act(Action("raise", 300))  # to a big blind of 100, so 400 before the call and 600 with it
+    bot.adjust(hand.view(), stub_strategy.decide(hand.view()))
+    assert asked == [600, 600]
+
+
 def test_folding_counts_the_evidence_of_the_other_actions(stub_strategy, monkeypatch):
     given = []
     real = adaptive.shift
