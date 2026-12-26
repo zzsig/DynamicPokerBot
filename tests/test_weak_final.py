@@ -25,7 +25,7 @@ def test_the_same_name_is_the_same_person():
 def test_no_player_is_in_two_sets():
     everyone = [*PRACTICE.values(), *EXTREME.values(), *FINAL.values()]
     assert len({kind.habits for kind in everyone}) == len(everyone) == 25
-    assert all(name == f"final-{number}" for number, name in enumerate(FINAL, 41))
+    assert all(name == f"final-{number}" for number, name in enumerate(FINAL, 49))
 
 
 def test_a_moody_player_changes_for_a_stretch_of_hands():

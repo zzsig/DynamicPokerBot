@@ -191,7 +191,7 @@ def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_p
 
 
 @pytest.mark.parametrize("args", [
-    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-41"), ("--deals", 75),
+    ("--sessions", 1), ("--over", "x.json"), ("--player", "final-49"), ("--deals", 75),
     ("--set", "final", "--player", "nit"), ("--reachable", 2)])
 def test_bad_options(run, args):
     with pytest.raises(SystemExit):
@@ -215,5 +215,5 @@ def test_the_extreme_set(run):
 
 
 def test_one_bot_and_the_final_set(run):
-    output = run("--set", "final", "--player", "final-41", *SMALL[4:], "--bots", "baseline")
-    assert "final-41" in output and "adapting" not in output
+    output = run("--set", "final", "--player", "final-49", *SMALL[4:], "--bots", "baseline")
+    assert "final-49" in output and "adapting" not in output
