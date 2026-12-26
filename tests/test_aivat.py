@@ -1,6 +1,7 @@
 """Taking the luck out of finished hands. What is taken out must be zero on average."""
 
 from dataclasses import replace
+from itertools import permutations
 from random import Random
 
 import numpy as np
@@ -39,8 +40,8 @@ def part(result, name):
 
 @pytest.mark.parametrize("board", [("Ah", "9c", "4d", "2h"), ("Ah", "9c", "4d", "2h", "Js")])
 def test_outcomes_are_exact_from_the_turn_on(board):
-    theirs, rng = ("7d", "7s"), Random(1)
-    results = outcomes(theirs, board, rng)
+    theirs = "7d", "7s"
+    results = outcomes(theirs, board)
     for hole in (("Ac", "Kc"), ("8h", "8d"), ("Js", "Jd"), ("3c", "5c")):
         if set(hole) & set(board):
             continue
@@ -53,13 +54,22 @@ def test_outcomes_are_exact_from_the_turn_on(board):
 
 def test_earlier_outcomes_are_close():
     theirs = ("7d", "7s")
-    assert outcomes(theirs, (), Random(1))[combo_index(("Ac", "Kc"))] == pytest.approx(-0.06, abs=0.05)
-    flop = np.mean([outcomes(theirs, ("Ah", "9c", "4d"), Random(i))[combo_index(("Ac", "Kc"))]
-                    for i in range(40)])
+    assert outcomes(theirs, ())[combo_index(("Ac", "Kc"))] == pytest.approx(-0.06, abs=0.05)
+    # Another order of the flop tries other cards to come.
+    flop = np.mean([outcomes(theirs, board)[combo_index(("Ac", "Kc"))]
+                    for board in permutations(("Ah", "9c", "4d"))])
     rest = [card for card in DECK if card not in ("Ac", "Kc", *theirs, "Ah", "9c", "4d")]
     exact = np.mean([compare(("Ac", "Kc"), theirs, ("Ah", "9c", "4d", a, b))
                      for i, a in enumerate(rest) for b in rest[:i]])
-    assert flop == pytest.approx(exact, abs=0.03)
+    assert flop == pytest.approx(exact, abs=0.08)
+
+
+def test_the_flop_is_judged_without_knowing_the_cards_to_come():
+    actions, bot = (raise_to(300), CALL, *[CHECK] * 6), GtoBot(StubStrategy())
+    first, second = (score(play(*actions, cards=(*CARDS[:7], *later)), bot)
+                     for later in (("2h", "Js"), ("Ad", "As")))
+    assert part(first, "flop cards") == part(second, "flop cards") != 0
+    assert part(first, "turn cards") != part(second, "turn cards")
 
 
 def test_the_luck_of_a_river_card_is_zero_over_all_of_them():
@@ -110,7 +120,7 @@ def test_an_all_in_counts_as_the_average_over_the_bots_hands_and_the_cards_to_co
     result = score(play(raise_to(STACK), CALL), always)
     ours = np.ones(len(COMBOS))
     ours[HOLDS["7d"] | HOLDS["7s"]] = 0
-    exact = ours @ outcomes(("7d", "7s"), (), Random(1)) / ours.sum()
+    exact = ours @ outcomes(("7d", "7s"), ()) / ours.sum()
     assert result.chips == play(raise_to(STACK), CALL).winnings()[0]
     assert result.average == pytest.approx(exact * STACK)
     assert not result.parts.any()  # it had one choice, and the cards are in the average

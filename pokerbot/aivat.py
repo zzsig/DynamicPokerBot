@@ -71,11 +71,12 @@ def _starting_hands() -> np.ndarray:
     return np.array([CLASS_INDEX[preflop_class(combo)] for combo in COMBOS])
 
 
-def outcomes(theirs, board, rng: Random) -> np.ndarray:
+def outcomes(theirs, board) -> np.ndarray:
     """The average showdown result of each of COMBOS against `theirs`, from -1 to 1.
 
     On the flop it tries random cards to come. They must not depend on the real ones.
     """
+    rng = Random(repr((theirs, board)))
     if not board:
         names = _starting_hands()
         return _tables()[1][names, names[combo_index(theirs)]]
@@ -152,10 +153,9 @@ def score(hand: Hand, bot, seat: int = 0) -> Score:
     `bot` is a `GtoBot`, or an `AdaptiveBot` that has not learned from this hand yet.
     """
     theirs = hand.holes[1 - seat]
-    rng = Random(repr(theirs))  # must not depend on the cards that came
     weights = np.ones(len(COMBOS))
     weights[HOLDS[theirs[0]] | HOLDS[theirs[1]]] = 0
-    results = outcomes(theirs, (), rng)
+    results = outcomes(theirs, ())
     parts = dict.fromkeys(PARTS, 0.0)
     paid = [min(BIG_BLIND, hand.stack)] * 2
     paid[hand.button] = min(SMALL_BLIND, hand.stack)
@@ -172,7 +172,7 @@ def score(hand: Hand, bot, seat: int = 0) -> Score:
             board += event.cards
             for card in event.cards:
                 weights[HOLDS[card]] = 0
-            results = outcomes(theirs, board, rng)
+            results = outcomes(theirs, board)
             luck = (average(weights) - before) * stake
             if stake == hand.stack:
                 all_in += luck  # no more choices, so this is exactly what the cards were worth

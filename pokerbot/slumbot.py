@@ -11,12 +11,14 @@ and the adapting bot first learns from the hands in it. One hand is played at a 
 between requests, because the site is free and shared by everyone.
 
 The site is told nothing but the bot's actions. If it does not answer, nobody knows whether an action
-has arrived, so it is not sent again: the bot starts another hand, and the lost one is noted in the
-file with the chips that the bot had put in.
+has arrived, so it is not sent again: the bot starts another hand. Every hand is noted in the file when
+it begins, and one that was not finished with the chips that the bot had put in. Such hands are long
+ones more often than not, so many of them would make the result unfair.
 """
 
 import argparse
 import json
+import math
 import re
 import time
 from http.client import HTTPException
@@ -119,6 +121,7 @@ class Table:
         self.bot, self._send, self._rng = bot, send, rng or SystemRandom()
         self._sleep, self._clock = sleep, clock
         self._token, self._next = None, clock()
+        self.unfinished = None  # the hand that is being played, as far as it is known
 
     def _ask(self, name: str, **content) -> dict:
         """Send a request, not too soon after the last one, and again if the site was too busy."""
@@ -148,6 +151,7 @@ class Table:
 
     def play(self) -> dict:
         """Play one hand. The result can be saved, and `replay` reads it."""
+        self.unfinished = {}
         answer = self._begin()
         position, hole = answer["client_pos"], answer["hole_cards"]
         actions, board = answer["action"], answer["board"]
@@ -156,13 +160,11 @@ class Table:
             hand = read_hand(position, hole, board, actions)
             if hand.finished or hand.actor != BOT or list(hand.board) != board:
                 raise ValueError(f"The site's hand makes no sense: {answer}")
+            self.unfinished = {"position": position, "hole": hole, "board": board,
+                               "actions": actions, "paid": hand.contributed[BOT]}
             action = self.bot.act(hand.view(), self._rng)
-            tried = write_action(action)
-            try:
-                answer = self._ask("act", incr=tried)
-            except NoAnswer as error:
-                return {"position": position, "hole": hole, "board": board, "actions": actions,
-                        "lost": str(error), "tried": tried, "paid": hand.contributed[BOT]}
+            tried = self.unfinished["tried"] = write_action(action)
+            answer = self._ask("act", incr=tried)
             # It must go on from the hand so far, with the bot's action next.
             before, now = read_actions(actions), read_actions(answer["action"])
             if now[:len(before) + 1] != [*before, action]:
@@ -171,7 +173,9 @@ class Table:
         saved = {"position": position, "hole": hole, "board": board, "actions": actions,
                  "theirs": answer.get("bot_hole_cards") or None, "winnings": answer["winnings"],
                  "baseline": answer.get("baseline_winnings")}  # the site's own yardstick, not used here
+        self.unfinished = saved
         replay(saved)  # makes sure that our own rules agree
+        self.unfinished = None
         return saved
 
 
@@ -199,16 +203,34 @@ def read_file(path: Path) -> list[dict]:
     return [json.loads(line) for line in whole.splitlines()]
 
 
-def report(saved: list[dict]) -> str:
+def finished_hands(lines: list[dict]) -> list[dict]:
+    """The hands that were played to the end, each with its score."""
+    hands = []
+    for line in lines:
+        if "winnings" in line and "lost" not in line:
+            hands.append(line)
+        elif "average" in line:
+            hands[-1] = hands[-1] | line
+    return hands
+
+
+def report(lines: list[dict]) -> str:
     """The chips won, and the same without most of the luck. See `aivat`."""
-    lines = [f"Chips won:           {summarize([hand['winnings'] for hand in saved], 1)}"]
-    if all(hand["theirs"] for hand in saved):
-        fair = [aivat.Score(hand["winnings"], hand["average"], np.array(hand["parts"])).fair()
-                for hand in saved]
-        lines.append(f"Without most luck:   {summarize(fair, 1)}")
-    else:
-        lines.append("The site did not show all of Slumbot's cards, so the luck cannot be removed.")
-    return "\n".join(lines)
+    hands = finished_hands(lines)
+    text = [f"Chips won:           {summarize([hand['winnings'] for hand in hands], 1)}"]
+    scored = [aivat.Score(hand["winnings"], hand["average"], np.array(hand["parts"])).fair()
+              for hand in hands if "average" in hand]
+    if len(scored) == len(hands):
+        text.append(f"Without most luck:   {summarize(scored, 1)}")
+    else:  # leaving them out would be unfair, because they are not just any hands
+        text.append(f"{len(hands) - len(scored)} hands could not be scored without luck.")
+    never_dealt = sum("lost" in line and "hole" not in line for line in lines)
+    unfinished = sum("begun" in line for line in lines) - len(hands) - never_dealt
+    if unfinished:
+        chips = sum(line.get("paid", 0) for line in lines if "lost" in line)
+        text.append(f"{unfinished} more hands were not finished. The bot had put at least {chips:,} "
+                    "chips in them.")
+    return "\n".join(text)
 
 
 def main():
@@ -216,6 +238,8 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("file", type=Path, help="where the hands are kept")
     parser.add_argument("--hands", type=int, default=100, help="how many the file should have")
+    parser.add_argument("--minutes", type=float, default=math.inf,
+                        help="begin no more hands after this time")
     parser.add_argument("--adapt", action="store_true", help="shift the betting to Slumbot's play")
     add_strategy_options(parser)
     args = parser.parse_args()
@@ -234,34 +258,42 @@ def main():
         args.file.write_text(json.dumps(setup) + "\n")
     elif lines[0] != setup:
         parser.error(f"{args.file} holds hands that were played with other settings")
-    finished = [line for line in lines if "winnings" in line]
     if args.adapt:
-        for hand in finished:
+        for hand in finished_hands(lines):
             bot.hand_over(record_hand(replay(hand), BOT))
     table, version = Table(bot), commit()
+    count, stop = len(finished_hands(lines)), time.monotonic() + 60 * args.minutes
     with args.file.open("a") as file:
-        while len(finished) < args.hands:
-            begin = time.time()
-            hand = table.play()
-            hand |= {"time": round(begin), "seconds": round(time.time() - begin, 1),
-                     "commit": version}
-            if hand.get("theirs"):  # now, while the bot still knows how it chose
-                score = aivat.score(replay(hand), bot)
-                hand |= {"average": score.average, "parts": score.parts.tolist()}
-            file.write(json.dumps(hand) + "\n")
+        def note(line):
+            file.write(json.dumps(line) + "\n")
             file.flush()
-            if "lost" in hand:
-                print(f"Lost a hand: {hand['lost']}", flush=True)
+            lines.append(line)
+
+        while count < args.hands and time.monotonic() < stop:
+            begin = time.time()
+            note({"begun": round(begin), "commit": version})
+            try:
+                saved = table.play()
+            except BaseException as error:  # also when somebody stops the program
+                note({"lost": repr(error), **(table.unfinished or {})})
+                if not isinstance(error, NoAnswer):
+                    raise
+                print(f"Lost a hand: {error}", flush=True)
                 continue
-            finished.append(hand)
+            note(saved | {"seconds": round(time.time() - begin, 1)})
+            hand, count = replay(saved), count + 1
+            if saved["theirs"]:  # now, while the bot still knows how it chose
+                try:
+                    score = aivat.score(hand, bot)
+                    note({"average": score.average, "parts": score.parts.tolist()})
+                except ValueError as error:
+                    note({"unscored": str(error)})
             if args.adapt:
-                bot.hand_over(record_hand(replay(hand), BOT))
-            if len(finished) % 50 == 0 or len(finished) == args.hands > 1:
-                print(report(finished), flush=True)
-    lost = [line for line in read_file(args.file) if "lost" in line]
-    if lost:
-        print(f"{len(lost)} more hands were lost without an answer, with "
-              f"{sum(line['paid'] for line in lost):,} chips of the bot in them.")
+                bot.hand_over(record_hand(hand, BOT))
+            if count % 50 == 0:
+                print(report(lines), flush=True)
+    if count > 1:
+        print(report(lines))
 
 
 if __name__ == "__main__":

@@ -12,8 +12,8 @@ from pokerbot import slumbot
 from pokerbot.aivat import PARTS
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.slumbot import (
-    BOT, PAUSE, SLUMBOT, STACK, WAITS, Busy, NoAnswer, Refused, Table, post, read_actions,
-    read_file, read_hand, replay, report, write_action)
+    BOT, PAUSE, SLUMBOT, STACK, WAITS, Busy, NoAnswer, Refused, Table, finished_hands, post,
+    read_actions, read_file, read_hand, replay, report, write_action)
 from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
 
 
@@ -147,12 +147,13 @@ def test_an_action_without_an_answer_is_not_sent_twice():
     site = FakeSite("always-calls")
     table, _ = sit_down(site, GtoBot(StubStrategy(strong=(0, 0, 1), weak=(0, 0, 1))))
     site.trouble = [None, None, NoAnswer("timed out")]
-    lost = json.loads(json.dumps(table.play()))
+    with pytest.raises(NoAnswer, match="timed out"):
+        table.play()
     assert [name for name, _ in site.requests] == ["new_hand", "act", "act"]
-    assert lost["lost"] == "timed out" and lost["tried"].startswith("b")
+    lost = table.unfinished
+    assert lost["tried"].startswith("b") and lost["hole"] == list(site.hands[0].holes[BOT])
     assert lost["paid"] == 300  # what the bot's first raise had put in
-    assert "winnings" not in lost
-    assert "winnings" in table.play()
+    assert "winnings" in table.play() and table.unfinished is None
     assert site.requests[3][0] == "new_hand"
 
 
@@ -253,24 +254,60 @@ def test_a_match_goes_on_where_it_stopped(monkeypatch, tmp_path, capsys):
     run(monkeypatch, site, path, "--hands", 20, "--gaps", "nearest")
     lines = read_file(path)
     assert lines[0]["setup"]["adapt"] is False
-    assert sum("winnings" in line for line in lines) == 20
-    assert sum("lost" in line for line in lines) == 1
+    assert len(finished_hands(lines)) == 20
+    assert [line["lost"] for line in lines if "lost" in line] == ["NoAnswer('timed out')"]
+    assert sum("begun" in line for line in lines) == 21
+    run(monkeypatch, site, path, "--hands", 30, "--gaps", "nearest", "--minutes", 0)
+    assert read_file(path) == lines  # no time for another hand
     run(monkeypatch, site, path, "--hands", 30, "--gaps", "nearest")
     assert read_file(path)[:len(lines)] == lines
-    assert sum("winnings" in line for line in read_file(path)) == 30
+    assert len(finished_hands(read_file(path))) == 30
     out = capsys.readouterr().out
     assert "bb/100 over 30 hands" in out and "Without most luck" in out
-    assert "1 more hands were lost without an answer" in out
+    assert "1 more hands were not finished" in out
     with pytest.raises(SystemExit):
         run(monkeypatch, site, path, "--hands", 40, "--gaps", "uniform")
 
 
-def test_the_report_needs_slumbots_cards_to_remove_luck():
-    shown = {"winnings": 300, "theirs": ["2c", "2d"], "average": 100.0, "parts": [0.0] * len(PARTS)}
-    assert report([shown, shown | {"winnings": 100}]).splitlines() == [
+@pytest.mark.parametrize("error", [Refused("Illegal bet"), KeyboardInterrupt()])
+def test_a_match_that_stops_in_a_hand_says_so(monkeypatch, tmp_path, error):
+    path, site = tmp_path / "hands.jsonl", FakeSite("always-calls")
+    monkeypatch.setattr(StubStrategy, "card_group", lambda self, hole, board: True)
+    site.trouble = [None, None, error]
+    with pytest.raises(type(error)):
+        run(monkeypatch, site, path, "--hands", 5, "--gaps", "nearest")
+    last = read_file(path)[-1]
+    assert last["lost"] == repr(error) and last["paid"] >= 100 and last["hole"]
+    run(monkeypatch, site, path, "--hands", 5, "--gaps", "nearest")
+    assert "1 more hands were not finished" in report(read_file(path))
+
+
+def test_a_hand_is_kept_when_its_score_fails(monkeypatch, tmp_path):
+    def fail(hand, bot):
+        raise ValueError("The bot never does fold here")
+
+    path = tmp_path / "hands.jsonl"
+    monkeypatch.setattr(slumbot.aivat, "score", fail)
+    run(monkeypatch, FakeSite(), path, "--hands", 5, "--gaps", "nearest")
+    lines = read_file(path)
+    assert len(finished_hands(lines)) == 5
+    assert sum(line.get("unscored") == "The bot never does fold here" for line in lines) == 5
+    assert "5 hands could not be scored" in report(lines)
+
+
+def test_the_report():
+    start = {"begun": 1}
+    hand, mark = {"winnings": 300, "theirs": ["2c", "2d"]}, {"average": 100.0,
+                                                            "parts": [0.0] * len(PARTS)}
+    lines = [{"setup": {}}, start, hand, mark, start, hand | {"winnings": 100}, mark]
+    assert report(lines).splitlines() == [
         "Chips won:             +200.0 ± 196.0 bb/100 over 2 hands",
         "Without most luck:     +100.0 ± 0.0 bb/100 over 2 hands"]
-    assert "cannot be removed" in report([shown, {"winnings": 100, "theirs": None}])
+    assert "1 hands could not be scored" in report(lines[:-1])
+    # One hand that was cut off, one where the machine stopped, and one that was never dealt.
+    lines += [start, {"lost": "x", "hole": ["As", "Ad"], "paid": 1200}, start, start, {"lost": "x"}]
+    assert "2 more hands were not finished. The bot had put at least 1,200 chips" in report(lines)
+    assert "over 2 hands" in report(lines)
 
 
 def test_the_adapting_bot_learns_from_every_hand_once(monkeypatch, tmp_path):
