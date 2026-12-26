@@ -214,12 +214,15 @@ against strong players, which is what the limit is about. The fault is being fix
 of the plan is played by the fixed bot, with these changes:
 
 1. **The bot under test** is this branch joined with pull request 35, as it is when its own tests have passed.
+   Added at 08:50 UTC, before any run of the fixed bot against a stranger: that is e1a8ab2, joined as baaf671.
 2. **Two other strong strangers.** The fix was found with `small` and `big`, so they are practice now. In their
    place come `third` and `fourth`. They have other bet sizes than the bot, `small` and `big`, and also **other
    groups of hands**: 80 on each flop instead of 100, 267 on the turn instead of 7,818 and 650 on the river
    instead of 1,950. Their bet sizes are only written down here after the runs, so that nobody can prepare the
    bot for them. The betting trees with 100 big blinds have the SHA-256 sums `d4b7cef924e2` and `88cb06a96881`.
-   They have to pass the same check of their strength.
+   They have to pass the same check of their strength. They do (added at 08:50 UTC): the stored strategy wins
+   8.0 ± 2.6 from `third` and 7.5 ± 2.5 from `fourth`, and a perfect opponent from the turn on wins 103 ± 6 and
+   87 ± 5, against 86 ± 4 from the bot's own.
 3. **The marks stay the same,** with `third` and `fourth` in the place of `small` and `big`. The seeds for them
    are 6202 (sessions), 6203 (level) and 6213 (from the flop on).
 4. **The new weak players and the casual player** have not been played yet, by any version. They were held
