@@ -2213,8 +2213,8 @@ Marks:
 
 ## Results of run Q: the price is a little too high
 
-Commit d9fb21f against f4a0c0e with pull request 36, on 26 December 2026. **Mark 4 is missed,** and marks 3, 6 and 7 are met. For marks 1, 2 and 5 some
-parts are still being played.
+Commit d9fb21f against f4a0c0e with pull request 36, on 26 December 2026. **Mark 4 is missed,** and marks 3, 5, 6 and 7 are met. For marks 1 and 2 the
+version before is still being played.
 
 **False habits** (marks 1 to 3). What a perfect player wins on the river after 300 hands, more than against near-GTO play before, 32 spots, seed 6141:
 
@@ -2249,7 +2249,8 @@ With other limits, seed 6142, new only, the play page's bot and the full bot:
 Someone who knows the repair would pick `folds` up to 20 big blinds.
 
 **Weak players** (mark 4), 40 sessions of 300 deals each, seed 105. The 18 pay 54.6 ± 10.6 now and 56.6 ± 10.2 before. **New less before is -2.0 ± 2.2, down to
--4.2, where -3 was allowed.** In the first 100 hands it is -1.4 ± 3.4. Most of it comes from `maniac` (-11.8 ± 7.1). The casual player is among the 18, with +0.4 ± 7.2.
+-4.2, where -3 was allowed.** Without `maniac` (-11.8 ± 7.1) it is
+-1.4 ± 2.3. In the first 100 hands the 18 pay 1.4 ± 3.4 less. The casual player is among the 18, with +0.4 ± 7.2.
 
 **Strong players** (marks 5 and 6), seed 2085, 50 sessions with a leak and 100 for the others:
 
@@ -2271,7 +2272,10 @@ Someone who knows the repair would pick `folds` up to 20 big blinds.
 | `fourth` | +13.6 ± 9.5 | +11.8 ± 9.9 | +11.7 ± 9.9 | +0.1 ± 1.0 | -1.7 ± 1.8 |
 | v2, the bot's own | -2.5 ± 9.2 | -3.7 ± 9.1 | -3.6 ± 9.1 | -0.1 ± 0.6 | -1.1 ± 1.3 |
 
-Against none of them does the range of new less before lie wholly below zero.
+Against none of them does the range of new less before lie wholly below zero (mark 6). By adapting the bot wins 651.1 ± 30.7 from `leaky-calls`, 652.4 ± 30.1
+before, and 12.9 ± 2.7 from the six on average, 13.2 ± 2.8 before (mark 5).
+
+Adapting to `leaky-passive` still costs 7.2 ± 5.1 on these hands. This change does not cause that (-0.3 ± 1.7).
 
 **With solving** (mark 7), by the thread that works on solving, new less before from the flop on:
 
@@ -2308,7 +2312,7 @@ Written before the run. The settings do not change after this point.
 - **Weak players:** the 18, now 80 sessions of 300 deals each, seed 107, new and before.
 - **Strong players:** `big`, `fourth` and `leaky-passive`, 100 sessions of 300 deals each, and `leaky-calls` and the six of run H, 50 each, seed 2087, new, before
   and not adapting.
-- **With solving against habits from the flop on:** the first 25 to 100 hands of the nine practice kinds, 24 spots each, seed 4944, new and before. And
+- **With solving against habits from the flop on:** the first 25 to 100 hands of the nine practice kinds, 48 spots each, seed 4944, new and before. And
   `leaky-passive` (48 spots, seed 4945), `big` (48, 4946) and the usual casual player (64, 4947), new and before.
 
 Marks:
@@ -2320,4 +2324,10 @@ Marks:
 4. **Main mark:** averaged over the 18 weak players, the range of new less before is above -3 over 300 hands and above -6 over the first 100.
 5. From `leaky-calls`, and averaged over the six, the bot wins at least 90% of what it won by adapting before.
 6. Against `big`, `fourth` and `leaky-passive` the range of new less before does not lie wholly below zero.
-7. With solving, the range of new less before lies wholly below zero in none of the four tests, neither for the bot that solves against habits nor for the play page's bot.
+7. With solving, the range of new less before lies wholly below zero in none of the four tests, neither for the bot that solves against habits nor for the play page's
+   bot. In the first 25 to 100 hands the mean is also above -5 for the bot that solves against habits. If its range still reaches below -10, the result is "not
+   shown", not "met".
+
+The second and third sentence of mark 7 and 48 instead of 24 spots were added at the reviewer's wish at 23:37 UTC, before any hand of run R was played. Reported as
+well, with no mark: `maniac` alone, because it paid most of the price in run Q, and the habits' winnings of run Q and run R side by side. A higher starting chance can
+only raise what a false habit wins, and most for `station` and `nit`.
