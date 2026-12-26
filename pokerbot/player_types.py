@@ -149,6 +149,7 @@ class PlayerTypes:
         leaks = np.exp(rng.normal(0, 0.8, (len(SPOTS), LEAKS, 2)))
         leaks[:, :LEAKS // 2] = 1
         self._leaks = dict(zip(SPOTS, np.tile(leaks, (1, len(self._near), 1))))
+        self.leak_free = {spot: (rows == 1).all(axis=1) for spot, rows in self._leaks.items()}
         self._tables, self._bets = {}, {}
 
     def __deepcopy__(self, memo):
