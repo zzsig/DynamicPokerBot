@@ -26,7 +26,7 @@ import numpy as np
 
 from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
 from pokerbot.cards import COMBOS
-from pokerbot.player_types import (SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types,
+from pokerbot.player_types import (BLIND, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types,
                                    size_bin, spot_of, steps_of)
 from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price
 from pokerbot.table import STACK, Action, BoardDealt
@@ -285,6 +285,10 @@ class LeakModel(Beliefs):
     hands. Someone who raises too seldom still holds strong hands after a check or a call, so later they fold
     less than usual without calling too much. So each leak is weighed by how likely it makes every action
     with the hands that the player could hold then.
+
+    The button's first action before the flop is taken as a matter of style. Strong players differ there the
+    most, and nobody can answer a mistake before it is made. So how often they fold or raise then only says
+    which hands they go on with, and nothing about leaks elsewhere.
     """
 
     # For folds and for raises, as in `leaking`. The one in the middle is no leak.
@@ -326,14 +330,16 @@ class LeakModel(Beliefs):
     def by_step(self, state: PublicState, seat: int, leaks: bool = True) -> np.ndarray:
         """The three chances for each step of strength, with their leaks or as if they had none.
 
-        Without leaks they play like the known strong strategies, each weighed by how well it explains them.
+        Without leaks they play like the known strong strategies, each weighed by how well it explains them,
+        and only their first action of a hand keeps its own style.
         """
         key = (*kind_of(state, seat), state.can_raise(seat), leaks)
         if key not in self._cache:
             spot, change, strong = self._here(state, seat)
             shares = self._shares()[spot]
-            self._cache[key] = (np.einsum("kg,gab,bkx->xa", shares, change, strong, optimize=True) if leaks
-                                else np.einsum("k,akx->xa", shares.sum(axis=1), strong))
+            self._cache[key] = (np.einsum("kg,gab,bkx->xa", shares, change, strong, optimize=True)
+                                if leaks or spot == BLIND else
+                                np.einsum("k,akx->xa", shares.sum(axis=1), strong))
         return self._cache[key]
 
     def chances(self, state, seat, weights, table):
@@ -363,10 +369,12 @@ class LeakModel(Beliefs):
         """The chance of each strong strategy (row) and leak in each spot."""
         if "shares" not in self._cache:
             fits = {spot: np.exp(logs - logs.max()) for spot, logs in self._logs.items()}
-            # How well each leak explains a spot if it is the one that shows in most spots.
-            local = {spot: self._local @ fit.sum(axis=0) for spot, fit in fits.items()}
+            # How well each leak explains a spot if it is the one that shows in most spots. The first action of a
+            # hand has nothing to do with that.
+            local = {spot: self._local @ fit.sum(axis=0) for spot, fit in fits.items() if spot != BLIND}
             common = _softmax(np.log(self._start) + sum(np.log(row) for row in local.values()))
-            shares = {spot: fits[spot] * (common / local[spot] @ self._local) for spot in fits}
+            shares = {spot: fits[spot] * (common / local[spot] @ self._local) for spot in local}
+            shares[BLIND] = fits[BLIND] * self._start
             self._cache["shares"] = {spot: rows / rows.sum() for spot, rows in shares.items()}
         return self._cache["shares"]
 

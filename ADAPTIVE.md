@@ -1899,3 +1899,70 @@ all hands, and every leaky player above has a leak of just that form. People don
 9. With solving, the range of the gain over before lies wholly below zero against none of the three.
 
 The test of the full bot (pull request 34) plays its final players with the read of pull request 35. Its results say nothing about this change.
+
+## Results of run O: a mark missed
+
+Commit e42597f against pull request 35, on 26 December 2026. Mark 3 was missed early, against `big`. The version could not be merged any
+more, so the run was stopped there, against the plan, to save three hours. The parts that were played, in bb/100 with 95% ranges:
+
+| Opponent | Sessions | Baseline | New less baseline | Before less baseline | New less before |
+| --- | --- | --- | --- | --- | --- |
+| `leaky-passive`, the bot's own strategy | 200 | +15.7 ± 4.7 | -2.9 ± 4.2 | -34.8 ± 5.7 | +31.9 ± 4.6 |
+| `leaky-passive`, `big` | 100 | +15.8 ± 6.3 | -4.8 ± 6.0 | -26.6 ± 7.6 | +21.8 ± 7.6 |
+| `leaky-passive`, v1 | 100 | +16.7 ± 7.2 | -3.6 ± 5.1 | -23.5 ± 7.3 | +19.9 ± 6.9 |
+| average of the last two | 100 | +16.2 ± 5.6 | -4.2 ± 4.6 | -25.0 ± 5.9 | +20.8 ± 5.7 |
+| `big` | 150 | +6.1 ± 6.2 | -5.7 ± 2.9 | -2.1 ± 1.7 | -3.6 ± 2.5 |
+
+Marks 1 and 2 were met: the loss against the player who seldom raises is gone, also with strategies that were not used for the fix. What is
+left of it falls in the first quarter of a session (-17.8 ± 8.9), before the bot knows the player. But against `big` the range over
+the baseline starts at -8.6, and the bot does worse than before.
+
+**The cause.** Strong strategies differ most in the very first action of a hand, on the button. `big` calls there more often than the four
+strong tables do, and `100bb-v1` folds and raises more often. On recorded hands of the two (6 sessions of 300 each) that one spot spoke for a
+leak with 24 and 17 nats, and no other spot with more than 5. The model took it for a mistake, and since the spots are tied, expected the
+same mistake everywhere else. The quick measurement before the run did not show this. It valued single choices, and the loss is in
+winnings.
+
+**The repair.** The first action of a hand is a matter of style. It says which hands the player goes on with, for the read with leaks and
+for the strong play that it is compared with. It says nothing about leaks in other spots, and it is no reason to trust the model.
+Nothing is given up by that, because nobody can answer a mistake before it is made.
+
+On the same recorded hands (24 sessions of 300 for each strong strategy, 16 for each leak), how much the bot goes by the leak or
+strength model in each quarter of a session:
+
+| Opponent | Before the repair | After |
+| --- | --- | --- |
+| `big` | 0.06, 0.38, 0.71, 0.82 | 0.01, 0.00, 0.00, 0.00 |
+| `100bb-v1` | 0.06, 0.48, 0.91, 0.97 | 0.02, 0.00, 0.03, 0.09 |
+| `small`, f30, v1, v2, published | at most 0.04 | at most 0.05 |
+| `leaky-passive` | 0.64, 0.98, 0.93, 0.99 | 0.53, 0.96, 0.93, 0.99 |
+| `leaky-calls` | 0.59, 1.00, 1.00, 1.00 | 0.54, 1.00, 1.00, 1.00 |
+| `leaky-aggressive` | 0.19, 0.89, 0.95, 0.97 | 0.18, 0.83, 0.94, 0.96 |
+| `leaky-folds` | 0.05, 0.26, 0.81, 0.92 | 0.03, 0.19, 0.45, 0.69 |
+
+On the hands of run O the repaired bot's adapting costs 2.3 ± 1.6 against `big`. Against `leaky-passive` (the first 100 sessions) it wins
+33.8 ± 6.7 more than before and 0.9 ± 3.7 less than without the repair. Against the 18 weak players the choices are worth 39.9, and 40.2 without
+the repair.
+
+**A habit that is only shown in small pots.** The test of the full bot met someone who plays a false habit in pots of up to 10 big blinds, and
+near-GTO in bigger ones. After 300 such hands a perfect player wins this much more on the river, in bb/100 (its script `gain.py`, 32
+spots, seed 6122):
+
+| False habit | Play page's bot, before | Repaired | Full bot, before | Repaired |
+| --- | --- | --- | --- | --- |
+| Never raises after the flop | 112.7 ± 31.0 | 71.4 ± 25.1 | 127.3 ± 35.1 | 89.6 ± 20.2 |
+| Plays like a `nit` | 98.3 ± 24.8 | 56.2 ± 31.7 | 113.4 ± 38.7 | 122.1 ± 35.5 |
+| Plays like a `station` | 36.4 ± 15.8 | 37.1 ± 17.2 | 45.1 ± 21.5 | 55.4 ± 21.1 |
+
+The new model makes this no worse for the bot on the play page, but the hole stays: the bot takes a habit from small pots to hold in big ones too. That
+is not part of this change.
+
+## Plan for run P: the repaired version
+
+Written before the run. The settings do not change after this point.
+
+"New" is this branch at the commit that adds this plan, and "before" is pull request 35 at e1a8ab2. The opponents, numbers of sessions and
+marks 1 to 9 are those of run O with its additions, all on new hands: seed 2083 for the strong players, those who seldom raise, the
+leaky ones and those who change style; seed 2084 for the four leaks that depend on the hand, `leaky-aggressive` and `leaky-folds`; seed 103 for the 18
+weak players; and seed 104 for `maniac` once more, also on main. The seven strong strategies play first. This time everything is played to the end, also if a mark is
+missed, because the results against weak players are missing in run O.
