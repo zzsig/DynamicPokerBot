@@ -325,7 +325,7 @@ casual player. Against `third` it costs 0.9 ± 1.0 and against `fourth` 3.5 ± 2
 fix, it costs 4.1 ± 2.0 and 19.0 ± 5.6 on the same deals. So the fix also holds for strong players it was not
 made with.
 
-The next version of the read (f4a0c0e) played the same deals after this test: 0.8 ± 1.0 and 3.3 ± 2.3. In the
+The next version of the read (f4a0c0e) played the same deals after this test: 0.8 ± 1.0 and 3.2 ± 2.3. In the
 384 spots below its trust is above 0.05 in 54, against 49 with the read tested here. It is made for strong
 players who raise too little, and changes nothing clear against these two.
 
@@ -333,7 +333,8 @@ players who raise too little, and changes nothing clear against these two.
   -0.3 ± 0.5 (strong) more than the sum of each alone.
 - **The bigger bets are a large part of the price against strong players,** and also of the gain against weak
   ones. In the same 160 spots the full bot loses 7.1 ± 3.0 to solving without habits, and without its bigger
-  bets 3.0 ± 2.6 (bigbets.py).
+  bets 3.0 ± 2.6 (bigbets.py). These 160 spots went worse for the full bot than all 384, where it loses 4.3, so
+  the 4.1 for the bigger bets is probably too large as well.
 - **What slows the bot down for nothing** against weak players, by the rule of the plan, is solving the flop
   *without* using habits. It does help against strong ones. Habits on the turn and river alone are not clear
   either. The gain comes with habits on the flop.
