@@ -64,6 +64,10 @@ class PublicState:
         new._raiser = seat
         return new
 
+    def pot(self, seat: int) -> int:
+        """The chips in the middle once `seat` has called any bet."""
+        return sum(self.paid) + self.to_call(seat)
+
     def to_call(self, seat: int) -> int:
         return min(max(self.bets) - self.bets[seat], self.stack - self.paid[seat])
 

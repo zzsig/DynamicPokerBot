@@ -5,14 +5,15 @@ from random import Random
 import numpy as np
 import pytest
 
+from pokerbot import opponent_model
 from pokerbot.adaptive import AdaptSettings
 from pokerbot.boards import HOLDS, board_table, combo_index
 from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
 from pokerbot.opponent_model import (
-    EVERY_POT, LOOSENESS, POTS, Beliefs, LeakModel, LearningSettings, OpponentModel, Prior, StrengthModel, TypeModel,
-    _scores, follow, habit_chances, leaking, legal_mask, normalize, shown_chance, style_likelihood,
-    style_means)
+    EVERY_POT, LOOSENESS, POTS, Beliefs, LeakModel, LearningSettings, OpponentModel, Prior,
+    StrengthModel, TypeModel, _scores, follow, habit_chances, leaking, legal_mask, normalize,
+    shown_chance, style_likelihood, style_means)
 from pokerbot.opponents import OPPONENTS, StyleBot
 from pokerbot.player_types import (
     BLIND, LEAKS, NEAR_BASELINE, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types, spot_of)
@@ -785,23 +786,26 @@ def test_the_trust_in_big_pots_follows_bayes(monkeypatch):
     model = OpponentModel(make_prior())
     monkeypatch.setattr(OpponentModel, "best", "leaks")
     monkeypatch.setattr(OpponentModel, "trust", 0.5)
-    each = (1 - EVERY_POT) / 4  # of the four sizes
-    before = [model.trust_in_pot(pot) for pot in (100, 700, 1500, 3000, 9000)]
-    assert before == pytest.approx([0.5 * (EVERY_POT + rest * each) for rest in (4, 3, 2, 1, 0)])
-    # Pots of 10 to 20 big blinds were 6 times likelier with strong play, and larger ones not seen.
-    model.by_pot["leaks"][:] = 3.0, 1.0, -math.log(6), 0, 0
-    likely = np.array([each / math.exp(1), each, each / 6, each / 6, EVERY_POT / 6])
+    monkeypatch.setattr(opponent_model, "POTS", (1000, 2000))
+    each = (1 - EVERY_POT) / 2
+    model.by_pot["leaks"] = np.zeros(3)  # up to 1000, up to 2000 and more
+    before = [model.trust_in_pot(pot) for pot in (100, 1500, 9000)]
+    assert before == pytest.approx([0.5, 0.5 * (each + EVERY_POT), 0.5 * EVERY_POT])
+    # What they did in pots of 1000 to 2000 was 6 times likelier with strong play, and what they did in smaller
+    # ones likelier with the habit, which says nothing about where it ends.
+    model.by_pot["leaks"][:] = 3.0, -math.log(6), 0
+    likely = np.array([each, each / 6, EVERY_POT / 6])
     likely /= likely.sum()
-    assert model.trust_in_pot(1500) == pytest.approx(0.5 * likely[2:].sum())
-    assert model.trust_in_pot(9000) == pytest.approx(0.5 * likely[4])
+    assert model.trust_in_pot(1500) == pytest.approx(0.5 * likely[1:].sum())
+    assert model.trust_in_pot(9000) == pytest.approx(0.5 * likely[2])
     # A pot of exactly one of the sizes still counts as that size.
-    assert model.trust_in_pot(1000) == pytest.approx(0.5 * likely[1:].sum())
-    assert model.trust_in_pot(1001) == model.trust_in_pot(2000) < model.trust_in_pot(1000)
+    assert model.trust_in_pot(1000) == pytest.approx(0.5)
+    assert model.trust_in_pot(1001) == model.trust_in_pot(2000) < 0.5
 
 
-def test_each_decision_counts_for_the_pot_that_a_call_would_make():
+def test_each_action_counts_for_the_pot_with_the_bet_to_call():
     model = OpponentModel(make_prior())
-    # The other player bets 600 into 600 on the river and is called, so the pot is 1800 then.
+    # The other player checks three times with 600 in the middle, and calls a bet of 600 on the river.
     hand = Hand("5d 4d Kh Qh 2c 7d 9h Js 3c".split(), 0)
     for action in (Action("raise", 300), CALL, CHECK, CHECK, CHECK, CHECK, CHECK, Action("raise", 600), CALL):
         hand.act(action)
@@ -811,12 +815,14 @@ def test_each_decision_counts_for_the_pot_that_a_call_would_make():
     for name in model.models:
         fresh = OpponentModel(make_prior())
         decisions = _scores(fresh.models[name], record)[1]
-        assert [sum(state.paid) + state.to_call(1) for state, *_ in decisions] == [600, 600, 600, 600, 1800]
+        assert [state.pot(1) for state, *_ in decisions] == [600, 600, 600, 600, 1800]
         gains = [math.log(chance / (weights @ fresh.strong_play.chances(
-            state, 1, weights, board_table(state.board))[:, action])) for state, weights, action, chance in decisions]
-        assert model.by_pot[name][1] == pytest.approx(sum(gain * keep ** (4 - n) for n, gain in enumerate(gains[:4])))
-        assert model.by_pot[name][2] == pytest.approx(gains[4])
-        assert model.by_pot[name][[0, 3, 4]] == pytest.approx(0)
+            state, 1, weights, board_table(state.board))[:, action]))
+            for state, weights, action, chance in decisions]
+        found = dict.fromkeys(range(len(POTS) + 1), 0.0)
+        found[POTS.index(700)] = sum(gain * keep ** (4 - n) for n, gain in enumerate(gains[:4]))
+        found[POTS.index(2000)] = gains[4]
+        assert model.by_pot[name] == pytest.approx(list(found.values())), name
 
 
 def test_strong_play_itself_says_nothing_about_pots():

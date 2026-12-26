@@ -36,9 +36,9 @@ GROUPS = ("free", "facing a bet")
 LOOSENESS = (0.1, 0.35, 0.65, 0.95)
 SMALLEST_RATE = 0.005
 PLENTY = 1e6  # so many decisions that `evidence` holds nothing back
-# Whether a habit holds in every pot, or only up to one of these sizes (chips, once the bet to call is called).
-POTS = (500, 1000, 2000, 4000)
-EVERY_POT = 0.8  # the starting chance that it holds in every pot. The sizes share the rest equally.
+# A habit holds in every pot, or only in pots of up to one of these sizes (in chips, with the bet to call).
+POTS = (500, 700, 1000, 1400, 2000, 2800, 4000, 5600)
+EVERY_POT = 0.5  # the starting chance that it holds in every pot. The sizes share the rest equally.
 BINS = 20  # hand strengths, from 0 to 1, are rounded to this many steps by `StrengthModel`
 
 
@@ -696,7 +696,7 @@ class OpponentModel(Beliefs):
         self.strong_play = StrongPlay(self.models["leaks"])
         # How much better than strong play without a leak, over a longer time.
         self.over_strong = {"leaks": 0.0, "strength": 0.0}
-        # The same for every model by size of the pot, with the hands that the model itself expects.
+        # The same for every model by the size of the pot. See `_compare_pots`.
         self.by_pot = {name: np.zeros(len(POTS) + 1) for name in self.models}
         self.hands = 0
         self.resets = 0  # how often a wrong read was dropped
@@ -729,10 +729,11 @@ class OpponentModel(Beliefs):
         return self._trust_in(self.best)
 
     def trust_in_pot(self, pot: int) -> float:
-        """As `trust`, for a decision in a pot of this many chips once any bet to call is called.
+        """As `trust`, for a decision in a pot of this many chips, counting the bet to call.
 
-        Someone may show a habit in small pots only, by chance or to mislead. So the habit is weighed against
-        strong play in pots of each size: it holds up to some size, which is learned, or in every pot.
+        Someone may show a habit only while it is cheap, for example to mislead. So the habit has to predict
+        better than strong play in large pots too. It is taken to hold up to some size, which is learned, or
+        in every pot. So the trust never grows with the pot.
         """
         logs = np.cumsum(self.by_pot[self.best])
         logs[:-1] += math.log((1 - EVERY_POT) / len(POTS))
@@ -769,23 +770,31 @@ class OpponentModel(Beliefs):
         """Take in one finished hand."""
         self.hands += 1
         usual, strong = (_scores(beliefs, record)[0] for beliefs in (self.prior, self.strong_play))
+        decisions = {}
         for name, model in self.models.items():
             model.fade(math.exp(-1 / self.settings.memory_hands))
-            # Judge the prediction first, and only then learn from the hand.
-            scores, decisions = _scores(model, record)
+            # Judge all predictions first, and only then learn from the hand.
+            scores, decisions[name] = _scores(model, record)
             if name in self.over_strong:
                 self.over_strong[name] = _add_up(self.over_strong[name], scores - strong,
                                                  self.settings.strong_memory)
-            self._compare_pots(name, 1 - record.seat, decisions)
+            self._compare_pots(name, 1 - record.seat, decisions[name])
             self._judge(name, scores - usual)
-            model.learn(record, decisions)
+        for name, model in self.models.items():
+            model.learn(record, decisions[name])
 
     def _compare_pots(self, name: str, seat: int, decisions) -> None:
+        """Take in how much better than strong play the model foresaw each of the opponent's actions.
+
+        Both go by the hands that the model expected before it, so only this one action counts. Someone with a
+        habit in small pots holds other hands in large ones, which the model is right about.
+        """
         known = self.by_pot[name]
         for state, weights, action, chance in decisions:
-            strong = weights @ self.strong_play.chances(state, seat, weights, board_table(state.board))[:, action]
+            strong = weights @ self.strong_play.chances(state, seat, weights,
+                                                        board_table(state.board))[:, action]
             known *= math.exp(-1 / self.settings.strong_memory)
-            known[np.searchsorted(POTS, sum(state.paid) + state.to_call(seat))] += math.log(chance / strong)
+            known[np.searchsorted(POTS, state.pot(seat))] += math.log(chance / strong)
 
     def _judge(self, name: str, gains: np.ndarray) -> None:
         self.gains[name] = _add_up(self.gains[name], gains, self.settings.trust_memory)
