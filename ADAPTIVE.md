@@ -1954,8 +1954,8 @@ spots, seed 6122):
 | Plays like a `nit` | 98.3 ± 24.8 | 56.2 ± 31.7 | 113.4 ± 38.7 | 122.1 ± 35.5 |
 | Plays like a `station` | 36.4 ± 15.8 | 37.1 ± 17.2 | 45.1 ± 21.5 | 55.4 ± 21.1 |
 
-The new model makes this no worse for the bot on the play page, but the hole stays: the bot takes a habit from small pots to hold in big ones too. That
-is not part of this change.
+For these three the new model makes it no worse on the play page, but the hole stays: the bot takes a habit from small pots to hold in big ones too.
+Three other false habits, played later, do gain from the new model. See "Someone who fakes a leak in small pots" at the end.
 
 ## Plan for run P: the repaired version
 
@@ -2121,3 +2121,27 @@ is not wholly below zero. Main (f4687f4) was played afterwards, on the same deal
 So the bot takes some strong players for weak ones at the start, before it has seen enough. Being more careful there would probably
 also win less from weak players, which is not measured. That is a separate change with its own test, and these two strategies are
 practice from now on.
+
+## Someone who fakes a leak in small pots
+
+The thread that tests the full bot found this on 26 December 2026, after the runs above, and it is confirmed here. The false habits are shown in pots of up to 10
+big blinds only, with near-GTO play in bigger ones: folding 70% of the hands they should check or call, betting or raising half of them, or
+calling with 70% of those they should fold. After 300 such hands a perfect player, who knows the bot exactly, wins this much more on the
+river, in bb/100 (32 spots, seed 6122, the same for both versions, without pull request 36):
+
+| False habit | Play page's bot, pull request 35 | This version | Difference | Full bot, pull request 35 | This version | Difference |
+| --- | --- | --- | --- | --- | --- | --- |
+| Folds too much | 31.3 ± 20.7 | 48.2 ± 20.3 | +16.9 ± 19.3 | 26.7 ± 28.0 | 129.0 ± 41.6 | +102.3 ± 45.9 |
+| Bets too much | 23.2 ± 16.3 | 50.4 ± 18.3 | +27.2 ± 25.9 | 10.6 ± 7.5 | 176.1 ± 52.7 | +165.6 ± 53.2 |
+| Calls too much | 0.7 ± 1.3 | 20.0 ± 9.2 | +19.3 ± 9.4 | 1.8 ± 2.2 | 58.9 ± 27.2 | +57.1 ± 27.5 |
+| Never raises after the flop | 112.7 ± 31.0 | 71.4 ± 25.1 | -41.2 ± 22.0 | 127.3 ± 35.1 | 89.6 ± 20.2 | -37.7 ± 35.7 |
+| Plays like a `nit` | 98.3 ± 24.8 | 56.2 ± 31.7 | -42.1 ± 29.6 | 113.4 ± 38.7 | 122.1 ± 35.5 | +8.8 ± 34.2 |
+| Plays like a `station` | 36.4 ± 15.8 | 37.1 ± 17.2 | +0.7 ± 14.6 | 45.1 ± 21.5 | 55.4 ± 21.1 | +10.3 ± 19.0 |
+
+- **This version is easier to mislead with a faked leak,** clearly so for the full bot, which solves against habits and is off by default. For the play page's bot two
+  of the six habits pay clearly more, two clearly less, and all pay less than 75.
+- It is the other side of what this version is for. It recognizes a strong player with a leak sooner, so it wins more from a real one, and it
+  believes a faked one as well. After 300 hands its trust is 0.93 and 0.98 for the first two (six sessions each), against 0.14 and 0.45 before.
+- What it costs to show such a habit is not part of these numbers.
+
+**Before the full bot goes on the play page this needs a repair:** a check whether the habit also shows in bigger pots.
