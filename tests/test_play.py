@@ -10,6 +10,7 @@ import pytest
 
 from pokerbot import cli, download, play
 from pokerbot.cards import DECK
+from pokerbot.opponent_model import OpponentModel
 from pokerbot.play import BOT, YOU, Choice, Game, Refused
 from pokerbot.player_types import NEAR_BASELINE
 from pokerbot.public import PublicState
@@ -556,6 +557,13 @@ def test_the_verdict_judges_the_adjusted_result(game):
     assert game.state()["verdict"] == "losing"
 
 
+def test_the_page_has_words_for_every_model():
+    page = play.PAGE.read_text(encoding="utf-8")
+    words = page[page.index("({types: "):page.index("})[model]")]
+    for name in OpponentModel(make_prior()).models:
+        assert f"{name}: " in words
+
+
 def test_the_page_has_words_for_every_verdict():
     page = play.PAGE.read_text()
     for name in ("close", "ahead", "behind", "winning", "losing"):
@@ -609,8 +617,8 @@ def test_the_bot_remembers_you_after_a_restart(game):
         assert after["read"][part] == before["read"][part]
     for part in ("results", "adjusted", "recent", "habits", "rate", "adjusted_rate"):
         assert after[part] == before[part]
-    for name, model in game.bot.model.models["habits"].counts.items():
-        assert np.array_equal(model, again.bot.model.models["habits"].counts[name])
+    for spot, logs in game.bot.model.models["leaks"]._logs.items():
+        assert np.array_equal(logs, again.bot.model.models["leaks"]._logs[spot])
 
 
 def test_a_line_cut_off_by_a_crash_is_dropped(game, file):

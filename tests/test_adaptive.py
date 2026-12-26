@@ -265,6 +265,21 @@ def test_values_are_compared_with_the_baselines_own_habits(stub_strategy, monkey
     assert asked == [bot.model, bot.model.prior]
 
 
+def test_a_strong_player_without_a_leak_is_no_reason_to_move(stub_strategy, monkeypatch):
+    """How strong players differ from the baseline must not look like a leak, however sure the bot is."""
+    model = OpponentModel(make_prior())
+    for logs in model.models["leaks"]._logs.values():
+        logs[:, logs.shape[1] // 2] = 1000.0  # the leaks are in order, with none in the middle
+    monkeypatch.setattr(OpponentModel, "best", "leaks")
+    monkeypatch.setattr(OpponentModel, "trust", 1.0)
+    bot, view = AdaptiveBot(stub_strategy, model, learning=False), river_view("7s 2h")
+    base = stub_strategy.decide(view)
+    assert bot.adjust(view, base).probabilities == pytest.approx(base.probabilities)
+    # Compared with the baseline's own habits, the same player would seem to have a leak.
+    monkeypatch.setattr(OpponentModel, "usual", model.prior)
+    assert bot.adjust(view, base).probabilities != pytest.approx(base.probabilities)
+
+
 def test_folding_counts_the_evidence_of_the_other_actions(stub_strategy, monkeypatch):
     given = []
     real = adaptive.shift
@@ -317,10 +332,10 @@ def test_plays_legally_and_within_the_cap(stub_strategy, name):
 
 def test_a_fixed_model_does_not_learn(stub_strategy):
     model = trained(stub_strategy, Fixed(0.9, 0.0), 40).model
-    before = copy.deepcopy(model.models["habits"].counts)
+    before = copy.deepcopy(model.models["leaks"]._logs)
     bot = AdaptiveBot(stub_strategy, model, learning=False)
     play_against(bot, OPPONENTS["maniac"](), 20)
-    after = model.models["habits"].counts
+    after = model.models["leaks"]._logs
     assert model.hands == 40 and all((before[k] == after[k]).all() for k in before)
 
 
@@ -334,9 +349,9 @@ def test_short_stacks_are_played_and_remembered_as_the_baseline_would(stub_strat
     record = HandRecord(0, 0, hand.holes[0], tuple(hand.history), None, stack)
     bot.hand_over(record)
     assert bot.model.hands == int(uses)
-    bot.model.gains["habits"] = bot.model.over_strong["habits"] = 100.0  # full trust
+    bot.model.gains["leaks"] = bot.model.over_strong["leaks"] = 100.0  # full trust
     for _ in range(200):
-        bot.model.models["habits"].learn(record, [(PublicState(1), None, 0, 1.0)])
+        bot.model.models["leaks"].learn(record, [(PublicState(1), None, 0, 1.0)])
     view = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 0, stack).view()
     asked = []
     bot.model.read = lambda *args: asked.append(1) or bot.model.prior.read(*args)

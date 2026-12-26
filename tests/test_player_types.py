@@ -308,6 +308,14 @@ def test_each_strong_strategy_has_its_own_rules(types):
     assert min(unlike) > 0.05
 
 
+@pytest.mark.parametrize("can_raise", [True, False])
+def test_the_strong_rules_are_those_of_players_near_the_baseline_without_a_leak(types, can_raise):
+    for kind in ("pre raised", "flop bet by leader", "river free nobody second"):
+        strong = types.strong_rules(kind, 0.5, can_raise)
+        assert strong.shape == (3, types.strategies, STEPS)
+        assert strong == pytest.approx(types.near_rules(kind, 0.5, can_raise)[:, ::LEAKS])
+
+
 def test_types_are_shared_and_always_the_same():
     prior = make_prior()
     types = player_types(prior)

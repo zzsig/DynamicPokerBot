@@ -28,6 +28,9 @@ class AdaptSettings:
     # Solving against the opponent's habits (`exploit`) still wins from them with shorter stacks, down
     # to this one. It uses what was learned with longer ones.
     smallest_solved: int = 10 * BIG_BLIND
+    # Solving uses habits only with more trust than this. With less it would hardly change the plan, but
+    # it splits its work over two steps, so it would play worse than plain solving and take longer.
+    smallest_trust: float = 0.05
     # The next two are bold: they win more from weak players than 0.8 and 20 did, but someone who knows
     # exactly how the bot plays wins more from them too (run F in ADAPTIVE.md).
     cap: float = 0.95  # the most probability that may ever move away from the baseline
@@ -159,7 +162,7 @@ class AdaptiveBot:
                 or view.stack < self.settings.smallest_stack):
             return base
         learned = action_values(view, base.actions, model, self.settings)
-        usual = action_values(view, base.actions, model.prior, self.settings)
+        usual = action_values(view, base.actions, model.usual, self.settings)
         evidence = np.array([
             np.mean([model.evidence(name) for name in names]) if names else 0.0
             for names in learned.situations])

@@ -10,11 +10,12 @@ from pokerbot.boards import HOLDS, board_table, combo_index
 from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
 from pokerbot.opponent_model import (
-    LOOSENESS, HabitModel, LearningSettings, OpponentModel, Prior, StrengthModel, TypeModel,
-    _scores, follow, habit_chances, legal_mask, normalize, shown_chance, style_likelihood, style_means)
+    LOOSENESS, Beliefs, LeakModel, LearningSettings, OpponentModel, Prior, StrengthModel, TypeModel,
+    _scores, follow, habit_chances, leaking, legal_mask, normalize, shown_chance, style_likelihood,
+    style_means)
 from pokerbot.opponents import OPPONENTS, StyleBot
 from pokerbot.player_types import (
-    LEAKS, NEAR_BASELINE, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types, spot_of)
+    BLIND, LEAKS, NEAR_BASELINE, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types, spot_of)
 from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
 from pokerbot.table import (
@@ -131,47 +132,148 @@ def test_a_raise_makes_strong_hands_more_likely():
     assert weights[combo_index(("Kd", "Kc"))] > 5 * weights[combo_index(("4d", "2c"))]
 
 
-# Habits
+# Leaks
 
 
-def test_rates_start_at_the_prior():
-    prior = make_prior()
-    for name in [*SITUATIONS, "turn bet large"]:
-        assert HabitModel(prior).rates(name) == pytest.approx(prior.rates(name), abs=1e-9)
+RIVER = ("2c", "7d", "9h", "Js", "3c")
 
 
-def test_rates_find_the_true_rates():
-    model = OpponentModel(make_prior(), LearningSettings(memory_hands=1e9))
-    for record in hands_against(Fixed(0.65, 0.05), 700):
-        model.learn(record)
-    habits = model.models["habits"]
-    assert habits.rates("preflop blind") == pytest.approx([0.65, 0.30, 0.05], abs=0.07)
-    assert habits.rates("preflop bet large") == pytest.approx([0.65, 0.30, 0.05], abs=0.08)
-    assert model.trust == 1
+def river(bet=0):
+    """Seat 1 acts on the river, after a bet of seat 0 or with a free check."""
+    state = PublicState(0)
+    state.street, state.board = "river", RIVER
+    state.bets, state.paid = [0, 0], [600, 600]
+    return state.after_raise(0, bet) if bet else state
 
 
-def test_a_habit_carries_over_to_similar_situations():
-    model = HabitModel(make_prior())
-    record = HandRecord(0, 1, ("As", "Ah"), (), None)
-    state = PublicState(1)
-    for _ in range(100):
-        model.learn(record, [(state, EVEN, 0, 0.4)])
-    assert model.rates("river bet small")[0] > 0.6
-    assert 0 < model.evidence("river bet small") < model.evidence("preflop blind") == 100
-    assert model.rates("flop free after calling") == pytest.approx(
-        make_prior().rates("flop free after calling"))
+def raised():
+    """Seat 1 answers a raise before the flop."""
+    return PublicState(0).after_raise(0, 300)
 
 
-def test_shown_cards_reveal_whether_raises_need_good_cards():
-    def learned(opponent):
-        model = OpponentModel(make_prior(up=0.4))
-        for record in hands_against(opponent, 100, me=StyleBot(-1, 2, 0, 0)):
-            model.learn(record)
-        return model.models["habits"].bluff
+def leaks_of(opponent, hands, seed=1):
+    model = LeakModel(make_prior())
+    for record in hands_against(opponent, hands, seed):
+        model.learn(record, follow(model, record.history, record.button, 0, record.hole)[1])
+    return model
 
-    any_cards = learned(Fixed(0.0, 0.4))
-    good_cards = learned(StyleBot(call_above=-1, raise_above=0.7, bluff=0, size=0.5))
-    assert good_cards < 0.45 < 0.6 < any_cards
+
+def test_a_leak_turns_the_same_share_of_actions_into_others_with_every_hand():
+    before = np.array([0.5, 0.2, 0.3])
+    assert (leaking(1, 1) == np.eye(3)).all()
+    assert leaking(0.4, 1) @ before == pytest.approx([0.2, 0.5, 0.3])  # 60% of the folds become calls
+    assert leaking(1, 0.4) @ before == pytest.approx([0.5, 0.38, 0.12])
+    assert leaking(2, 1) @ before == pytest.approx([0.6, 0.1, 0.3])  # half of the calls become folds
+    assert leaking(1, 2) @ before == pytest.approx([0.5, 0.1, 0.4])
+    assert leaking(0.4, 2) @ before == pytest.approx([0.2, 0.25, 0.55])
+    for folds in LeakModel.FACTORS:
+        for raises in LeakModel.FACTORS:
+            assert leaking(folds, raises).sum(axis=0) == pytest.approx(1)
+            assert leaking(folds, raises).min() >= 0
+
+
+def test_the_leak_model_starts_close_to_strong_play():
+    model = LeakModel(make_prior())
+    for state in (raised(), river(), river(600)):
+        assert model.leak(state, 1).sum(axis=0) == pytest.approx(1)
+        assert model.leak(state, 1).diagonal().min() > 0.75
+        difference = model.by_step(state, 1) - model.by_step(state, 1, leaks=False)
+        assert 0 < np.abs(difference).max() < 0.15
+
+
+def test_leak_chances_are_valid_everywhere():
+    model = LeakModel(make_prior())
+    for record in hands_against(OPPONENTS["random"](), 40):
+        _, decisions = follow(model, record.history, record.button, 0, record.hole)
+        for state, weights, _, _ in decisions:
+            chances = model.chances(state, 1, weights, board_table(state.board))
+            assert chances.min() >= 0 and chances.sum(axis=1) == pytest.approx(1)
+            assert (chances[:, legal_mask(state.situation(1)) == 0] == 0).all()
+        model.learn(record, decisions)
+
+
+def test_a_hidden_hand_is_weighed_by_the_hands_that_were_likely_and_a_shown_one_is_known():
+    state, weights = river(600), np.random.default_rng(1).random(len(COMBOS))
+    weights *= board_table(RIVER).possible
+    weights /= weights.sum()
+    steps, shown = hand_steps(RIVER), ("Jc", "9c")
+    kind, size = kind_of(state, 1)
+    strong = player_types(make_prior()).strong_rules(kind, size)
+    for cards in (None, shown):
+        hands = weights if cards is None else np.eye(len(COMBOS))[combo_index(shown)]
+        for action in range(3):
+            model = LeakModel(make_prior())
+            model.learn(HandRecord(0, 0, ("As", "Ah"), (), cards), [(state, weights, action, 0.5)])
+            logs = model._logs[spot_of(kind)]
+            for strategy, number in ((0, 0), (1, 10), (3, 48)):
+                leak = leaking(LeakModel.FACTORS[number // 7], LeakModel.FACTORS[number % 7])
+                chance = hands @ (leak @ strong[:, strategy][:, steps])[action]
+                assert logs[strategy, number] == pytest.approx(math.log(chance))
+
+
+def test_what_a_spot_says_about_leaks_follows_bayes():
+    """Compare with going through every leak that could show in most spots, one by one."""
+    model, rng = LeakModel(make_prior()), np.random.default_rng(1)
+    for spot in SPOTS[:4]:
+        model._logs[spot] = rng.normal(0, 2, model._logs[spot].shape)
+    tied = [spot for spot in SPOTS if spot != BLIND]
+    expected = {spot: np.zeros(model._logs[spot].shape) for spot in tied}
+    expected[BLIND] = np.exp(model._logs[BLIND]) * model._start
+    for common, start in enumerate(model._start):
+        fits = {spot: np.exp(model._logs[spot]) * model._local[common] for spot in tied}
+        for spot in tied:
+            others = math.prod(fits[other].sum() for other in tied if other != spot)
+            expected[spot] += start * others * fits[spot]
+    for spot, chances in model._shares().items():
+        assert chances == pytest.approx(expected[spot] / expected[spot].sum())
+
+
+def test_the_starting_chances_add_up_and_favour_simple_leaks():
+    model = LeakModel(make_prior())
+    chance = dict(zip([(f, r) for f in range(-3, 4) for r in range(-3, 4)], model._start))
+    assert sum(chance.values()) == pytest.approx(1) and chance[0, 0] == model.LEAKY
+    assert model._local.sum(axis=1) == pytest.approx(1)
+    assert chance[1, 0] > chance[2, 0] > chance[3, 0] > chance[3, 3]
+    assert chance[2, 0] > chance[1, 1] and chance[2, 0] == pytest.approx(chance[-2, 0])
+
+
+def test_a_leak_carries_over_to_other_spots_until_they_show_something_else():
+    model, record = LeakModel(make_prior()), HandRecord(0, 1, ("As", "Ah"), (), None)
+    start, bet = model.leak(river(600), 1)[0, 1], river(600)
+    for _ in range(40):
+        model.learn(record, [(raised(), EVEN, 0, 0.4)])
+    assert model.leak(raised(), 1)[0, 1] > 0.6  # most of the calls became folds
+    carried = model.leak(bet, 1)[0, 1]
+    assert start + 0.2 < carried < model.leak(raised(), 1)[0, 1]
+    weights = board_table(RIVER).possible / board_table(RIVER).possible.sum()
+    for _ in range(40):
+        model.learn(record, [(bet, weights, 1, 0.4)])
+    assert model.leak(bet, 1)[0, 1] < 0.05 and model.leak(bet, 1)[0, 0] < 0.5
+    assert model.leak(raised(), 1)[0, 1] > 0.6
+
+
+def test_a_leak_in_one_spot_is_kept_apart_from_the_others():
+    """Few people make the same mistake everywhere, so what one spot shows can differ from all others."""
+    model, record = LeakModel(make_prior()), HandRecord(0, 1, ("As", "Ah"), (), None)
+    weights = board_table(RIVER).possible / board_table(RIVER).possible.sum()
+    for _ in range(40):
+        for action in (0, 1, 1):  # about as often as strong players fold
+            model.learn(record, [(river(600), weights, action, 0.4)])
+        model.learn(record, [(raised(), EVEN, 0, 0.4)])
+    assert model.leak(raised(), 1)[0, 1] > 0.6 and model.leak(river(600), 1)[0, 1] < 0.15
+
+
+def test_the_first_action_of_a_hand_is_style_and_no_leak():
+    model, record = LeakModel(make_prior()), HandRecord(0, 1, ("As", "Ah"), (), None)
+    start, first = LeakModel(make_prior()), PublicState(1)
+    for _ in range(40):
+        model.learn(record, [(first, EVEN, 0, 0.4)])
+    assert model.leak(first, 1)[0, 1] > 0.6
+    # It is part of the strong play that the read is compared with, and says nothing about other spots.
+    assert model.by_step(first, 1, leaks=False) == pytest.approx(model.by_step(first, 1))
+    for state in (raised(), river(), river(600)):
+        assert model.leak(state, 1) == pytest.approx(start.leak(state, 1))
+        assert model.by_step(state, 1, leaks=False) == pytest.approx(start.by_step(state, 1, leaks=False))
 
 
 def test_style_likelihood_prefers_the_right_style():
@@ -228,24 +330,39 @@ def test_old_evidence_fades():
     for opponent in (folding, calling):
         for record in hands_against(opponent, 120):
             model.learn(record)
-    assert model.models["habits"].rates("preflop blind")[0] < 0.25
+    # The first opponent folded nearly every hand, and this one none.
+    assert model.models["leaks"].leak(raised(), 1)[0, 0] < 0.4
+
+
+def test_fading_shows_at_once():
+    leaks = leaks_of(Fixed(0.9, 0.0), 40)
+    before = leaks.leak(PublicState(1), 1)[0, 1]
+    leaks.fade(0.0)
+    assert leaks.leak(PublicState(1), 1) == pytest.approx(LeakModel(make_prior()).leak(PublicState(1), 1))
+    assert before > leaks.leak(PublicState(1), 1)[0, 1] + 0.3
 
 
 def test_a_change_of_style_is_noticed():
-    model = OpponentModel(make_prior())
-    for record in hands_against(Fixed(0.9, 0.0), 150):
-        model.learn(record)
-    assert model.trust == 1
-    learned = sum(counts.sum() for counts in model.models["habits"].counts.values())
-    kept = []
+    def expected_folds():
+        return EVEN @ model.chances(PublicState(1), 1, EVEN, board_table(()))[:, 0]
+
+    model = learned(Fixed(0.9, 0.0), 150)
+    assert model.trust == 1 and model.resets == 0 and expected_folds() > 0.7
     for record in hands_against(Fixed(0.0, 0.6), 60, seed=2):
         model.learn(record)
-        kept.append(sum(counts.sum() for counts in model.models["habits"].counts.values()))
-    assert min(kept) < 0.3 * learned  # it threw away most of what it had learned
+    assert model.resets > 0  # it threw away most of what it had learned
     # Then it learns the new style.
-    for record in hands_against(Fixed(0.0, 0.6), 120, seed=3):
+    for record in hands_against(Fixed(0.0, 0.6), 60, seed=3):
         model.learn(record)
-    assert model.models["habits"].rates("preflop blind")[0] < 0.2 and model.trust == 1
+    assert expected_folds() < 0.2 and model.trust == 1
+
+
+def test_a_reset_makes_a_model_forget_most():
+    model = learned(Fixed(0.9, 0.0), 40)
+    before = np.abs(model.models["leaks"]._logs["blind"]).max()
+    model._judge("leaks", np.array([-1000.0]))
+    assert np.abs(model.models["leaks"]._logs["blind"]).max() == pytest.approx(0.1 * before)
+    assert model.gains["leaks"] == 0 and model.resets == 1
 
 
 def test_the_model_uses_only_what_a_player_can_see():
@@ -277,7 +394,7 @@ def test_shown_cards_are_kept_at_a_showdown():
     assert all(math.isfinite(gain) for gain in model.gains.values())
 
 
-@pytest.mark.parametrize("better", ["types", "habits", "strength"])
+@pytest.mark.parametrize("better", ["types", "leaks", "strength"])
 def test_the_model_that_predicts_better_is_used(better):
     model = OpponentModel(make_prior())
     model.gains = dict.fromkeys(model.models, 1.0) | {better: 2.0}
@@ -291,6 +408,8 @@ def test_the_model_that_predicts_better_is_used(better):
     for _ in range(3):
         model.models["strength"].seen["facing a bet"] += 10
     assert model.evidence("preflop blind") == model.models[better].evidence("preflop blind")
+    # A leak is compared with the same strong play without it, and the others with the baseline's habits.
+    assert model.usual is (model.strong_play if better == "leaks" else model.prior)
     read = model.read((), 1, 0, ("As", "Ah"))
     assert read.beliefs is model.models[better]
 
@@ -303,7 +422,7 @@ def seen_as_strong(share: float) -> OpponentModel:
     return model
 
 
-@pytest.mark.parametrize("better", ["habits", "strength"])
+@pytest.mark.parametrize("better", ["leaks", "strength"])
 def test_who_seems_strong_has_to_differ_from_strong_play_before_the_bot_adapts(better):
     """Strong players differ a little from each other, and shifting for that only costs."""
     trust = {}
@@ -321,7 +440,7 @@ def test_who_seems_strong_has_to_differ_from_strong_play_before_the_bot_adapts(b
             assert found == pytest.approx(np.minimum(expected, most), abs=1e-6), (strong, gain)
 
 
-@pytest.mark.parametrize("other, third", [("habits", "strength"), ("strength", "habits")])
+@pytest.mark.parametrize("other, third", [("leaks", "strength"), ("strength", "leaks")])
 @pytest.mark.parametrize("strong, leak, used", [
     (0.4, 4.0, ("types", 0.6)), (0.4, 7.0, ("types", 0.6)),  # a weak player's type says more
     (0.6, 4.0, ("types", 0.4)),  # the other is trusted as much, but not more
@@ -354,20 +473,20 @@ def test_each_model_is_compared_with_strong_play_before_it_learns_from_the_hand(
 
 def test_a_dropped_read_loses_its_lead_over_strong_play_but_not_its_lag():
     model = OpponentModel(make_prior())
-    model.over_strong = {"habits": 20.0, "strength": -20.0}
+    model.over_strong = {"leaks": 20.0, "strength": -20.0}
     for name in model.over_strong:
         model._judge(name, np.array([-5.0]))
-    assert model.resets == 2 and model.over_strong == {"habits": 0.0, "strength": -20.0}
+    assert model.resets == 2 and model.over_strong == {"leaks": 0.0, "strength": -20.0}
 
 
-def test_simple_rules_are_read_better_by_strength_than_by_habits():
+def test_simple_rules_are_read_better_by_strength_than_by_leaks():
     strict, blind = OpponentModel(make_prior()), OpponentModel(make_prior())
     for record in hands_against(StyleBot(0.6, 0.9, 0, 0.75), 120):
         strict.learn(record)
-    assert strict.gains["strength"] > strict.gains["habits"]
+    assert strict.gains["strength"] > strict.gains["leaks"]
     for record in hands_against(Fixed(0.2, 0.5), 120):
         blind.learn(record)
-    assert blind.gains["habits"] > 0 and blind.trust > 0
+    assert blind.gains["leaks"] > 0 and blind.trust > 0
 
 
 def test_a_higher_price_makes_more_hands_fold():
@@ -397,7 +516,7 @@ def test_a_fold_when_checking_is_free_does_not_break_the_model():
 # Types
 
 
-def learned(opponent, hands, seed=1, prior=None):
+def learned(opponent, hands, seed=1, prior=None) -> OpponentModel:
     model = OpponentModel(prior or make_prior())
     for record in hands_against(opponent, hands, seed):
         model.learn(record)
@@ -511,54 +630,131 @@ def test_other_bet_sizes_of_a_strong_player_are_not_taken_for_a_leak():
         for record in hands_against(Stranger(seed), 150, seed):
             model.learn(record)
             trust.append(model.trust)
-            led.append(max(model.gains["habits"], model.gains["strength"]))
+            led.append(max(model.gains["leaks"], model.gains["strength"]))
         assert max(led[50:]) > 5 + LearningSettings().trust_needed, seed  # was enough before
         assert np.mean(trust[50:]) < 0.05 and max(trust[100:]) < 0.05, seed
 
 
+class Limper(OfType):
+    """A strong player who often calls on the button with hands that others raise."""
+
+    def act(self, view, rng):
+        action = super().act(view, rng)
+        first = view.street == "preflop" and view.pot == 150  # only the blinds
+        return view.passive if first and action.kind == "raise" and rng.random() < 0.6 else action
+
+
+def test_another_way_to_open_is_not_taken_for_a_leak():
+    """Strong strategies differ most there. Adapting to `big` for that cost 5.7 big blinds per 100 hands."""
+    for seed in range(3):
+        model, trust = OpponentModel(make_prior()), []
+        for record in hands_against(Limper(NEAR_BASELINE, seed), 150, seed):
+            model.learn(record)
+            trust.append(model._trust_in("leaks"))
+        assert np.mean(trust[50:]) < 0.05, seed
+        # But it knows which hands they go on with.
+        assert model.models["leaks"].leak(PublicState(1), 1)[1, 2] > 0.4, seed
+
+
 def test_strong_play_follows_the_strategy_that_the_player_is_like():
-    """The first and the last differ most. The others are too alike to tell in 150 hands."""
-    state, types = PublicState(1), player_types(make_prior())
-    known = types.near_rules(*kind_of(state, 1), state.can_raise(1))[:, ::LEAKS].transpose(1, 2, 0)
-    start = TypeModel(make_prior()).without_leaks(state, 1)
-    assert start == pytest.approx(known.mean(axis=0), abs=1e-6)
-    for strategy, theirs in ((0, known[0]), (3, known[3])):
-        for player in (OfType, Caller):
-            model = TypeModel(make_prior())
-            for record in hands_against(player(NEAR_BASELINE, 1, strategy), 150):
-                model.learn(record, None)
-            play = model.without_leaks(state, 1)
-            # Also of someone with a leak, it only says what one of the strategies would do.
-            assert (play > known.min(axis=0) - 1e-6).all()
-            assert (play < known.max(axis=0) + 1e-6).all()
-            if player is OfType:
-                assert np.abs(play - theirs).sum() < 0.1 * np.abs(start - theirs).sum()
+    """The first and the last differ most, on the button. The others are too alike to tell in 150 hands."""
+    def known(state):  # strategy, step of strength, action
+        return player_types(make_prior()).strong_rules(*kind_of(state, 1)).transpose(1, 2, 0)
+
+    new, first = LeakModel(make_prior()), PublicState(1)
+    assert new.by_step(raised(), 1, leaks=False) == pytest.approx(known(raised()).mean(axis=0), abs=1e-6)
+    for strategy in (0, 3):
+        model = leaks_of(OfType(NEAR_BASELINE, 1, strategy), 150)
+        now, before = (np.abs(read.by_step(first, 1, leaks=False) - known(first)[strategy]).sum()
+                       for read in (model, new))
+        assert now < 0.3 * before and model._shares()[BLIND].sum(axis=1)[strategy] > 0.8
+
+
+def test_strong_play_only_says_what_one_of_the_strategies_would_do():
+    """Also of someone with a leak."""
+    strong = player_types(make_prior()).strong_rules(*kind_of(raised(), 1))
+    play = leaks_of(Caller(NEAR_BASELINE, 1), 150).by_step(raised(), 1, leaks=False).T
+    assert (play > strong.min(axis=1) - 1e-6).all() and (play < strong.max(axis=1) + 1e-6).all()
 
 
 def test_strong_play_knows_when_no_raise_is_possible(monkeypatch):
-    model, state = TypeModel(make_prior()), PublicState(1)
-    assert model.without_leaks(state, 1)[:, 2].max() > 0.5
+    model, state = LeakModel(make_prior()), PublicState(1)
+    assert model.by_step(state, 1, leaks=False)[:, 2].max() > 0.5
     monkeypatch.setattr(PublicState, "can_raise", lambda self, seat: False)
-    assert model.without_leaks(state, 1)[:, 2].max() == 0
+    for leaks in (True, False):
+        assert model.by_step(state, 1, leaks)[:, 2].max() == 0
 
 
 def test_strong_play_answers_a_large_bet_with_fewer_hands_than_a_small_one():
     """Also when one model is asked about both."""
-    model, state = TypeModel(make_prior()), PublicState(0)
-    state.street, state.board = "river", ("2c", "7d", "9h", "Js", "3c")
-    state.bets, state.paid = [0, 0], [600, 600]
-    small, large = (state.after_raise(0, bet) for bet in (200, 2000))
+    model, small, large = LeakModel(make_prior()), river(200), river(2000)
     assert kind_of(small, 1)[0] == kind_of(large, 1)[0]
-    folds = [model.without_leaks(bet, 1)[:, 0].mean() for bet in (small, large)]
-    assert folds[0] < folds[1] - 0.1
+    for leaks in (True, False):
+        folds = [model.by_step(bet, 1, leaks)[:, 0].mean() for bet in (small, large)]
+        assert folds[0] < folds[1] - 0.1
 
 
 def test_strong_play_is_followed_with_the_hands_that_strong_players_have():
     model, state = OpponentModel(make_prior()), PublicState(1)
-    table = board_table(())
-    chances = model.strong_play.chances(state, 1, EVEN, table)
-    assert chances == pytest.approx(model.models["types"].without_leaks(state, 1)[hand_steps(())])
+    chances = model.strong_play.chances(state, 1, EVEN, board_table(()))
+    expected = model.models["leaks"].by_step(state, 1, leaks=False)[hand_steps(())]
+    assert chances == pytest.approx(expected)
     assert chances.shape == (len(EVEN), 3) and chances.sum(axis=1) == pytest.approx(1)
+
+
+class Passive(OfType):
+    """A strong player who checks or calls instead of most of the raises that they should make."""
+
+    def act(self, view, rng):
+        action = super().act(view, rng)
+        return view.passive if action.kind == "raise" and rng.random() < 0.6 else action
+
+
+class KnownPassive(Beliefs):
+    """What someone expects who knows that player."""
+
+    def chances(self, state, seat, weights, table):
+        kind, size = kind_of(state, seat)
+        strong = player_types(make_prior()).strong_rules(kind, size, state.can_raise(seat))[:, 0]
+        return (leaking(1, 0.4) @ strong).T[hand_steps(state.board)]
+
+
+def answer_to_a_late_bet(beliefs):
+    """How often they fold to a bet on the river, and hold a strong hand if they call, on four boards."""
+    answers = []
+    for board in ("2c 7d 9h Js 3c", "Ac Kd 8h 8s 4c", "Ts 9s 5h 2d Qc", "6c 6d Jh 3s 7c"):
+        hand = Hand(f"5d 4d Kh Qh {board}".split(), 0)
+        for action in (Action("raise", 300), CALL, CHECK, Action("raise", 300), CALL,
+                       CHECK, Action("raise", 800), CALL, CHECK):
+            hand.act(action)
+        view, state = hand.view(), PublicState(0)
+        for event in view.history:
+            state.apply(event)
+        table = board_table(view.board)
+        chances = beliefs.read(view.history, 0, 0, view.hole).answers(state.after_raise(0, 1500), table)
+        folds, calls, _ = chances.sum(axis=0)
+        answers.append((folds, chances[table.strength > 0.85, 1].sum() / calls))
+    return np.mean(answers, axis=0)
+
+
+def test_who_folds_less_because_they_hold_more_is_not_taken_for_someone_who_calls_too_much():
+    """Strong players who seldom raise still hold strong hands when they check and call. The bot took their
+    calls for a leak and bet too much, which cost it 40 big blinds per 100 hands."""
+    found = []
+    for seed in range(2):
+        model = learned(Passive(NEAR_BASELINE, seed), 200, seed)
+        assert model.best not in ("types", "strength") and model.trust == 1
+        found.append(answer_to_a_late_bet(model))
+    truth, usual = (answer_to_a_late_bet(beliefs) for beliefs in (KnownPassive(), model.strong_play))
+    assert truth[0] < usual[0] and truth[1] > 2 * usual[1]
+    assert np.mean(found, axis=0) == pytest.approx(truth, abs=0.03)
+
+
+def test_the_kind_of_leak_is_told_from_what_follows_from_it():
+    passive, caller = (np.mean([leaks_of(player(NEAR_BASELINE, seed), 150, seed).leak(river(600), 1)
+                                for seed in range(2)], axis=0) for player in (Passive, Caller))
+    assert passive[1, 2] > 0.4 and passive[1, 0] < 0.1  # raises become calls, but folds don't
+    assert caller[1, 0] > 0.5 and caller[1, 2] < 0.2
 
 
 def test_a_strong_player_with_a_large_leak_is_adapted_to():
@@ -578,7 +774,7 @@ def test_the_type_model_starts_with_no_opinion_and_no_trust():
 def test_the_types_have_a_head_start_on_the_other_models():
     model = OpponentModel(make_prior())
     lead = LearningSettings().type_head_start
-    assert lead > 0 and model.gains == {"types": lead, "habits": 0, "strength": 0}
+    assert lead > 0 and model.gains == {"types": lead, "leaks": 0, "strength": 0}
 
 
 def test_a_type_says_something_about_spots_not_seen_yet():
@@ -599,7 +795,7 @@ def test_a_type_says_something_about_spots_not_seen_yet():
 
 def test_reading_on_equals_reading_at_once():
     model = learned(StyleBot(0.4, 0.8, 0.1, 0.75), 20)
-    for beliefs in (model.models["types"], model.models["habits"], model.models["strength"]):
+    for beliefs in (model.models["types"], model.models["leaks"], model.models["strength"]):
         for record in hands_against(StyleBot(0.4, 0.8, 0.1, 0.75), 10, seed=5):
             hand = record.button, record.seat, record.hole
             slow = beliefs.read((), *hand)
@@ -615,7 +811,7 @@ def test_answers_are_the_hands_times_the_chances():
     model = learned(StyleBot(0.4, 0.8, 0.1, 0.75), 20)
     state, table = PublicState(1), board_table(())
     raised = state.after_raise(0, 300)
-    for beliefs in (model.models["types"], model.models["habits"], model.models["strength"]):
+    for beliefs in (model.models["types"], model.models["leaks"], model.models["strength"]):
         reader = beliefs.read((), 1, 0, ("As", "Kd"))
         answers = reader.answers(raised, table)
         assert answers.min() >= 0 and answers.sum(axis=1) == pytest.approx(reader.weights)
@@ -929,7 +1125,7 @@ def test_the_weak_types_can_be_asked_about_when_none_of_them_is_likely():
 
 def test_types_are_given_up_when_another_model_predicts_better():
     model = OpponentModel(make_prior())
-    model.gains = {"types": 0.5, "habits": 0.0, "strength": 5.0}
+    model.gains = {"types": 0.5, "leaks": 0.0, "strength": 5.0}
     assert model.best == "strength"
     assert model.trust == pytest.approx(1 - LearningSettings().near_baseline)
     model.over_strong["strength"] = 7.0
