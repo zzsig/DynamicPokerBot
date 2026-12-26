@@ -10,7 +10,7 @@ from pokerbot.boards import HOLDS, board_table, combo_index
 from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
 from pokerbot.opponent_model import (
-    LOOSENESS, Beliefs, LeakModel, LearningSettings, OpponentModel, Prior, StrengthModel, TypeModel,
+    EVERY_POT, LOOSENESS, POTS, Beliefs, LeakModel, LearningSettings, OpponentModel, Prior, StrengthModel, TypeModel,
     _scores, follow, habit_chances, leaking, legal_mask, normalize, shown_chance, style_likelihood,
     style_means)
 from pokerbot.opponents import OPPONENTS, StyleBot
@@ -748,6 +748,91 @@ def test_who_folds_less_because_they_hold_more_is_not_taken_for_someone_who_call
     truth, usual = (answer_to_a_late_bet(beliefs) for beliefs in (KnownPassive(), model.strong_play))
     assert truth[0] < usual[0] and truth[1] > 2 * usual[1]
     assert np.mean(found, axis=0) == pytest.approx(truth, abs=0.03)
+
+
+class OnlyInSmallPots(OfType):
+    """Someone with a habit in pots of at most `limit`, who otherwise plays like a strong player."""
+
+    def __init__(self, habit, limit, seed):
+        super().__init__(NEAR_BASELINE, seed)
+        self.habit, self.limit = habit(NEAR_BASELINE, seed), limit
+
+    def act(self, view, rng):
+        small = view.pot + view.to_call <= self.limit
+        return self.habit.act(view, rng) if small else super().act(view, rng)
+
+
+@pytest.mark.parametrize("limit", [700, 1000, 1500])
+def test_a_habit_that_only_shows_in_small_pots_is_not_expected_in_big_ones(limit):
+    """Others can fake a habit while it is cheap. Someone who did that won up to 176 big blinds per 100 hands on the
+    river from a bot that expected it in big pots too."""
+    small, big = [], []
+    for seed in range(3):
+        model = learned(OnlyInSmallPots(Passive, limit, seed), 250, seed)
+        small.append(model.trust_in_pot(400))
+        big.append(model.trust_in_pot(3000))
+    assert np.mean(small) > 0.8 and np.mean(big) < 0.35
+
+
+@pytest.mark.parametrize("habit", [Passive, Caller])
+def test_a_habit_that_always_shows_is_expected_in_big_pots(habit):
+    for seed in range(3):
+        model = learned(habit(NEAR_BASELINE, seed), 250, seed)
+        assert model.trust == 1 and model.trust_in_pot(3000) > 0.9, seed
+
+
+def test_the_trust_in_big_pots_follows_bayes(monkeypatch):
+    model = OpponentModel(make_prior())
+    monkeypatch.setattr(OpponentModel, "best", "leaks")
+    monkeypatch.setattr(OpponentModel, "trust", 0.5)
+    each = (1 - EVERY_POT) / 4  # of the four sizes
+    before = [model.trust_in_pot(pot) for pot in (100, 700, 1500, 3000, 9000)]
+    assert before == pytest.approx([0.5 * (EVERY_POT + rest * each) for rest in (4, 3, 2, 1, 0)])
+    # Pots of 10 to 20 big blinds were 6 times likelier with strong play, and larger ones not seen.
+    model.by_pot["leaks"][:] = 3.0, 1.0, -math.log(6), 0, 0
+    likely = np.array([each / math.exp(1), each, each / 6, each / 6, EVERY_POT / 6])
+    likely /= likely.sum()
+    assert model.trust_in_pot(1500) == pytest.approx(0.5 * likely[2:].sum())
+    assert model.trust_in_pot(9000) == pytest.approx(0.5 * likely[4])
+    # A pot of exactly one of the sizes still counts as that size.
+    assert model.trust_in_pot(1000) == pytest.approx(0.5 * likely[1:].sum())
+    assert model.trust_in_pot(1001) == model.trust_in_pot(2000) < model.trust_in_pot(1000)
+
+
+def test_each_decision_counts_for_the_pot_that_a_call_would_make():
+    model = OpponentModel(make_prior())
+    # The other player bets 600 into 600 on the river and is called, so the pot is 1800 then.
+    hand = Hand("5d 4d Kh Qh 2c 7d 9h Js 3c".split(), 0)
+    for action in (Action("raise", 300), CALL, CHECK, CHECK, CHECK, CHECK, CHECK, Action("raise", 600), CALL):
+        hand.act(action)
+    record = record_hand(hand, 0)
+    model.learn(record)
+    keep = math.exp(-1 / model.settings.strong_memory)
+    for name in model.models:
+        fresh = OpponentModel(make_prior())
+        decisions = _scores(fresh.models[name], record)[1]
+        assert [sum(state.paid) + state.to_call(1) for state, *_ in decisions] == [600, 600, 600, 600, 1800]
+        gains = [math.log(chance / (weights @ fresh.strong_play.chances(
+            state, 1, weights, board_table(state.board))[:, action])) for state, weights, action, chance in decisions]
+        assert model.by_pot[name][1] == pytest.approx(sum(gain * keep ** (4 - n) for n, gain in enumerate(gains[:4])))
+        assert model.by_pot[name][2] == pytest.approx(gains[4])
+        assert model.by_pot[name][[0, 3, 4]] == pytest.approx(0)
+
+
+def test_strong_play_itself_says_nothing_about_pots():
+    """The leak model without a leak plays the same, so nothing speaks for one size of pot or another."""
+    model = OpponentModel(make_prior())
+    model.models["leaks"].by_step = lambda state, seat, leaks=True, real=model.models["leaks"].by_step: real(state, seat, False)
+    for record in hands_against(OfType(NEAR_BASELINE, 1), 30):
+        model.learn(record)
+    assert model.by_pot["leaks"] == pytest.approx(0, abs=1e-9)
+
+
+def test_what_was_seen_of_pots_is_mostly_dropped_with_a_wrong_read():
+    model = OpponentModel(make_prior())
+    model.by_pot["leaks"][:] = 5.0
+    model._judge("leaks", np.array([-100.0]))
+    assert model.by_pot["leaks"] == pytest.approx(0.5) and model.by_pot["types"] == pytest.approx(0)
 
 
 def test_the_kind_of_leak_is_told_from_what_follows_from_it():

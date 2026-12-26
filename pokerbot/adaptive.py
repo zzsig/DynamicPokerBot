@@ -171,7 +171,7 @@ class AdaptiveBot:
         # the button open more hands was tested and won nothing (run D in ADAPTIVE.md).
         allowed = np.array([action.kind != "raise" or not view.to_call for action in base.actions])
         probabilities = shift(np.array(base.probabilities), learned.chips, usual.chips,
-                              evidence, model.trust, self.settings, allowed)
+                              evidence, model.trust_in_pot(view.pot + view.to_call), self.settings, allowed)
         return Decision(base.actions, tuple(probabilities.tolist()), base.source)
 
     def act(self, view: View, rng: Random) -> Action:
