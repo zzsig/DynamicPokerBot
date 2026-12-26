@@ -1970,7 +1970,7 @@ missed, because the results against weak players are missing in run O.
 ## Results of run P
 
 Commit f4a0c0e against pull request 35 at e1a8ab2, on 26 December 2026, both with `stack-sizes-v2`. Everything was played to the end, in bb/100
-with 95% ranges over sessions (Student's t). **Marks 1 to 8 are met.** Mark 9, with solving, is at the end.
+with 95% ranges over sessions (Student's t). **All nine marks are met.**
 
 **Strong players who seldom raise,** `leaky-passive` with three strategies:
 
@@ -2084,3 +2084,14 @@ with 95% ranges over sessions (Student's t). **Marks 1 to 8 are met.** Mark 9, w
 | `overbettor` | +72.5 | +73.3 | +0.9 ± 3.0 |
 
 The 18 weak players, who are made after real people, show no such price.
+
+**With solving** (mark 9), by the thread that works on solving. New less before from the flop on, on the same spots, in bb/100:
+
+| Opponent | Spots | Solving against habits from the flop on | The play page's bot |
+| --- | --- | --- | --- |
+| `leaky-passive` | 48 | +40.8 ± 13.1 | +23.3 ± 7.6 |
+| `big` | 48 | -1.1 ± 1.3 | +0.3 ± 0.6 |
+| The usual casual player | 64 | -2.7 ± 4.1 | -0.5 ± 1.5 |
+
+**Mark 9 is met.** No range lies wholly below zero. Against `leaky-passive`, solving against habits goes from -40.7 ± 15.6 to +0.1 ± 16.9, which is level with
+solving without habits. A loss of up to 7 against the casual player is not ruled out for solving against habits, which is off by default.
