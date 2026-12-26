@@ -4,9 +4,8 @@ Three models learn side by side:
 
 - `TypeModel` weighs a few hundred imagined players, most of them of a common weak type, by how well
   each explains what was seen. It has an idea of the opponent within a few hands.
-- `HabitModel` starts from the baseline strategy's own habits (`Prior`) and corrects how often
-  the opponent folds, checks or calls, and raises in each kind of situation. It suits a player
-  close to the baseline with a leak.
+- `LeakModel` starts from strong play and looks for a leak: folding or raising more or less often than a
+  strong player would with the same hands. It suits a player close to the baseline with a leak.
 - `StrengthModel` looks for the hand strengths at which the opponent folds and raises, and how
   often they ignore their cards. It suits a player who follows simple rules of their own, and it
   carries what it learns from one situation to all others.
@@ -17,6 +16,7 @@ prior, and uses the best one, with a head start for `TypeModel`. Old evidence fa
 follow a change of style.
 """
 
+import itertools
 import json
 import math
 from dataclasses import dataclass
@@ -41,10 +41,7 @@ BINS = 20  # hand strengths, from 0 to 1, are rounded to this many steps by `Str
 
 @dataclass(frozen=True, slots=True)
 class LearningSettings:
-    prior_actions: float = 20.0  # decisions of evidence the starting rates are worth
-    group_actions: float = 30.0  # the same for the habits shared across situations
-    group_share: float = 0.03  # how much a decision elsewhere in the group adds to `evidence`
-    strength_share: float = 0.3  # the same for the strength model, which is meant to carry over
+    strength_share: float = 0.3  # how much a decision adds to the strength model's `evidence`
     memory_hands: float = 1000.0  # evidence this old counts about a third
     trust_memory: float = 100.0  # decisions over which predictions are judged
     trust_needed: float = 3.0  # predictive gain (in nats) for full trust
@@ -248,53 +245,6 @@ def style_means(log_weights: np.ndarray) -> tuple[float, float]:
     return float(weights.sum(axis=1) @ values), float(weights.sum(axis=0) @ values)
 
 
-class HabitModel(RateBeliefs):
-    def __init__(self, prior: Prior, settings: LearningSettings = LearningSettings()):
-        self.prior, self.settings = prior, settings
-        self.counts: dict[str, np.ndarray] = {}
-        self._groups = {name: (np.zeros(3), np.zeros(3)) for name in GROUPS}
-        self._style = prior.style.copy()
-        self.bluff, self.loose = prior.bluff, prior.loose
-
-    def rates(self, situation):
-        s = self.settings
-        mask = legal_mask(situation)
-        start = self.prior.rates(situation)
-        seen, expected = self._groups[group(situation)]
-        # Known habits across the group shift the starting point for each of its situations.
-        weight = s.group_actions * start
-        start = normalize(start * (seen + weight) / (expected + weight + 1e-12), mask)
-        return normalize(self.counts.get(situation, 0) + s.prior_actions * start, mask)
-
-    def evidence(self, situation: str) -> float:
-        """How many (faded) decisions back up the rates for this situation."""
-        own = float(np.sum(self.counts.get(situation, 0)))
-        elsewhere = float(self._groups[group(situation)][0].sum()) - own
-        return own + self.settings.group_share * max(0.0, elsewhere)
-
-    def learn(self, record: HandRecord, decisions) -> None:
-        if record.shown is not None:
-            # Whether a hand reaches a showdown depends only on the public betting. So the
-            # chance of the shown cards given that betting is unbiased.
-            self._style += style_likelihood(self, record)
-        for state, _, action, _ in decisions:
-            situation = state.situation(1 - record.seat)
-            self.counts.setdefault(situation, np.zeros(3))[action] += 1
-            seen, expected = self._groups[group(situation)]
-            seen[action] += 1
-            expected += self.prior.rates(situation)
-        self.bluff, self.loose = style_means(self._style)
-
-    def fade(self, keep: float) -> None:
-        for counts in self.counts.values():
-            counts *= keep
-        for seen, expected in self._groups.values():
-            seen *= keep
-            expected *= keep
-        self._style = self.prior.style + keep * (self._style - self.prior.style)
-        self.bluff, self.loose = style_means(self._style)
-
-
 class _Style(RateBeliefs):
     """The same rates with another way of choosing hands."""
 
@@ -309,6 +259,115 @@ def style_likelihood(beliefs: RateBeliefs, record: HandRecord) -> np.ndarray:
                                      record.button, record.seat, record.hole, record.stack)[0],
                               record.shown))
         for loose in LOOSENESS] for bluff in LOOSENESS])
+
+
+def leaking(folds: float, raises: float) -> np.ndarray:
+    """What a leak makes of a strong player's actions: a row for each action after it, a column for each before.
+
+    `folds` and `raises` say how many times as often as usual the player does that. What they leave out becomes
+    passive play, and what they add is taken from it. The share is the same with every hand.
+    """
+    result = np.eye(3)
+    for action, factor in ((FOLD_, folds), (RAISE_, raises)):
+        source, target = (action, PASSIVE_) if factor < 1 else (PASSIVE_, action)
+        change = np.eye(3)
+        change[source, source] = min(factor, 1 / factor)
+        change[target, source] = 1 - change[source, source]
+        result = change @ result
+    return result
+
+
+class LeakModel(Beliefs):
+    """A strong player who folds or raises more or less often than they should with the same hands.
+
+    How often someone acts in some way does not show a leak by itself, because it also depends on their
+    hands. Someone who raises too seldom still holds strong hands after a check or a call, so later they fold
+    less than usual without calling too much. So each leak is weighed by how likely it makes every action
+    with the hands that the player could hold then.
+    """
+
+    # How many times as often as a strong player, for folds and for raises. In between is no leak.
+    FACTORS = tuple(10 ** (step / 5) for step in range(-3, 4))
+    SPREAD = 0.9  # how large leaks are, as the standard deviation of the logarithm of the factors
+    ONE_KIND = 3.0  # how much likelier a leak is that is only about folding or only about raising
+    LEAKY = 0.5  # the starting chance of a leak that shows in most spots
+    # The chance that a spot has that same leak, and that it has none. Otherwise it has any or none.
+    SAME, SOUND = 0.6, 0.2
+
+    def __init__(self, prior: Prior):
+        self.types = player_types(prior)
+        leaks = np.array(list(itertools.product(self.FACTORS, repeat=2)))
+        # Nobody folds when checking is free, or raises when they can't.
+        self._leaking = {(can_fold, can_raise): np.array([
+            leaking(folds if can_fold else 1.0, raises if can_raise else 1.0) for folds, raises in leaks])
+            for can_fold in (False, True) for can_raise in (False, True)}
+        none = (leaks == 1).all(axis=1).astype(float)
+        likely = np.exp(-(np.log(leaks) ** 2).sum(axis=1) / (2 * self.SPREAD ** 2))
+        likely *= np.where((leaks == 1).any(axis=1), self.ONE_KIND, 1.0) * (1 - none)
+        likely /= likely.sum()
+        self._start = (1 - self.LEAKY) * none + self.LEAKY * likely
+        # The chance of each leak in a spot (column) for each leak that shows in most spots (row).
+        self._local = (self.SAME * np.eye(len(leaks)) + self.SOUND * none
+                       + (1 - self.SAME - self.SOUND) * (none + likely) / 2)
+        # Log weights of the leaks in each spot, one row for each strong strategy.
+        self._logs = {spot: np.zeros((self.types.strategies, len(leaks))) for spot in SPOTS}
+        self._cache = {}
+
+    def evidence(self, situation: str) -> float:
+        # Leaks are taken to be small or absent until they show, so nothing else speaks for holding back.
+        return PLENTY
+
+    def leak(self, state: PublicState, seat: int) -> np.ndarray:
+        """What the opponent's leaks probably make of a strong player's actions, in the form of `leaking`."""
+        spot, change, _ = self._here(state, seat)
+        return np.einsum("kg,gab->ab", self._shares()[spot], change)
+
+    def by_step(self, state: PublicState, seat: int, leaks: bool = True) -> np.ndarray:
+        """The three chances for each step of strength, with their leaks or as if they had none.
+
+        Without leaks they play like the known strong strategies, each weighed by how well it explains them.
+        """
+        key = (*kind_of(state, seat), state.can_raise(seat), leaks)
+        if key not in self._cache:
+            spot, change, strong = self._here(state, seat)
+            shares = self._shares()[spot]
+            self._cache[key] = (np.einsum("kg,gab,bkx->xa", shares, change, strong, optimize=True) if leaks
+                                else np.einsum("k,akx->xa", shares.sum(axis=1), strong))
+        return self._cache[key]
+
+    def chances(self, state, seat, weights, table):
+        return self.by_step(state, seat)[hand_steps(state.board)]
+
+    def learn(self, record: HandRecord, decisions) -> None:
+        for state, weights, action, _ in decisions:
+            spot, change, strong = self._here(state, 1 - record.seat)
+            strengths = _strengths(hand_steps(state.board), weights, record.shown, STEPS)
+            self._logs[spot] += np.log(np.einsum("gb,bkx,x->kg", change[:, action], strong, strengths,
+                                                 optimize=True))
+        self._cache = {}
+
+    def fade(self, keep: float) -> None:
+        for logs in self._logs.values():
+            logs *= keep
+        self._cache = {}
+
+    def _here(self, state, seat):
+        """The spot, what each leak changes there, and what each strong strategy does by step of strength."""
+        kind, size = kind_of(state, seat)
+        can_raise = state.can_raise(seat)
+        return (spot_of(kind), self._leaking[state.to_call(seat) > 0, can_raise],
+                self.types.strong_rules(kind, size, can_raise))
+
+    def _shares(self) -> dict[str, np.ndarray]:
+        """The chance of each strong strategy (row) and leak in each spot."""
+        if "shares" not in self._cache:
+            fits = {spot: np.exp(logs - logs.max()) for spot, logs in self._logs.items()}
+            # How well each leak explains a spot if it is the one that shows in most spots.
+            local = {spot: self._local @ fit.sum(axis=0) for spot, fit in fits.items()}
+            common = _softmax(np.log(self._start) + sum(np.log(row) for row in local.values()))
+            shares = {spot: fits[spot] * (common / local[spot] @ self._local) for spot in fits}
+            self._cache["shares"] = {spot: rows / rows.sum() for spot, rows in shares.items()}
+        return self._cache["shares"]
 
 
 def _step(strengths, cut) -> np.ndarray:
@@ -386,13 +445,8 @@ class StrengthModel(Beliefs):
         for state, weights, action, _ in decisions:
             situation = state.situation(1 - record.seat)
             bins = _bins(board_table(state.board).strength)
-            if record.shown is not None:  # now the hand is known, not just its likely range
-                strengths = np.zeros(BINS)
-                strengths[bins[combo_index(record.shown)]] = 1
-            else:
-                strengths = np.bincount(bins, weights=weights, minlength=BINS)
             self._learn_action(situation, _rounded_price(state, 1 - record.seat), action,
-                               strengths)
+                               _strengths(bins, weights, record.shown, BINS))
             self.seen[group(situation)] += 1
         self._cache = {}
 
@@ -417,6 +471,18 @@ class StrengthModel(Beliefs):
         for name in self.seen:
             self.seen[name] *= keep
         self._cache = {}
+
+
+def _strengths(steps: np.ndarray, weights: np.ndarray, shown, count: int) -> np.ndarray:
+    """The chance of each step of strength. If the hand was shown, it is known and not just likely.
+
+    `steps` says for each hand which of the `count` steps it is on.
+    """
+    if shown is None:
+        return np.bincount(steps, weights=weights, minlength=count)
+    known = np.zeros(count)
+    known[steps[combo_index(shown)]] = 1
+    return known
 
 
 def _bins(strength: np.ndarray) -> np.ndarray:
@@ -486,21 +552,6 @@ class TypeModel(Beliefs):
         # Not taken from `shares`, which can all be 0 for the weak types after a long session.
         return np.einsum("t,txa->xa", _softmax(self._logs[:-1]), rules)[steps_of(strength)]
 
-    def without_leaks(self, state: PublicState, seat: int) -> np.ndarray:
-        """The three chances for each step of strength if the opponent is strong and has no leak.
-
-        They play like the known strong strategies then, each weighed by how well it explains them.
-        """
-        kind, size = kind_of(state, seat)
-        can_raise = state.can_raise(seat)
-        key = kind, size, can_raise
-        if key not in self._cache:
-            spot = spot_of(kind)
-            chances = _softmax(np.where(self.types.leak_free[spot], self._leaks[spot], -np.inf))
-            self._cache[key] = np.einsum("h,ahx->xa", chances,
-                                         self.types.near_rules(kind, size, can_raise))
-        return self._cache[key]
-
     def near_rates(self, state: PublicState, seat: int) -> np.ndarray:
         """How often the opponent folds, plays passively and raises if close to the baseline."""
         return self._expected(state, seat)[1]
@@ -531,16 +582,11 @@ class TypeModel(Beliefs):
         # with their many habits, slowly learn to imitate that. So being weak has to keep showing.
         self._logs[-1] += self.settings.strong_credit
         self._logs -= self._logs.max()
-        seat, types = 1 - record.seat, len(self._logs)
+        seat = 1 - record.seat
         for (state, _, action, _), weights in zip(reader.decisions, reader.by_type):
             kind, size = kind_of(state, seat)
             spot, steps = spot_of(kind), hand_steps(state.board)
-            if record.shown is not None:  # now the hand is known, not just its likely range
-                strengths = np.zeros((types, STEPS))
-                strengths[:, steps[combo_index(record.shown)]] = 1
-            else:
-                strengths = np.array([np.bincount(steps, weights=row, minlength=STEPS)
-                                      for row in weights])
+            strengths = np.array([_strengths(steps, row, record.shown, STEPS) for row in weights])
             can_raise = state.can_raise(seat)
             rules = self.types.rules(kind, size, can_raise)[action]
             self._habits[spot] += np.log(np.einsum("thx,tx->th", rules, strengths[:-1]))
@@ -560,11 +606,11 @@ class TypeModel(Beliefs):
 class StrongPlay(Beliefs):
     """A strong player without a leak, who plays like one of the known strong strategies."""
 
-    def __init__(self, types: TypeModel):
-        self.types = types
+    def __init__(self, model: LeakModel):
+        self.model = model
 
     def chances(self, state, seat, weights, table):
-        return self.types.without_leaks(state, seat)[hand_steps(state.board)]
+        return self.model.by_step(state, seat, leaks=False)[hand_steps(state.board)]
 
 
 class TypeReader(HandReader):
@@ -631,15 +677,23 @@ class OpponentModel(Beliefs):
 
     def __init__(self, prior: Prior, settings: LearningSettings = LearningSettings()):
         self.prior, self.settings = prior, settings
-        self.models = {"types": TypeModel(prior, settings), "habits": HabitModel(prior, settings),
+        self.models = {"types": TypeModel(prior, settings), "leaks": LeakModel(prior),
                        "strength": StrengthModel(settings)}
         # How much better than the prior each model has predicted lately, in nats.
         self.gains = dict.fromkeys(self.models, 0.0) | {"types": settings.type_head_start}
-        self.strong_play = StrongPlay(self.models["types"])
+        self.strong_play = StrongPlay(self.models["leaks"])
         # How much better than strong play without a leak, over a longer time.
-        self.over_strong = {"habits": 0.0, "strength": 0.0}
+        self.over_strong = {"leaks": 0.0, "strength": 0.0}
         self.hands = 0
         self.resets = 0  # how often a wrong read was dropped
+
+    @property
+    def usual(self) -> Beliefs:
+        """The player with nothing to gain from that the best model's read is compared with.
+
+        A read with a leak is compared with the same strong play without it, so that nothing else differs.
+        """
+        return self.strong_play if self.best == "leaks" else self.prior
 
     @property
     def best(self) -> str:
@@ -650,7 +704,7 @@ class OpponentModel(Beliefs):
         """
         best = max(self.gains, key=self.gains.get)
         if best == "types" and self.models["types"].shares[-1] > 0.5:
-            other = max(("habits", "strength"), key=self.gains.get)
+            other = max(("leaks", "strength"), key=self.gains.get)
             if self._trust_in(other) > self._trust_in("types"):
                 return other
         return best

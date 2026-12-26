@@ -36,7 +36,8 @@ at a showdown. It never sees folded cards. Three models learn side by side:
 
 - **Types** compares the opponent with eight types that are common among real people, such as "raises
   often, but folds to raises", and with a player close to the baseline. See "Recognizing types" below.
-- **Habits** starts from the baseline's habits and corrects how often the opponent folds, calls and raises.
+- **Leaks** takes the opponent for a strong player and looks for a leak: folding or raising more or less often
+  than a strong player would with the same hands. See "A strong player who seldom raises" below.
 - **Strength** looks for the hand strengths at which the opponent folds and raises.
 
 The model that has predicted this opponent best is used. Types has a head start, because it is the only
@@ -79,10 +80,11 @@ hand it does not use it at all, so it opens with the baseline.
 `pokerbot watch --adapt` and the page for playing the bot name the likeliest type.
 
 **Deciding.** For each action the bot estimates the winnings against the opponent as learned, and
-against a player with the baseline's habits. It moves toward the action that gains most from
+against a player with the baseline's habits. A strong player with a leak is compared with the same strong
+player without it instead. The bot moves toward the action that gains most from
 the difference, if that action also looks better in itself.
-The move grows with the trust and the expected gain, and never passes 95% of the way. With the habits and
-strength models it also grows with the number of decisions seen.
+The move grows with the trust and the expected gain, and never passes 95% of the way. With the
+strength model it also grows with the number of decisions seen.
 It never raises more often than the baseline when there are chips to call. That includes the button's
 first raise before the flop.
 
@@ -1795,3 +1797,88 @@ difference may also be luck.
 
 **Still not tested:** strong strategies that nobody has used, with other bet sizes and other groups of cards; an opponent who misleads the bot on
 purpose; and other people than the online players of 2009. The first is part of the test of the full bot, before this counts as settled.
+
+## A strong player who seldom raises
+
+Run N showed that adapting costs 41.7 ± 10.5 bb/100 against `leaky-passive`, a strong player who checks or calls instead of 60% of the
+raises. Main had the same fault. The limit for this bot is not to lose significantly to strong players, so it had to go.
+
+**How the parts were judged.** In the tables below, someone who knows the player's exact habits works out what each action is
+worth, and each bot's choices are valued with that, as in "Tables of what people do with each hand". This leaves out most of the luck.
+
+**The way of shifting is fine.** A bot that is given this player's true habits wins 14.1 ± 7.1 more than without adapting, in
+real winnings (100 sessions of 100 deals, seed 9901). So the picture of the player was wrong.
+
+**The cause.** With full trust in the habits model the bot loses 70 ± 16 by adapting. Nearly all of it comes from betting too often after the
+flop when it may check. That model corrected how often the player folds, calls and raises in each spot, and kept the order of the hands.
+But how often someone folds also depends on the hands they hold. Who seldom raises still holds strong hands after a check or a call, so
+they fold less later and win more often when they call. That is no second mistake. The model took it for one and expected calls with weak
+hands. With only the bot's chance of winning after a call corrected, a loss of 73 becomes a gain of 17.
+
+**The fix: leaks instead of habits.** The new model takes the player for strong, with the four strong tables, and looks for a leak:
+how many times as often as usual they fold, and how many times as often they raise, whatever their hand. There are seven steps for each, from
+a quarter to four times as often.
+
+- Every action is weighed with the hands that the player could hold at that point, given the same leak on the streets before. So what
+  follows from a leak does not look like another one.
+- Each of the ten kinds of spot has its own leak, but the spots are tied together: a leak seen in one is expected in the others until they
+  show something else. The model starts at even odds that there is no leak.
+- The player with a leak is compared with the same strong player without it, no longer with the bot's own habits. So the
+  bot only shifts for the leak, and not for how two strong strategies differ. The types and the strength model are compared with the bot's own
+  habits as before.
+- Solving against habits uses the same leaks.
+
+The rule of run N for when to trust the model stays as it is.
+
+**Practice, valued with the true habits,** adapting less not adapting:
+
+| Opponent | Habits, full trust | Leaks, full trust | Leaks, with the trust rule |
+| --- | --- | --- | --- |
+| `leaky-passive` | -70 ± 16 | +5 ± 7 | +6.6 ± 5.1 and +1.7 ± 8.4 (seeds 9912, 9915) |
+| The bot's own strategy | -24 | -5.8 | -0.6 and -0.2 |
+| `leaky-calls` | 659 | 811 ± 32 | 700 (habits: 629) |
+| `leaky-folds` | +13 | +14 | +5 to +6.5 |
+
+Someone who knows `leaky-passive` would gain 18 to 20 this way. The bot still loses 12 to 30 in the first 40 deals or so, before it
+knows the player, and wins about 13 after that.
+
+- **Strong players with other strategies,** with the trust rule (48 sessions of 150 deals, seed 9914): `big` -1.7 ± 1.2, `small` -1.4 ± 0.8,
+  `100bb-v1` -1.9 ± 1.1. A lower margin (`strong_margin` 0 to 2) costs more there, so it stays at 4.
+- **18 weak players** (6 sessions of 100 deals each, seed 9921): +40.2 with leaks and +40.4 with habits.
+- **All 57 practice opponents,** real winnings (6 sessions of 200 deals each, seed 9930): 11.6 ± 14.8 more on average than before, and
+  0.0 in the middle. Those that change style did not get worse.
+- **The price:** `steady-bettor`, a script that bets with random cards, pays 92 instead of 124 (24 more sessions, seed 9931, 32.6 ± 26.7 less). A leak
+  model expects sensible cards behind a bet. The types read that opponent about as well as the habits did.
+
+**Tried without use:** learning the habits separately for each strength of hand (-60 and -70 against `leaky-passive` with full trust);
+counting folds, calls and raises against what the player's likely hands would do (-42 and -46); and the leaks that the types already have
+in their row for strong players (-13).
+
+## Plan for run O: a strong player who seldom raises
+
+Written before the run. The settings do not change after this point.
+
+"New" is this branch at the commit that adds this plan, "before" is pull request 35 at e1a8ab2, and "main" is main at f4687f4. All
+play `stack-sizes-v2` with 100 big blinds and don't solve. Everything is played to the end, also if a mark is missed early. The 95%
+ranges use Student's t with the number of sessions.
+
+- **Strong players who seldom raise:** `leaky-passive` with the bot's own strategy (200 sessions), with `big` (100) and with v1
+  (100) as its strategy. The last two were not used for the fix. 300 deals, seed 2081.
+- **Strong players:** `big`, `small` and the published strategy with 150 sessions each, `100bb-v1` with 300, and f30, v1
+  and the bot's own v2 with 100 each. 300 deals, seed 2081.
+- **Strong players with another leak:** the six of run H and `leaky-calls`, 50 sessions of 300 deals each, seed 2081.
+- **Weak players:** `python -m pokerbot.score`, 40 sessions of 300 deals for each of the 18, seed 101.
+- **Players who change style:** `switches-to-maniac`, `baits-then-calls` and `leaky-switches`, 50 sessions of 300 deals each, seed 2081.
+- **`maniac` once more,** main, before and new, 100 sessions, seed 102. Run N showed 6.9 ± 4.9 less than main there, which may be luck.
+
+Marks:
+
+1. **Main mark:** against `leaky-passive` with the bot's own strategy, the whole range of the gain over before is above zero, and that of what adapting
+   wins more than the baseline is above -10.
+2. Averaged over the two other strategies who seldom raise, the range of the gain over before is above zero.
+3. Against each of the seven strong strategies the range of what adapting wins more than the baseline is above -5, and that of the
+   gain over before does not lie wholly below zero.
+4. Averaged over the 18 weak players, the range of the gain over before does not lie wholly below zero, and its lower end is above -3.
+5. From `leaky-calls` the new bot wins at least 100 more than the baseline. Averaged over the six leaky players of run H, the range of the
+   gain over before does not lie wholly below zero.
+6. Averaged over the three who change style, the range of the gain over before does not lie wholly below zero.

@@ -330,7 +330,7 @@ function drawPanels() {
   $("moved").style.width = percent(trust > 0 ? moved : 0);
   $("read").textContent = trust <= 0 ? "It is playing its standard strategy, because it has found nothing in your play that it can use."
     : ({types: `You look like a player who ${type} (${percent(type_chance)} likely). `,
-        habits: "It has a read on how often you fold, call and raise in each spot. ",
+        leaks: "It has noticed that you fold or raise more or less often than a strong player with the same hands. ",
         strength: "It has a read on how strong your hand is when you fold, call or raise. "})[model] +
       (decisions ? `That changed ${moved < .01 ? "less than 1%" : percent(moved)} of its play over its last ${decisions === 1 ? "decision" : decisions + " decisions"}. It changes more as it sees more hands.`
         : "It has made no decisions since you started it.");
