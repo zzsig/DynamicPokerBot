@@ -2142,6 +2142,12 @@ river, in bb/100 (32 spots, seed 6122, the same for both versions, without pull 
   of the six habits pay clearly more, two clearly less, and all pay less than 75.
 - It is the other side of what this version is for. It recognizes a strong player with a leak sooner, so it wins more from a real one, and it
   believes a faked one as well. After 300 hands its trust is 0.93 and 0.98 for the first two (six sessions each), against 0.14 and 0.45 before.
-- What it costs to show such a habit is not part of these numbers.
+- On 64 other spots (seed 6132, both versions with pull request 36, by the thread that tests the full bot) it is the same picture. Folding too much pays 25 ± 12
+  before and 43 ± 17 now against the play page's bot, 21 ± 12 and 167 ± 38 against the full bot. Betting too much pays 14 ± 6 and 42 ± 10, 8 ± 4 and 170 ± 34.
+- **Showing the habit costs far less than it wins.** Against this version without solving (200 sessions, seed 6131, by the thread that works on solving), the
+  faker loses this much more than near-GTO play, in hands 1 to 100 and 101 to 300: folds 16.6 ± 7.4 and 14.6 ± 6.7, bets 0.3 ± 8.6 and 6.2 ± 7.9,
+  never raises -1.7 ± 9.5 and 3.9 ± 6.7, `nit` -5.1 ± 12.3 and 13.2 ± 7.7, `station` -16.3 ± 12.5 and 3.5 ± 7.6. Calling too much was not played.
+- Only six of the twelve false habits of FULL-BOT.md were played with this version. `maniac`, the three that start after the flop and the two that
+  fake the sizes of bets are unknown.
 
 **Before the full bot goes on the play page this needs a repair:** a check whether the habit also shows in bigger pots.
