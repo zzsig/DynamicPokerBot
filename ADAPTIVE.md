@@ -2104,7 +2104,8 @@ it is an open question of its own (pull request 36). A loss of up to 7 against t
 ## On other hands, the player who seldom raises still costs a little
 
 For the next change, `leaky-passive` was played on 100 new sessions of 300 deals (seed 2085) with this version. There adapting costs 6.9 ± 5.0, though it was +0.6 ± 3.7 in the
-200 sessions of run P. **All 300 sessions together: -1.9 ± 3.0.** So "nothing" was too good. A loss of up to 5 is
+200 sessions of run P. **All 300 sessions together: -1.9 ± 3.0.** (200 more, later, make it
+-4.0 ± 2.4, see the results of run Q.) So "nothing" was too good. A loss of up to 5 is
 possible. **The first 75 hands clearly cost something,** -10.2 ± 6.6 over all 300 sessions, and the rest does not, +0.9 ± 3.5. It is the same with `fourth` in the next section: the loss comes before the bot knows the player. Pull request 35 lost 29.0 ± 4.9 in run P.
 
 ## Two strong strategies that nobody had used: a mark narrowly missed
@@ -2275,7 +2276,10 @@ Someone who knows the repair would pick `folds` up to 20 big blinds.
 Against none of them does the range of new less before lie wholly below zero (mark 6). By adapting the bot wins 651.1 ± 30.7 from `leaky-calls`, 652.4 ± 30.1
 before, and 12.9 ± 2.7 from the six on average, 13.2 ± 2.8 before (mark 5).
 
-Adapting to `leaky-passive` still costs 7.2 ± 5.1 on these hands. This change does not cause that (-0.3 ± 1.7).
+Adapting to `leaky-passive` still costs 7.2 ± 5.1 on these hands. This change does not cause that (-0.3 ± 1.7). 200 more sessions with the version before (seed 2086)
+give the same, -7.2 ± 3.9. With those of run P that makes 500 sessions, and **over all of them adapting costs 4.0 ± 2.4**: 15.4 ± 5.2 in the first 75 hands and
+0.2 ± 2.8 after them. The bot still wins 7.2 ± 3.0 from this player, and 11.3 ± 3.0 without adapting. Before pull request 37, adapting cost 29.0 ± 4.9. What is left
+comes from the first hands, where some strong players are taken for weak ones. A more careful start would be a change of its own.
 
 **With solving** (mark 7), by the thread that works on solving, new less before from the flop on:
 
