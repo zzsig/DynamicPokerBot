@@ -1997,7 +1997,8 @@ with 95% ranges over sessions (Student's t). **Marks 1 to 8 are met.** Mark 9, w
 | v1 | 100 | +17.0 ± 7.9 | -0.2 ± 1.1 | -0.1 ± 1.1 | -0.0 ± 0.2 |
 | v2, the bot's own | 100 | -1.3 ± 6.8 | -0.7 ± 1.3 | -0.7 ± 1.3 | +0.0 ± 0.1 |
 
-- On average over the seven, adapting costs 0.4 ± 0.5, and 0.7 ± 0.6 before. The lowest end of any range is -3.0. `big` and `100bb-v1` are no
+- On average over the seven, adapting costs 0.4 ± 0.5, and 0.7 ± 0.6 before. The lowest end of any range is -3.0. Only against `big` is the
+  cost clear, and it is small: 1.6 ± 1.4. `big` and `100bb-v1` are no
   strangers here, because the repair was found with their recorded hands.
 
 **Weak players:**
@@ -2072,6 +2073,14 @@ with 95% ranges over sessions (Student's t). **Marks 1 to 8 are met.** Mark 9, w
 
 - They were a worry, because the leak model keeps what it learned until a run of bad predictions. It wins far more from them than before.
 
-**The price** is paid by scripts that ignore their cards. In 24 sessions of 200 deals (seed 9931, as in practice) the bot wins 75.4 from
-`steady-bettor`, who bets with any hand in 35% of the cases, and 124.2 before (48.8 ± 30.8 less). The 18 weak players, who are
-made after real people, show no such price.
+**The price** is paid by scripts that ignore their cards. Four practice opponents looked worse or were close to it in the quick check of all
+57, and played again: 24 sessions of 200 deals each, seed 9931, now and with the version before.
+
+| Opponent | Before | Now | Now less before |
+| --- | --- | --- | --- |
+| `steady-bettor`, bets with any hand in 35% of the cases | +124.2 | +75.4 | -48.8 ± 30.8 |
+| `half-bluffer` | +35.7 | +28.9 | -6.8 ± 17.2 |
+| `leaky-gives-up` | +22.0 | +21.6 | -0.4 ± 0.8 |
+| `overbettor` | +72.5 | +73.3 | +0.9 ± 3.0 |
+
+The 18 weak players, who are made after real people, show no such price.
