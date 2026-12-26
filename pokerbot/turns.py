@@ -4,6 +4,7 @@
 
 - adapting: `AdaptiveBot`, which looks one action ahead.
 - solving: `SearchStrategy`, which solves the hand without regard to the opponent.
+- solving-flop: the same from the flop on. It only differs with `--street flop`, like from-flop.
 - adapting-solved: `AdaptiveBot` on top of solving, which is how the play page plays.
 - both: `ExploitingBot`, which solves the turn and river against the opponent's habits.
 - small-bets: the same without its bigger bets.
@@ -22,7 +23,8 @@ sizes each time they bet, and which of the unlikeliest lines are followed.
 
 `--set gto` plays against near-GTO players instead, to see what the bot gives up against them for the
 sake of the others. "stored" is the strategy that the bot starts from. "solved" plays by it as well, but
-solves the turn and river as `SearchStrategy` does.
+solves the turn and river as `SearchStrategy` does. The bot knows its own strategy best, so also meet
+strong players who play another one, with `--opponents-from FOLDER`.
 
 Results are big blinds per 100 hands dealt, including those that end before that street. All ways to
 play are alike there, so those hands add nothing to the difference.
@@ -41,10 +43,11 @@ import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import HOLDS, hand_values, warm_up
-from pokerbot.calibrate import load_prior
+from pokerbot.calibrate import load_prior, stored
 from pokerbot.cards import COMBOS, DECK
 from pokerbot.cli import (
-    add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
+    add_strategy_options, check_file, commit, make_strategy, open_trained, strategy_details,
+    strategy_label)
 from pokerbot.exploit import ExploitingBot
 from pokerbot.late import KnownStrategy, _rate
 from pokerbot.match import play_hand, run_parallel
@@ -53,10 +56,10 @@ from pokerbot.opponents import GtoBot
 from pokerbot.score import SETS
 from pokerbot.search import SearchStrategy, Settings, views
 from pokerbot.sessions import record_hand
-from pokerbot.table import STREETS, Hand, PlayerActed
+from pokerbot.table import BIG_BLIND, STACK, STREETS, Hand, PlayerActed
 from pokerbot.weak import KnownPerson
 
-PLAYERS = ("adapting", "solving", "adapting-solved", "small-bets", "both", "from-flop")
+PLAYERS = ("adapting", "solving", "solving-flop", "adapting-solved", "small-bets", "both", "from-flop")
 NEAR_GTO = ("stored", "solved")
 HOLES = 40  # hands of the bot in each spot
 TRIES = 25  # hands dealt to find one that reaches the turn
@@ -69,6 +72,7 @@ RUNOUTS = 200  # pairs of cards to come that stand for all of them after an all 
 def make_players(strategy, model: OpponentModel, solving: Settings = Settings()) -> dict:
     """Everything here has `decide(view)`."""
     solved = SearchStrategy(strategy, solving)
+    from_flop = replace(solving, first_street="flop")
 
     def exploiting(settings, bigger_bets=True):
         bot = ExploitingBot(strategy, model, learning=False, solving=settings)
@@ -77,10 +81,11 @@ def make_players(strategy, model: OpponentModel, solving: Settings = Settings())
 
     return {"adapting": AdaptiveBot(strategy, model, learning=False),
             "solving": solved,
+            "solving-flop": SearchStrategy(strategy, from_flop),
             "adapting-solved": AdaptiveBot(solved, model, learning=False),
             "small-bets": exploiting(solving, bigger_bets=False),
             "both": exploiting(solving),
-            "from-flop": exploiting(replace(solving, first_street="flop"))}
+            "from-flop": exploiting(from_flop)}
 
 
 def chance_table(view, decide, holes) -> dict:
@@ -239,17 +244,20 @@ class Spot:
 
 
 def play_spot(strategy, prior, person, players, hands: int, name: str,
-              solving: Settings = Settings(), street: str = "turn") -> np.ndarray:
+              solving: Settings = Settings(), street: str = "turn",
+              stack: int = STACK, theirs=None) -> np.ndarray:
     """Chips won from `street` on per hand dealt, by each of `players`, after 0 to `hands` hands.
 
-    `person` is someone from `weak`, or one of `NEAR_GTO`.
+    `person` is someone from `weak`, or one of `NEAR_GTO`. Those play the strategy `theirs`, which is
+    the bot's own if it isn't given.
     """
     model, rng = OpponentModel(prior), Random(f"turns-{name}")
     learner = AdaptiveBot(strategy, model)
     if person in NEAR_GTO:
-        solved = SearchStrategy(strategy, solving)
-        known = KnownStrategy(GtoBot(solved if person == "solved" else strategy))
-        person = GtoBot(strategy)  # both play like this until `street` comes
+        theirs = theirs or strategy
+        solved = SearchStrategy(theirs, solving)
+        known = KnownStrategy(GtoBot(solved if person == "solved" else theirs))
+        person = GtoBot(theirs)  # both play like this until `street` comes
     else:
         known = KnownPerson(person)
     for number in range(rng.randrange(hands + 1)):
@@ -259,7 +267,7 @@ def play_spot(strategy, prior, person, players, hands: int, name: str,
     bots = make_players(strategy, model, solving)
     reached = []
     for number in range(TRIES):
-        hand = Hand.deal(rng, number % 2)
+        hand = Hand.deal(rng, number % 2, stack)
         while not hand.finished and STREETS.index(hand.street) < STREETS.index(street):
             hand.act((bots["adapting"], person)[hand.actor].act(hand.view(), rng))
         if not hand.finished:
@@ -296,6 +304,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--set", choices=(*SETS, "gto"), default="practice")
+    parser.add_argument("--opponents-from", type=Path, metavar="FOLDER",
+                        help="another trained strategy, for the players of `--set gto`")
     parser.add_argument("--players", choices=PLAYERS, nargs="+",
                         default=("adapting-solved", "both"))
     parser.add_argument("--over", choices=PLAYERS, nargs="+", default=("adapting-solved",),
@@ -305,6 +315,8 @@ def main():
                         help="the most hands that the bot has learned from")
     parser.add_argument("--street", choices=("flop", "turn"), default="turn",
                         help="where the players start to play apart")
+    parser.add_argument("--stack", type=int, default=STACK // BIG_BLIND, metavar="BIG_BLINDS",
+                        help="in the hands that are compared. The bot always learns at 100")
     parser.add_argument("--seed", type=int, default=1)
     add_strategy_options(parser, solve=False)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -312,12 +324,17 @@ def main():
     args = parser.parse_args()
     if args.spots < 2 or args.hands < 0:
         parser.error("needs at least 2 spots, and no negative number of hands")
+    if not 1 <= args.stack <= STACK // BIG_BLIND:
+        parser.error(f"--stack must be from 1 to {STACK // BIG_BLIND} big blinds")
     if not set(args.over) <= set(args.players):
         parser.error("--over must be among --players")
+    if args.opponents_from and args.set != "gto":
+        parser.error("--opponents-from is only for --set gto")
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
     prior = load_prior(strategy, strategy_label(args))
+    theirs = stored(open_trained(args.opponents_from)) if args.opponents_from else None
     warm_up()
     kinds = NEAR_GTO if args.set == "gto" else SETS[args.set]
     jobs = [(kind, i) for i in range(args.spots) for kind in kinds]
@@ -326,7 +343,8 @@ def main():
         kind, index = jobs[number]
         name = f"{args.seed}-{index}-{kind}"
         return play_spot(strategy, prior, kind if args.set == "gto" else kinds[kind].meet(name),
-                         args.players, args.hands, name, street=args.street)
+                         args.players, args.hands, name, street=args.street,
+                         stack=args.stack * BIG_BLIND, theirs=theirs)
 
     played = dict(zip(jobs, run_parallel(job, len(jobs), args.workers)))
     results = {kind: {player: np.array([played[kind, i][row] for i in range(args.spots)])
@@ -336,6 +354,7 @@ def main():
         args.save.write_text(json.dumps({
             "commit": commit(), "strategy_sha256": strategy.checksums(), "seed": args.seed,
             **strategy_details(args), "set": args.set, "hands": args.hands, "street": args.street,
+            "stack": args.stack, "opponents_from": str(args.opponents_from or "own"),
             "chips_by_spot": {kind: {player: values.round(3).tolist()
                                      for player, values in rows.items()}
                               for kind, rows in results.items()}}) + "\n")

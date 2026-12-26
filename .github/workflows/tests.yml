@@ -61,3 +61,33 @@ jobs:
               times.append(perf_counter())
               print(f"{level} of {stack} chips in: flop %.1f s, turn %.1f s, river %.2f s" % tuple(np.diff(times)))
           END
+      # The same for the bot that solves the flop against habits, for its whole decision.
+      - run: |
+          PYTHONPATH=tests python - <<'END'
+          from time import perf_counter
+          import numpy as np
+          from conftest import StubStrategy
+          from test_exploit import CARDS, known, raise_to
+          from pokerbot.exploit import ExploitingBot
+          from pokerbot.opponent_model import LOOSENESS, Prior
+          from pokerbot.search import Settings
+          from pokerbot.table import CALL, CHECK, Hand
+          names = [f"{street} {kind}" for street in ("preflop", "flop", "turn", "river")
+                   for kind in ("bet small", "bet medium", "bet large", "raised large")]
+          prior = Prior({name: (0.4, 0.4, 0.2) for name in names}, np.zeros((len(LOOSENESS),) * 2))
+          for stack, start in ((10_000, (CALL, CHECK)), (10_000, (raise_to(300), CALL)),
+                               (10_000, (raise_to(300), raise_to(900), CALL)),
+                               (2_500, (raise_to(250), CALL))):
+              model = known(prior, flop=(80, 10, 10), turn=(80, 10, 10), river=(80, 10, 10))
+              bot = ExploitingBot(StubStrategy(), model, solving=Settings(first_street="flop"))
+              hand, times = Hand(CARDS, 0, stack), []
+              for action in start:
+                  hand.act(action)
+              for street in range(2):
+                  began = perf_counter()
+                  bot.decide(hand.view())
+                  times.append(perf_counter() - began)
+                  hand.act(CHECK)
+                  hand.act(CHECK)
+              print(f"{hand.contributed[0]} of {stack} chips in: flop %.1f s, turn %.1f s" % tuple(times))
+          END
