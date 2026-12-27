@@ -40,6 +40,41 @@ files, in `better-start-research/solving-test`.
 blinds, and an opponent who is perfect from the flop on wins 106. With solving, the attacker from the turn did
 not win at 20, 50, 75 or 100 big blinds ([SOLVING.md](SOLVING.md)). Mistakes on the flop stay.
 
+## Against Slumbot, next to GTO Wizard
+
+27 December 2026. GTO Wizard's public test closed on 18 December, so the bot could not play it. Both have played
+[Slumbot](https://slumbot.com), a strong bot and the 2018 champion of the yearly computer poker competition. The
+bot played 10,000 hands there, with 200 big blinds and stacks that start over in every hand. That number was
+fixed before the first hand.
+
+| Against Slumbot | bb/100 | Hands |
+| --- | --- | --- |
+| **This bot**, as on the page for playing (turn and river solved, adapting) | **-13.9 ± 10.9** | 10,000 |
+| This bot, if it had not adapted (from the same hands) | -2.7 ± 9.6 | |
+| What the adapting changed | -11.3 ± 8.7 | |
+| GTO Wizard's AI in 2022 ([paper](https://arxiv.org/abs/2603.23660)) | +19.4, standard deviation 4.1 | 150,000 |
+
+The first three rows have most of the luck taken out (`pokerbot/aivat.py`), and their ranges are 95%. In chips alone
+the bot lost 20.0 ± 32.5.
+
+**The bot loses to Slumbot, and adapting accounts for about 11 of the 14.** After about 30 hands it takes Slumbot
+for a weak player who "raises often, but folds to raises", and still does at the end. The reason is one habit:
+when Slumbot raised last before the flop and then bets on it, it bets about half the pot in 98% of the cases. The
+bot expects strong players to choose that size in about 40%, and this type of weak player in 76 to 90%. Everything
+else together speaks for a strong player. Without adapting, no clear winner would be seen.
+
+**What this does not say.** The distance to GTO Wizard is about 33 bb/100 here, but results against the same opponent
+don't add up exactly, so this is not what the bot would lose against GTO Wizard. Slumbot may also have changed since
+2022. And the strategy for 200 big blinds was trained for this match (400,000 boards). It is not part of the default
+download, which ends at 100.
+
+"If it had not adapted" counts each hand by how much more or less often plain play would have bet that way. These counts
+are 0.999 ± 0.005 on average and have to be 1. This way of looking at the hands was added after the first 97 of them.
+One more hand was cut off when the machine restarted. In blocks of 1,000 hands the score was
++1, -40, +10, -17, +3, -28, -8, -4, -39 and -18, and adapting changed it by -1, -15, 0, -24, -2, +7, -31, -7, -24 and
+-17. The hands were played by commits 9e1f527 (the first 93) and 19c36cb, with the bot of main 32555ac, and scored
+by c155a18. They are kept with the project's files, in `slumbot-match`, with the plan written before the match.
+
 ## Our long-trained strategy for 100 big blinds
 
 This one is not the default, but later results are compared with it. It was trained for 100 big blinds only,

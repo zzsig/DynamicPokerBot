@@ -174,6 +174,7 @@ has none. The site is free and shared by everyone, so the bot plays one hand at 
 its requests. The first command plays and counts the chips won. The second one plays nothing: it takes most
 of the luck out of these hands, which `pokerbot/aivat.py` explains, and also tells what the bot would have won
 without adapting. It needs the same options as the first, and can run while the match is still going on.
+`MEASUREMENTS.md` has the result of 10,000 hands: the bot lost 13.9 ± 10.9 big blinds per 100 hands.
 
 `--help` after any command lists its options. The same `--seed` always gives the same result.
 
