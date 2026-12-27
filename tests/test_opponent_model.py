@@ -12,11 +12,12 @@ from pokerbot.cards import COMBOS
 from pokerbot.match import play_hand
 from pokerbot.opponent_model import (
     EVERY_POT, LOOSENESS, POTS, Beliefs, LeakModel, LearningSettings, OpponentModel, Prior,
-    StrengthModel, TypeModel, _scores, follow, habit_chances, leaking, legal_mask, normalize,
+    StrengthModel, TypeModel, _scores, _softmax, follow, habit_chances, leaking, legal_mask, normalize,
     shown_chance, style_likelihood, style_means)
 from pokerbot.opponents import OPPONENTS, StyleBot
 from pokerbot.player_types import (
-    BLIND, LEAKS, NEAR_BASELINE, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types, spot_of)
+    BLIND, LEAKS, NEAR_BASELINE, NO_TASTE, SAMPLES, SPOTS, STEPS, TASTES, hand_steps, kind_of,
+    player_types, spot_of)
 from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
 from pokerbot.table import (
@@ -584,7 +585,7 @@ def test_a_weak_player_is_soon_told_from_the_baseline():
     assert np.mean(trust) > 0.8
 
 
-@pytest.mark.parametrize("strategy", range(4))
+@pytest.mark.parametrize("strategy", range(6))
 def test_a_strong_player_is_soon_recognized_and_stays_so(strategy):
     """Final test K: after 300 hands the bot still took one in six for a weak player."""
     for seed in range(2):
@@ -593,6 +594,37 @@ def test_a_strong_player_is_soon_recognized_and_stays_so(strategy):
             model.learn(record, None)
             near.append(model.shares[-1])
         assert min(near[60:]) > 0.9 and np.mean(near) > 0.75, seed
+
+
+class OneSize(OfType):
+    """Someone who makes every bet and raise after the flop with the same share of the pot."""
+
+    def __init__(self, name, seed, share, strategy=0):
+        super().__init__(name, seed, strategy)
+        self.share = share
+
+    def act(self, view, rng):
+        action = super().act(view, rng)
+        if action.kind != "raise" or view.street == "preflop":
+            return action
+        return view.raise_to(max(view.street_bets) + round(self.share * (view.pot + view.to_call)))
+
+
+@pytest.mark.parametrize("share, strategy", [(0.33, 0), (0.5, 1), (0.5, 4), (1.0, 2), (1.0, 5), (1.5, 3)])
+def test_a_strong_player_who_likes_one_size_is_recognized(share, strategy):
+    """The bot took Slumbot for a weak player during 10,000 hands, because it nearly always bets half the pot."""
+    for seed in range(2):
+        model, near = TypeModel(make_prior()), []
+        for record in hands_against(OneSize(NEAR_BASELINE, seed, share, strategy), 150, seed):
+            model.learn(record, None)
+            near.append(model.shares[-1])
+        assert min(near[75:]) > 0.9, seed
+
+
+@pytest.mark.parametrize("share", [0.33, 0.5, 1.0])
+def test_a_weak_player_who_likes_one_size_is_still_seen_as_weak(share):
+    trust = [learned(OneSize(name, 1, share), 40).trust for name in TYPES]
+    assert np.mean(trust) > 0.85 and min(trust) > 0.4
 
 
 class Caller(OfType):
@@ -1043,7 +1075,7 @@ def test_each_type_judges_the_size_of_a_bet_by_its_own_sizes():
     before = model.read(hand.history[:-1], 1, 0, ("As", "Ah"))
     state, table = before._state.copy(), board_table(("Kc", "8d", "9h"))
     bets = model.by_type(state, 1, before._rows(), table)[:, :, 2]
-    sizes = model.types.bet_sizes(*kind_of(state, 1))[:, hand_steps(state.board), 3]
+    sizes = model.bet_sizes(state, 1)[:, hand_steps(state.board), 3]
     expected = before._joint * bets * sizes
     after = model.read(hand.history, 1, 0, ("As", "Ah"))._joint
     assert after / after.sum() == pytest.approx(expected / expected.sum())
@@ -1063,12 +1095,98 @@ def test_going_all_in_for_little_is_no_sign_of_a_small_bet(before, raise_to, siz
         reader = model.read(hand.history[:-1], 1, 0, ("As", "Ah"), stack)
         joints.append(model.read(hand.history, 1, 0, ("As", "Ah"), stack)._joint)
     state, steps = reader._state, hand_steps(("Kc", "8d", "9h"))
-    sizes = model.types.bet_sizes(*kind_of(state, 1))[:, steps]
+    sizes = model.bet_sizes(state, 1)[:, steps]
     # The chips behind change nothing else, so the two reads differ only by what the size says.
     all_in = joints[0] / sizes[:, :, size:].sum(axis=2)
     chosen = joints[1] / sizes[:, :, size]
     assert all_in / all_in.sum() == pytest.approx(chosen / chosen.sum())
     assert abs(joints[0] - joints[1]).max() > 1e-5
+
+
+def bets_flop(raise_to, stack=STACK, shown=False):
+    """The record of a hand in which the opponent (seat 1) raises, bets the flop and is called or not."""
+    hand = Hand("7s 2h As Ah Kc 8d 9h Js 3c".split(), 1, stack)
+    for action in [Action("raise", 300), CALL, CHECK, Action("raise", raise_to), CALL if shown else FOLD]:
+        hand.act(action)
+    while not hand.finished:
+        hand.act(CHECK)
+    return record_hand(hand, 0)
+
+
+def flop_state():
+    """What the opponent faced in `bets_flop`."""
+    hand = Hand("7s 2h As Ah Kc 8d 9h Js 3c".split(), 1)
+    for action in [Action("raise", 300), CALL, CHECK]:
+        hand.act(action)
+    state = PublicState(1)
+    for event in hand.history:
+        state.apply(event)
+    return state
+
+
+def test_the_same_size_again_says_less_and_less():
+    """At first it may be typical of a type. Later it is only what this player likes."""
+    model, state, said = TypeModel(make_prior()), flop_state(), []
+    for _ in range(12):
+        seen = np.log(model.bet_sizes(state, 1)[..., 1].mean(axis=1))
+        said.append(seen.max() - seen.min())
+        model.learn(bets_flop(300), None)
+    assert said[0] > 0.3 and said[-1] < 0.25 * said[0]
+    assert model.bet_sizes(state, 1)[..., 1].min() > 0.7
+
+
+def test_half_of_the_players_have_no_taste_as_far_as_the_bot_knows_at_first():
+    model, others = TypeModel(make_prior()), len(TASTES) - 1
+    for state in (flop_state(), river(200), river(2000)):  # a bet, and raises of two sizes of bets
+        expected = np.average(model.types.sizes_by_taste(*kind_of(state, 1)), axis=1,
+                              weights=[NO_TASTE, *[(1 - NO_TASTE) / others] * others])
+        assert model.bet_sizes(state, 1) == pytest.approx(expected)
+
+
+def test_a_taste_is_learned_in_each_spot_by_itself_and_fades():
+    model, fresh, state = TypeModel(make_prior()), TypeModel(make_prior()), flop_state()
+    for _ in range(10):
+        model.learn(bets_flop(300), None)
+    spot = spot_of(kind_of(state, 1)[0])
+    assert all(logs.any() == (spot == here) for here, logs in model._tastes.items())
+    river_bet = river()
+    assert spot_of(kind_of(river_bet, 1)[0]) != spot
+    assert (model.bet_sizes(river_bet, 1) == fresh.bet_sizes(river_bet, 1)).all()
+    assert abs(model.bet_sizes(state, 1) - fresh.bet_sizes(state, 1)).max() > 0.3
+    learned_so_far = model._tastes[spot].copy()
+    model.fade(0.5)
+    assert model._tastes[spot] == pytest.approx(0.5 * learned_so_far)
+    model.fade(0)
+    assert model.bet_sizes(state, 1) == pytest.approx(fresh.bet_sizes(state, 1))
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_the_chance_of_each_taste_follows_bayes(shown):
+    """By the hands that each type bets with, or by the one that was shown."""
+    model, record, state = learned(OfType(TYPES[0], 1), 3).models["types"], bets_flop(900, shown=shown), flop_state()
+    spot, before = spot_of(kind_of(state, 1)[0]), copy.deepcopy(model._tastes)
+    chances = model.types.sizes_by_taste(*kind_of(state, 1))[..., 3]  # one and a half pots
+    if shown:
+        assert record.shown is not None
+        expected = chances[:, :, hand_steps(state.board)[combo_index(("As", "Ah"))]]
+    else:
+        reader = model.read(record.history[:-2], 1, 0, record.hole)
+        table = board_table(state.board)
+        bets = reader._joint * model.by_type(state, 1, reader._rows(), table)[:, :, 2]
+        expected = np.einsum("tkh,th->tk", chances[:, :, hand_steps(state.board)],
+                             bets / bets.sum(axis=1, keepdims=True))
+    model.learn(record, None)
+    assert model._tastes[spot] - before[spot] == pytest.approx(np.log(expected), abs=1e-6)
+
+
+def test_who_goes_all_in_shows_a_taste_for_that_size_or_a_larger_one():
+    state, model = flop_state(), TypeModel(make_prior())
+    model.learn(bets_flop(180, stack=480), None)
+    # Any size was possible for them with more chips, so this says nothing.
+    assert abs(model._tastes[spot_of(kind_of(state, 1)[0])]).max() < 1e-6
+    model.learn(bets_flop(360, stack=660), None)
+    tastes = _softmax(model._tastes[spot_of(kind_of(state, 1)[0])][-1])
+    assert tastes[1] < 0.2 * tastes[2:5].min()  # a single size, below what they went all in with
 
 
 def test_the_size_of_a_raise_before_the_flop_says_nothing():
@@ -1079,6 +1197,9 @@ def test_the_size_of_a_raise_before_the_flop_says_nothing():
         hand.act(Action("raise", raise_to))
         weights.append(model.read(hand.history, 1, 0, ("As", "Ah"))._joint)
     assert (weights[0] == weights[1]).all()
+    hand.act(FOLD)
+    model.learn(record_hand(hand, 0), None)
+    assert not any(logs.any() for logs in model._tastes.values())
 
 
 def test_before_the_flop_types_play_the_hands_that_people_like():

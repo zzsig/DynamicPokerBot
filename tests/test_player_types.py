@@ -10,7 +10,7 @@ from pokerbot.match import play_hand
 from pokerbot.opponents import OPPONENTS
 from pokerbot.player_types import (
     BET, BET_AGAIN, BLIND, FILE, INTO, KEEPS_ON, LEADS, LEAKS, LIMPED, NEAR_BASELINE, RAISED,
-    RERAISED, SAMPLES, SPOTS, SPREAD, STABS, STEPS, PlayerTypes, hand_steps, kind_of, player_types,
+    RERAISED, SAMPLES, SPOTS, SPREAD, STABS, STEPS, TASTES, PlayerTypes, hand_steps, kind_of, player_types,
     size_bin, spot_of, steps_of)
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
 from pokerbot.table import CALL, CHECK, Action, Hand, PlayerActed
@@ -294,7 +294,7 @@ def test_a_leak_makes_a_strong_player_fold_or_raise_more_with_every_hand(types):
 
 
 def test_each_strong_strategy_has_its_own_rules(types):
-    assert len(types._near) == len(np.load(FILE)["strong"]) == 4
+    assert len(types._near) == len(np.load(FILE)["strong"]) == 6
     unlike = []
     for kind in ("pre raised", "flop bet by leader", "river free nobody second"):
         rules = types.near_rules(kind, 0.5 * (" free" not in kind))
@@ -304,7 +304,7 @@ def test_each_strong_strategy_has_its_own_rules(types):
             expected = np.stack([usual[:, 0], usual[:, 1], usual[:, 2:].sum(axis=1)])
             assert rules[:, number * LEAKS] == pytest.approx(expected, abs=0.02)
         starts = rules[:, ::LEAKS]
-        unlike.append(min(abs(starts[:, a] - starts[:, b]).max() for a in range(4) for b in range(a)))
+        unlike.append(min(abs(starts[:, a] - starts[:, b]).max() for a in range(6) for b in range(a)))
     assert min(unlike) > 0.05
 
 
@@ -314,6 +314,32 @@ def test_the_strong_rules_are_those_of_players_near_the_baseline_without_a_leak(
         strong = types.strong_rules(kind, 0.5, can_raise)
         assert strong.shape == (3, types.strategies, STEPS)
         assert strong == pytest.approx(types.near_rules(kind, 0.5, can_raise)[:, ::LEAKS])
+
+
+def test_a_taste_is_for_one_size_or_two_or_none():
+    assert (TASTES[0] == 1).all() and (TASTES.max(axis=1) == 1).all() and TASTES.min() > 0
+    liked = [tuple(np.flatnonzero(row == 1)) for row in TASTES[1:]]
+    assert sorted(set(liked)) == sorted([(0,), (1,), (2,), (3,), (0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)])
+    assert len(np.unique(TASTES, axis=0)) == len(TASTES)
+
+
+@pytest.mark.parametrize("kind, size", [
+    ("flop bet by leader", 0.0), ("river free self second", 0.0), ("raised", 0.5), ("raised", -1.0)])
+def test_a_taste_changes_the_sizes_of_every_type_and_hand(types, kind, size):
+    usual, sizes = types.bet_sizes(kind, size), types.sizes_by_taste(kind, size)
+    assert sizes.shape == (len(types.names), len(TASTES), STEPS, 4)
+    assert sizes.sum(axis=-1) == pytest.approx(np.ones(sizes.shape[:-1])) and sizes.min() >= 0.005 - 1e-9
+    assert sizes[:, 0] == pytest.approx(0.98 * usual + 0.005)
+    for taste, factors in enumerate(TASTES):
+        odds = (sizes[:, taste] - 0.005) / usual  # in proportion to the factors
+        assert odds / odds.max(axis=-1, keepdims=True) == pytest.approx(np.broadcast_to(factors, odds.shape))
+    only = TASTES[1:5] == 1  # the strongest tastes for one size
+    assert (only == np.eye(4, dtype=bool)).all()
+    assert all(sizes[:, 1 + one, :, one].mean() > 0.6 for one in range(4))
+
+
+def test_two_strong_strategies_bet_only_one_size():
+    assert list(np.load(FILE)["strong"][4:]) == ["only half the pot", "only the pot"]
 
 
 def test_types_are_shared_and_always_the_same():

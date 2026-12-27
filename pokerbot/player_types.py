@@ -9,11 +9,13 @@ different sets of habits in every spot. One further type plays close to the base
 `people.npz` holds the types. They were fitted to 330,328 two-player hands of 3,843 real people in 2009, as
 ADAPTIVE.md describes. Source of the hands: Juho Kim, A Dataset of Poker Hand Histories,
 doi 10.5281/zenodo.24632964, CC BY 4.0. No test opponent of `opponents`, `practice` or `weak` was used.
-`near` holds tables of the same form for the last type. Each was fitted to the play of one of the four strong
-strategies named in `strong`, with 100 big blinds, half against itself and half against casual players.
+`near` holds tables of the same form for the last type. Each was fitted to the play of one of the six strong
+strategies named in `strong`, with 100 big blinds, half against itself and half against casual players. The
+last two bet a single size after the flop, because that changes how often a strong player bets and calls.
 """
 
 from functools import lru_cache
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +44,19 @@ SUITED, CONNECTED, PAIRED = 1.0, 2.0, 1.5
 SIZE_CUTS = (0.42, 0.7, 1.15)  # between the four sizes of bets, as a share of the pot
 RARELY = 0.004  # nobody is certain to take or avoid a legal action
 LEAKS = 60  # sets of habits in each spot for players near the baseline, for each strong strategy
+
+
+def _tastes() -> np.ndarray:
+    """Factors on how often a player bets each of the four sizes, whatever they hold. The first row is no taste."""
+    one = [np.where(np.arange(4) == size, 1, factor) for factor in (0.03, 0.2) for size in range(4)]
+    two = [np.where(np.isin(np.arange(4), pair), 1, 0.05) for pair in combinations(range(4), 2)]
+    return np.array([np.ones(4), *one, *two])
+
+
+# People like some sizes of bets more than others of their type do, and some use a single one. That is no sign of
+# a weak player. So a taste is learned for each spot, and only what goes beyond it says something.
+TASTES = _tastes()
+NO_TASTE = 0.5  # the starting chance that a player of a type bets just the sizes that are usual for it
 
 
 def kind_of(state: PublicState, seat: int) -> tuple[str, float]:
@@ -226,6 +241,15 @@ class PlayerTypes:
             near = (sizes[1] + sizes[2].mean(axis=0)) / 2
             chances = np.concatenate([sizes[0], near[None]])
             self._bets[key] = 0.95 * chances + 0.05 / chances.shape[-1]
+        return self._bets[key]
+
+    def sizes_by_taste(self, kind: str, size: float) -> np.ndarray:
+        """As `bet_sizes`, for each of `TASTES` along a new second axis."""
+        key = "tastes", kind, size
+        if key not in self._bets:
+            liked = self.bet_sizes(kind, size)[:, None] * TASTES[:, None]
+            liked /= liked.sum(axis=-1, keepdims=True)
+            self._bets[key] = 0.98 * liked + 0.02 / liked.shape[-1]
         return self._bets[key]
 
     def near_rates(self, kind: str, situation: str) -> np.ndarray:
