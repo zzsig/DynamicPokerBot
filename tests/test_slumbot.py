@@ -1,6 +1,7 @@
 """Playing against Slumbot, with a made-up site in its place. Nothing here goes online."""
 
 import json
+import math
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from random import Random
 from threading import Thread
@@ -13,7 +14,7 @@ from pokerbot.adaptive import AdaptiveBot
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.slumbot import (
     BOT, PAUSE, SLUMBOT, STACK, WAITS, Busy, NoAnswer, Refused, Table, finished_hands, post,
-    read_actions, read_file, read_hand, replay, report, score_block, write_action)
+    read_actions, read_file, read_hand, replay, report, score_all, write_action)
 from pokerbot.strategy import Decision
 from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
 
@@ -347,7 +348,8 @@ def test_scores_need_slumbots_cards(monkeypatch, tmp_path):
         run(monkeypatch, site, path, "--score", "--gaps", "nearest")
 
 
-def test_each_block_is_scored_by_a_bot_that_knows_the_hands_before(monkeypatch):
+@pytest.mark.parametrize("workers", [1, 3])
+def test_each_hand_is_scored_by_a_bot_that_knows_the_hands_before(monkeypatch, tmp_path, workers):
     class Learner(AdaptiveBot):
         def __init__(self):
             self.strategy, self.learned = StubStrategy(), 0
@@ -365,12 +367,16 @@ def test_each_block_is_scored_by_a_bot_that_knows_the_hands_before(monkeypatch):
                 for action, chance in zip(base.actions, base.probabilities)), base.source)
 
     table, _ = sit_down(FakeSite())
-    hands = [table.play() for _ in range(8)]
-    scores = score_block(Learner(), hands, 5, 7)
-    assert [(line["number"], line["trust"]) for line in scores] == [(5, 0.05), (6, 0.06)]
-    for line, saved in zip(scores, hands[5:]):
+    hands = [table.play() for _ in range(20)]
+    monkeypatch.setattr(slumbot, "BLOCK", 5)
+    for count in (2, 14):  # it goes on after the second hand
+        scores = score_all(Learner, hands[:count], tmp_path / "scores", {}, workers, math.inf)
+    assert [line["number"] for line in scores] == [*range(14)]
+    assert [line["trust"] for line in scores] == pytest.approx([i / 100 for i in range(14)])
+    for line, saved in zip(scores[5:7], hands[5:]):
         reach = slumbot.aivat.score(replay(saved), GtoBot(StubStrategy())).reach
         assert line["counts"] == pytest.approx(reach / line["reach"]) != pytest.approx(1)
+    assert score_all(Learner, hands, tmp_path / "scores", {}, workers, stop=0) == scores  # no more time
 
 
 def test_the_adapting_bot_learns_from_every_hand_once(monkeypatch, tmp_path):

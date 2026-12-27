@@ -52,7 +52,7 @@ STACK = 20_000
 PAUSE = 0.5  # seconds between requests
 WAITS = (5, 15, 60, 300, 900)  # seconds before trying again, when the site is busy or away
 TIMEOUT = 60
-BLOCK = 50  # hands that one process scores at a time
+BLOCK = 120  # hands that are scored before the scores are saved
 BOT, SLUMBOT = 0, 1  # the seats
 LETTERS = {"k": CHECK, "c": CALL, "f": FOLD}
 
@@ -246,30 +246,12 @@ def report(lines: list[dict], scores: list[dict] = ()) -> str:
     return "\n".join(text)
 
 
-def score_block(bot, hands: list[dict], first: int, last: int) -> list[dict]:
-    """Score the hands from number `first` up to `last`, with a new `bot` that learns from all of them."""
-    adapting = isinstance(bot, AdaptiveBot)
-    scores = []
-    for number, saved in enumerate(hands[:last]):
-        hand = replay(saved)
-        if number >= first:
-            score = aivat.score(hand, bot)
-            line = {"number": number, "average": score.average, "parts": score.parts.tolist(),
-                    "reach": score.reach, "fair": score.fair()}
-            if adapting:
-                line["plain"], line["counts"] = aivat.as_played_by(GtoBot(bot.strategy), hand, score)
-                line["trust"] = bot.model.trust
-            scores.append(line)
-        if adapting:
-            bot.hand_over(record_hand(hand, BOT))
-    return scores
-
-
 def score_all(make_bot, hands: list[dict], path: Path, setup: dict, workers: int,
               stop: float) -> list[dict]:
     """Score the hands that have no score in the file at `path` yet, in order, and add them to it.
 
-    The file begins with `setup`, and the code must also be the same for all its scores.
+    Each hand is scored by a bot that has learned from all the hands before it, as in the match. The file
+    begins with `setup`, and the code must also be the same for all its scores.
     """
     if any(not hand["theirs"] for hand in hands):
         raise SystemExit("Slumbot's cards are missing in some hands, so the luck cannot be removed")
@@ -282,15 +264,36 @@ def score_all(make_bot, hands: list[dict], path: Path, setup: dict, workers: int
         raise SystemExit(f"{path} holds scores from other code or settings")
     if not path.exists():
         path.write_text(json.dumps(setup) + "\n")
+    bot, known = make_bot(), 0
+    adapting = isinstance(bot, AdaptiveBot)
+
+    def learn(count):
+        nonlocal known
+        assert count >= known
+        if adapting:
+            for saved in hands[known:count]:
+                bot.hand_over(record_hand(replay(saved), BOT))
+        known = count
+
+    def score_hand(number):
+        learn(number)  # every process has its own bot, and gets its hands in order
+        hand = replay(hands[number])
+        score = aivat.score(hand, bot)
+        line = {"number": number, "average": score.average, "parts": score.parts.tolist(),
+                "reach": score.reach, "fair": score.fair()}
+        if adapting:
+            line["plain"], line["counts"] = aivat.as_played_by(GtoBot(bot.strategy), hand, score)
+            line["trust"] = bot.model.trust
+        return line
+
     while len(scores) < len(hands) and time.monotonic() < stop:
-        starts = range(len(scores), len(hands), BLOCK)[:workers]
-        blocks = run_parallel(lambda i: score_block(make_bot(), hands, starts[i],
-                                                    min(starts[i] + BLOCK, len(hands))),
-                              len(starts), workers)
+        learn(len(scores))
+        numbers = range(len(hands))[len(scores):len(scores) + BLOCK]
+        block = run_parallel(lambda i: score_hand(numbers[i]), len(numbers), workers)
         with path.open("a") as file:
-            for line in (line for block in blocks for line in block):
+            for line in block:
                 file.write(json.dumps(line) + "\n")
-                scores.append(line)
+        scores += block
     return scores
 
 
