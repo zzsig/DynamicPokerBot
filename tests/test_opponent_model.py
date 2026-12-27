@@ -782,13 +782,10 @@ def test_a_habit_that_always_shows_is_expected_in_big_pots(habit):
         assert model.trust == 1 and model.trust_in_pot(3000) > 0.9, seed
 
 
-# Who looks strong is doubted more. The trust in the types itself already is the chance that they are weak.
-@pytest.mark.parametrize("best, strong, every", [
-    ("types", 0.25, 0.8), ("leaks", 0.0, 0.8), ("leaks", 0.25, 0.7), ("leaks", 1.0, 0.4), ("strength", 1.0, 0.4)])
-def test_the_trust_in_big_pots_follows_bayes(monkeypatch, best, strong, every):
-    model = OpponentModel(make_prior())
-    monkeypatch.setattr(TypeModel, "shares", np.array([1 - strong, strong]))
-    monkeypatch.setattr(opponent_model, "EVERY_POT", {"weak": 0.8, "strong": 0.4})
+@pytest.mark.parametrize("best", ["types", "leaks", "strength"])
+def test_the_trust_in_big_pots_follows_bayes(monkeypatch, best):
+    model, every = OpponentModel(make_prior()), {"types": 0.8, "leaks": 0.4, "strength": 0.6}[best]
+    monkeypatch.setattr(opponent_model, "EVERY_POT", {"types": 0.8, "leaks": 0.4, "strength": 0.6})
     monkeypatch.setattr(OpponentModel, "best", best)
     monkeypatch.setattr(OpponentModel, "trust", 0.5)
     monkeypatch.setattr(opponent_model, "POTS", (1000, 2000))
@@ -808,16 +805,14 @@ def test_the_trust_in_big_pots_follows_bayes(monkeypatch, best, strong, every):
     assert model.trust_in_pot(1001) == model.trust_in_pot(2000) < 0.5
 
 
-def test_a_weak_player_read_by_the_leak_model_is_trusted_more_in_big_pots_than_a_strong_one(monkeypatch):
-    """What weak players do in big pots is known from real people. A strong one may only pretend."""
-    monkeypatch.setattr(OpponentModel, "best", "leaks")
+def test_only_the_types_are_expected_in_big_pots_from_the_start(monkeypatch):
+    """What weak players do in big pots is known from real people. Who plays well otherwise may only pretend."""
     monkeypatch.setattr(OpponentModel, "trust", 1.0)
-    trust = []
-    for strong in (0.0, 1.0):
-        monkeypatch.setattr(TypeModel, "shares", np.array([1 - strong, strong]))
-        trust.append(OpponentModel(make_prior()).trust_in_pot(2 * STACK))
-    assert trust == pytest.approx([EVERY_POT["weak"], EVERY_POT["strong"]])
-    assert trust[0] > trust[1] + 0.3
+    trust = {}
+    for best in ("types", "leaks", "strength"):
+        monkeypatch.setattr(OpponentModel, "best", best)
+        trust[best] = OpponentModel(make_prior()).trust_in_pot(2 * STACK)
+    assert trust["types"] > 0.9 and trust["leaks"] == trust["strength"] == pytest.approx(0.5)
 
 
 def test_each_action_counts_for_the_pot_with_the_bet_to_call():

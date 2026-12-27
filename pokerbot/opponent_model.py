@@ -38,10 +38,10 @@ SMALLEST_RATE = 0.005
 PLENTY = 1e6  # so many decisions that `evidence` holds nothing back
 # A habit holds in every pot, or only in pots of up to one of these sizes (in chips, with the bet to call).
 POTS = (500, 700, 1000, 1400, 2000, 2800, 4000, 5600)
-# The starting chance that it holds in every pot. The sizes share the rest equally. The types of weak players come
-# from what real people did in pots of all sizes. But who plays like a strong player with a leak may well play
-# better, or stop pretending, when it gets expensive.
-EVERY_POT = {"weak": 0.9, "strong": 0.5}
+# The starting chance that it holds in every pot, for each model. The sizes share the rest equally. Real people who are
+# read by the types keep their habits in big pots (at least 0.92 for 300 of them, and 1 fits best). For a leak that is
+# not clear, and someone who otherwise plays well may well play better, or stop pretending, when it gets expensive.
+EVERY_POT = {"types": 0.98, "leaks": 0.5, "strength": 0.5}
 BINS = 20  # hand strengths, from 0 to 1, are rounded to this many steps by `StrengthModel`
 
 
@@ -738,10 +738,7 @@ class OpponentModel(Beliefs):
         better than strong play in large pots too. It is taken to hold up to some size, which is learned, or
         in every pot. So the trust never grows with the pot.
         """
-        # The trust in the types is the chance of a weak player already.
-        strong = 0.0 if self.best == "types" else float(self.models["types"].shares[-1])
-        every = strong * EVERY_POT["strong"] + (1 - strong) * EVERY_POT["weak"]
-        logs = np.cumsum(self.by_pot[self.best])
+        logs, every = np.cumsum(self.by_pot[self.best]), EVERY_POT[self.best]
         logs[:-1] += math.log((1 - every) / len(POTS))
         logs[-1] += math.log(every)
         return self.trust * float(_softmax(logs)[np.searchsorted(POTS, pot):].sum())

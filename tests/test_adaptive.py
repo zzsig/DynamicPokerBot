@@ -321,8 +321,8 @@ def test_a_bet_counts_on_a_habit_only_as_far_as_it_holds_in_the_pot_of_the_answe
     base = Decision((CHECK, Action("raise", 600), Action("raise", 9700)), (0.8, 0.15, 0.05), "stub")
     bot, view = AdaptiveBot(stub_strategy, model, learning=False), river_view("Ac Ad")
 
-    def moves(in_big_pots):
-        model.trust_in_pot = lambda pot: 1.0 if pot <= 2000 else in_big_pots
+    def moves(in_big_pots, in_front=1.0):
+        model.trust_in_pot = lambda pot: in_front if pot <= 2000 else in_big_pots
         return np.array(bot.adjust(view, base).probabilities) - base.probabilities
 
     always, doubtful, never = (moves(trust) for trust in (1.0, 0.5, 0.0))
@@ -333,6 +333,8 @@ def test_a_bet_counts_on_a_habit_only_as_far_as_it_holds_in_the_pot_of_the_answe
     values[2] = (values[2] + usual[2]) / 2
     expected = shift(np.array(base.probabilities), values, usual, PLENTY, np.array([1, 1, 0.5]), bot.settings)
     assert doubtful == pytest.approx(expected - base.probabilities) and 0 < doubtful[2] < always[2] / 2
+    # With the same trust in every pot nothing is in doubt about the big ones. The bot only moves less.
+    assert moves(0.5, in_front=0.5) == pytest.approx(always / 2)
 
 
 def test_who_calls_too_much_only_in_small_pots_is_not_put_all_in_from_them(stub_strategy):
