@@ -57,11 +57,15 @@ fixed before the first hand.
 The first three rows have most of the luck taken out (`pokerbot/aivat.py`), and their ranges are 95%. In chips alone
 the bot lost 20.0 ± 32.5.
 
-**The bot loses to Slumbot, and adapting accounts for about 11 of the 14.** After about 30 hands it takes Slumbot
-for a weak player who "raises often, but folds to raises", and still does at the end. The reason is one habit:
-when Slumbot raised last before the flop and then bets on it, it bets about half the pot in 98% of the cases. The
-bot expects strong players to choose that size in about 40%, and this type of weak player in 76 to 90%. Everything
-else together speaks for a strong player. Without adapting, no clear winner would be seen.
+**The bot loses to Slumbot, and adapting makes it clearly worse.** It accounts for about 11 of the 14, and by its range
+for 3 to 20. After about 30 hands the bot takes Slumbot for a weak player who "raises often, but folds to raises",
+and still does at the end. The reason is the size of Slumbot's bets, which is mostly half the pot on the flop:
+when it raised last before the flop and then bets on it, it bets about half the pot in 98% of the cases. The bot
+expects strong players to choose that size in about 40%, and this type of weak player in 76 to 90%. This
+gives more than half of what the bet sizes say against a strong player, and its next bets on later streets give most
+of the rest. Everything apart from bet sizes, taken together, speaks for a strong player. Without adapting, no clear
+winner would be seen. Pull request 39, which protects against habits that are faked in small pots, does not repair
+this read.
 
 **What this does not say.** The distance to GTO Wizard is about 33 bb/100 here, but results against the same opponent
 don't add up exactly, so this is not what the bot would lose against GTO Wizard. Slumbot may also have changed since
