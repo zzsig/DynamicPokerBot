@@ -314,12 +314,13 @@ def test_a_hand_that_failed_at_its_end_does_not_count():
 def test_scores_are_worked_out_next_to_the_match(monkeypatch, tmp_path, capsys):
     path, site = tmp_path / "hands.jsonl", FakeSite()
     monkeypatch.setattr(slumbot, "BLOCK", 4)
+    monkeypatch.setattr(slumbot, "commit", lambda: "older")
     options = ("--gaps", "nearest", "--workers", 2)
     run(monkeypatch, site, path, "--hands", 10, *options)
     asked = len(site.requests)
     run(monkeypatch, site, path, "--score", *options)
     setup, *scores = read_file(path.with_suffix(".scores.jsonl"))
-    assert setup["commit"] and setup["setup"] == read_file(path)[0]["setup"]
+    assert setup["commit"] == "older" and setup["setup"] == read_file(path)[0]["setup"]
     hands = finished_hands(read_file(path))
     assert [line["number"] for line in scores] == [*range(10)] and len(site.requests) == asked
     for line, saved in zip(scores, hands):
@@ -333,9 +334,10 @@ def test_scores_are_worked_out_next_to_the_match(monkeypatch, tmp_path, capsys):
     assert path.read_text().endswith('{"begun"')
     after = read_file(path.with_suffix(".scores.jsonl"))[1:]
     assert after[:10] == scores and [line["number"] for line in after] == [*range(13)]
-    monkeypatch.setattr(slumbot, "commit", lambda: "newer")
-    with pytest.raises(SystemExit, match="other code or settings"):
-        run(monkeypatch, site, path, "--score", *options)
+    for version, message in (("newer", "other code or settings"), (None, "copy made with git")):
+        monkeypatch.setattr(slumbot, "commit", lambda: version)
+        with pytest.raises(SystemExit, match=message):
+            run(monkeypatch, site, path, "--score", *options)
 
 
 def test_scores_need_slumbots_cards(monkeypatch, tmp_path):

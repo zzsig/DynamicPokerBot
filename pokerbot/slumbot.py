@@ -273,7 +273,10 @@ def score_all(make_bot, hands: list[dict], path: Path, setup: dict, workers: int
     """
     if any(not hand["theirs"] for hand in hands):
         raise SystemExit("Slumbot's cards are missing in some hands, so the luck cannot be removed")
-    setup = setup | {"commit": commit()}
+    version = commit()
+    if not version:
+        raise SystemExit("The scores note the version of the code, which needs a copy made with git")
+    setup = setup | {"commit": version}
     first, *scores = read_file(path) or [setup]
     if first != setup:
         raise SystemExit(f"{path} holds scores from other code or settings")
