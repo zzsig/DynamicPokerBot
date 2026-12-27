@@ -2340,6 +2340,7 @@ it, where the habit is real. But the answer to an all in comes in a pot of 200 b
    | | 300 hands | 24 | 1.00 | 0.49 to 1.00 |
 
    So it is 0.98 for the types and 0.5 for the leak and strength models. Someone who fakes a type gets the same credit as a real one, until big pots speak against them.
+   Two limits: the types were made from the same source of hands, so this is no independent evidence. And it says nothing about people who pretend on purpose. Against them, 0.98 is the weak side.
 
 The steps on used hands (`calls`: the 40 sessions above, over not adapting. Weak players: the nine practice kinds and the eight extreme ones, 40 sessions each, seed 105, less main):
 
@@ -2357,6 +2358,17 @@ For the types, 0.98 instead of 0.9 wins 2.0 ± 1.9 more from the nine practice k
 
 Strong players on used hands (seed 2085), less main: `big` +0.2 ± 0.9, `leaky-passive` +0.2 ± 3.0, and `leaky-calls` -29.5 ± 14.1. From that one the bot now wins 622.9 ± 33.0 by adapting,
 652.4 on main. They call every all in, so doubting that costs.
+
+**The reviewer's own callers,** which nobody here had seen (60 sessions of 300 hands each, seed 9301), what adapting costs over not adapting:
+
+| Caller | Main | Now |
+| --- | --- | --- |
+| Up to 10 big blinds | 24.3 ± 7.6 | 9.7 ± 5.8 |
+| Up to 20 | 51.0 ± 12.9 | 2.1 ± 7.8 |
+| Up to 28, a weaker habit | 26.5 ± 7.4 | 3.3 ± 7.0 |
+| Up to 40 | 76.2 ± 14.7 | -6.3 ± 9.8 |
+| Up to 20, with the strategy `third` in big pots | 70.5 ± 11.2 | 4.2 ± 6.6 |
+| Average | 49.7 ± 7.8 | 2.6 ± 5.3 |
 
 What a perfect player wins on the river after a false habit up to 10 big blinds (32 spots, seed 6141, over near-GTO play). The last column of each bot is the version of the plan below, except
 for `folds` and `bets`, which were played with 0.9 for the types and hardly depend on it:

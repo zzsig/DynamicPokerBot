@@ -38,9 +38,10 @@ SMALLEST_RATE = 0.005
 PLENTY = 1e6  # so many decisions that `evidence` holds nothing back
 # A habit holds in every pot, or only in pots of up to one of these sizes (in chips, with the bet to call).
 POTS = (500, 700, 1000, 1400, 2000, 2800, 4000, 5600)
-# The starting chance that it holds in every pot, for each model. The sizes share the rest equally. Real people who are
-# read by the types keep their habits in big pots (at least 0.92 for 300 of them, and 1 fits best). For a leak that is
-# not clear, and someone who otherwise plays well may well play better, or stop pretending, when it gets expensive.
+# The starting chance that it holds in every pot, for each model. The sizes share the rest equally. Real people who
+# are read by the types keep their habits in big pots: 1 fits them best, and less than 0.88 does not fit (see "All
+# in against someone who calls too much in small pots" in ADAPTIVE.md). For a leak that is not clear, and someone
+# who otherwise plays well may well play better, or stop pretending, when it gets expensive.
 EVERY_POT = {"types": 0.98, "leaks": 0.5, "strength": 0.5}
 BINS = 20  # hand strengths, from 0 to 1, are rounded to this many steps by `StrengthModel`
 
