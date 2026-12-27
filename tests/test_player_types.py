@@ -11,7 +11,7 @@ from pokerbot.opponents import OPPONENTS
 from pokerbot.player_types import (
     BET, BET_AGAIN, BLIND, FILE, INTO, KEEPS_ON, LEADS, LEAKS, LIMPED, NEAR_BASELINE, RAISED,
     RERAISED, SAMPLES, SPOTS, SPREAD, STABS, STEPS, TASTES, PlayerTypes, hand_steps, kind_of, player_types,
-    size_bin, spot_of, steps_of)
+    size_bin, spot_of, steps_of, taste_chances)
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
 from pokerbot.table import CALL, CHECK, Action, Hand, PlayerActed
 from test_opponent_model import make_prior
@@ -294,7 +294,7 @@ def test_a_leak_makes_a_strong_player_fold_or_raise_more_with_every_hand(types):
 
 
 def test_each_strong_strategy_has_its_own_rules(types):
-    assert len(types._near) == len(np.load(FILE)["strong"]) == 6
+    assert len(types._near) == len(np.load(FILE)["strong"]) == 4
     unlike = []
     for kind in ("pre raised", "flop bet by leader", "river free nobody second"):
         rules = types.near_rules(kind, 0.5 * (" free" not in kind))
@@ -304,7 +304,7 @@ def test_each_strong_strategy_has_its_own_rules(types):
             expected = np.stack([usual[:, 0], usual[:, 1], usual[:, 2:].sum(axis=1)])
             assert rules[:, number * LEAKS] == pytest.approx(expected, abs=0.02)
         starts = rules[:, ::LEAKS]
-        unlike.append(min(abs(starts[:, a] - starts[:, b]).max() for a in range(6) for b in range(a)))
+        unlike.append(min(abs(starts[:, a] - starts[:, b]).max() for a in range(4) for b in range(a)))
     assert min(unlike) > 0.05
 
 
@@ -338,8 +338,15 @@ def test_a_taste_changes_the_sizes_of_every_type_and_hand(types, kind, size):
     assert all(sizes[:, 1 + one, :, one].mean() > 0.6 for one in range(4))
 
 
-def test_two_strong_strategies_bet_only_one_size():
-    assert list(np.load(FILE)["strong"][4:]) == ["only half the pot", "only the pot"]
+def test_only_a_strong_player_is_expected_to_use_a_single_size():
+    """Real people have mild tastes. Strong tastes explained their bets no better."""
+    chances = taste_chances(8)
+    assert chances.shape == (9, len(TASTES)) and chances.sum(axis=1) == pytest.approx(np.ones(9))
+    assert (chances[:-1] == chances[0]).all()
+    people, strong = chances[[0, -1]]
+    assert people[0] == pytest.approx(0.7) and strong[0] == pytest.approx(0.3)
+    assert TASTES[people > 0].min() == 0.2 and (people > 0).sum() == 5
+    assert (strong[1:] == strong[1]).all() and strong[1] > 0
 
 
 def test_types_are_shared_and_always_the_same():

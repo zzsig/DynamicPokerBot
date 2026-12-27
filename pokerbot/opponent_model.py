@@ -26,8 +26,8 @@ import numpy as np
 
 from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
 from pokerbot.cards import COMBOS
-from pokerbot.player_types import (BLIND, NO_TASTE, SAMPLES, SPOTS, STEPS, TASTES, hand_steps, kind_of,
-                                   player_types, size_bin, spot_of, steps_of)
+from pokerbot.player_types import (BLIND, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types,
+                                   size_bin, spot_of, steps_of, taste_chances)
 from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price
 from pokerbot.table import STACK, Action, BoardDealt
 
@@ -43,7 +43,6 @@ POTS = (500, 700, 1000, 1400, 2000, 2800, 4000, 5600)
 # in against someone who calls too much in small pots" in ADAPTIVE.md). For a leak that is not clear, and someone
 # who otherwise plays well may well play better, or stop pretending, when it gets expensive.
 EVERY_POT = {"types": 0.98, "leaks": 0.5, "strength": 0.5}
-TASTE_START = np.log([NO_TASTE, *np.full(len(TASTES) - 1, (1 - NO_TASTE) / (len(TASTES) - 1))])
 BINS = 20  # hand strengths, from 0 to 1, are rounded to this many steps by `StrengthModel`
 
 
@@ -528,8 +527,10 @@ class TypeModel(Beliefs):
         # Log weights of the habits in each spot, one row for each type.
         self._habits = {spot: np.zeros((len(common), SAMPLES)) for spot in SPOTS}
         self._leaks = {spot: np.zeros(len(self.types._leaks[spot])) for spot in SPOTS}
-        # The same for `TASTES`, so for the sizes that they like to bet. Here the baseline type has a row too.
-        self._tastes = {spot: np.zeros((len(common) + 1, len(TASTES))) for spot in SPOTS}
+        # The same for the sizes that they like to bet (`TASTES`). Here the baseline type has a row too.
+        with np.errstate(divide="ignore"):  # some tastes are only for the baseline type
+            self._taste_start = np.log(taste_chances(len(common)))
+        self._tastes = {spot: np.zeros(self._taste_start.shape) for spot in SPOTS}
         self.seen = 0.0
         self._cache = {}
 
@@ -595,7 +596,7 @@ class TypeModel(Beliefs):
         kind, size = kind_of(state, seat)
         key = "sizes", kind, size
         if key not in self._cache:
-            tastes = np.array([_softmax(row) for row in self._tastes[spot_of(kind)] + TASTE_START])
+            tastes = np.array([_softmax(row) for row in self._tastes[spot_of(kind)] + self._taste_start])
             self._cache[key] = np.einsum("tk,tksz->tsz", tastes, self.types.sizes_by_taste(kind, size))
         return self._cache[key]
 

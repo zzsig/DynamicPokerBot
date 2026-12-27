@@ -9,9 +9,8 @@ different sets of habits in every spot. One further type plays close to the base
 `people.npz` holds the types. They were fitted to 330,328 two-player hands of 3,843 real people in 2009, as
 ADAPTIVE.md describes. Source of the hands: Juho Kim, A Dataset of Poker Hand Histories,
 doi 10.5281/zenodo.24632964, CC BY 4.0. No test opponent of `opponents`, `practice` or `weak` was used.
-`near` holds tables of the same form for the last type. Each was fitted to the play of one of the six strong
-strategies named in `strong`, with 100 big blinds, half against itself and half against casual players. The
-last two bet a single size after the flop, because that changes how often a strong player bets and calls.
+`near` holds tables of the same form for the last type. Each was fitted to the play of one of the four strong
+strategies named in `strong`, with 100 big blinds, half against itself and half against casual players.
 """
 
 from functools import lru_cache
@@ -47,16 +46,30 @@ LEAKS = 60  # sets of habits in each spot for players near the baseline, for eac
 
 
 def _tastes() -> np.ndarray:
-    """Factors on how often a player bets each of the four sizes, whatever they hold. The first row is no taste."""
+    """Factors on how often a player bets each of the four sizes, whatever they hold.
+
+    No taste, four strong and four mild ones for a single size, and six for two sizes.
+    """
     one = [np.where(np.arange(4) == size, 1, factor) for factor in (0.03, 0.2) for size in range(4)]
     two = [np.where(np.isin(np.arange(4), pair), 1, 0.05) for pair in combinations(range(4), 2)]
     return np.array([np.ones(4), *one, *two])
 
 
-# People like some sizes of bets more than others of their type do, and some use a single one. That is no sign of
-# a weak player. So a taste is learned for each spot, and only what goes beyond it says something.
+# A player may bet some sizes more than others of their type do. A taste is learned for each spot, and only what it
+# does not explain says something about the type. Real people have mild tastes. A strong player may well use
+# a single size, because their strategy was worked out for that one.
 TASTES = _tastes()
-NO_TASTE = 0.5  # the starting chance that a player of a type bets just the sizes that are usual for it
+MILD = slice(5, 9)
+NO_TASTE, STRONG_NO_TASTE = 0.7, 0.3  # the starting chance that a real person, and a strong player, has none
+
+
+def taste_chances(people: int) -> np.ndarray:
+    """The starting chance of each taste for so many types of people, and in the last row for a strong player."""
+    chances = np.zeros((people + 1, len(TASTES)))
+    chances[:-1, MILD] = (1 - NO_TASTE) / len(TASTES[MILD])
+    chances[-1] = (1 - STRONG_NO_TASTE) / (len(TASTES) - 1)
+    chances[:, 0] = [NO_TASTE] * people + [STRONG_NO_TASTE]
+    return chances
 
 
 def kind_of(state: PublicState, seat: int) -> tuple[str, float]:

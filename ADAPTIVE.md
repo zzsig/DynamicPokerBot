@@ -70,10 +70,14 @@ Each type is a table of how often its people fold, check or call, and bet or rai
 for 38 kinds of decision and every strength of hand. The tables were fitted to 330,328 hands of 3,843 real
 people, who played for small money in 2009, in Juho Kim's
 [Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.24632964) (CC BY 4.0). See "Tables of what
-people do with each hand" below. The player close to the baseline is described by four tables of the same form,
-each fitted to the play of another strong strategy with 100 big blinds. In each kind of spot they may play like
-any of the four, perhaps with a leak. No strong player is quite like those, so each hand also counts a little for
-them (0.02 nats): a weak player has to keep showing it.
+people do with each hand" below. The player close to the baseline is described by six tables of the same form,
+each fitted to the play of another strong strategy with 100 big blinds. Two of those bet a single size after the
+flop. In each kind of spot they may play like any of the six, perhaps with a leak. No strong player is quite like those, so
+each hand also counts a little for them (0.02 nats): a weak player has to keep showing it.
+
+**Everybody may like some sizes of bets,** or use a single one, and that alone doesn't make them weak. So for every type, the bot learns
+in each kind of spot whether this player prefers one or two of the four sizes. The first bets of an unusual size still say
+something about the type. Once the preference is known, more bets of that size say little.
 
 The bot trusts this read as far as it doubts that the opponent is close to the baseline. Before the first
 hand it does not use it at all, so it opens with the baseline.
@@ -2538,3 +2542,35 @@ In the first 25 to 100 hands the bot that solves against habits loses nothing, w
 of a type (60 sessions, seed 9401) cost 9.5 ± 3.9, on main 9.7 ± 4.8. The bot can't tell them from real weak players before it has seen enough big pots, and real ones are what it is made for.
 
 Mark 1 was missed for the full bot, so the advice is to keep it off the play page. On main the full bot is easier to mislead, so that is no reason against this change.
+
+## A strong player who likes one size of bets
+
+In 10,000 hands against Slumbot (pull request 38), adapting cost the bot 11.3 ± 8.7 bb/100. It took Slumbot for a weak player who raises often but folds to raises,
+with full trust from the first hundred hands to the last. The reason was the sizes of its bets. Slumbot bets about half the pot in 98% of its bets on the flop after it raised
+last, and the bot expected that size of a strong player in 40%. Every such bet counted against a strong player, for 10,000 hands. Everything else that Slumbot did spoke for one.
+
+**The hands against Slumbot were not used to repair this,** and can't show whether a repair works. Instead two strong strategies were trained for practice, with 100 big blinds and
+100,000 boards each. After the flop `half` bets only half the pot, `pot` only the pot, and both can go all in. The fault showed there too: before the
+change adapting costs 9.0 ± 6.0 against `pot`.
+
+**Two changes:**
+
+1. **Sizes that a player likes.** Each type has the sizes that are usual for it, by the strength of the hand. Now a player of any type may like one or two of the four sizes
+   more than that (14 such tastes, and none). The chance of each taste is learned in every kind of spot, for each type by itself, from the hands that the type would hold or from the
+   shown one. Before the first bet, half of the players have no taste. So the first half-pot bets still count against a strong player, the tenth hardly.
+2. **Two more tables of strong play,** for `half` and `pot`, fitted as the other four were, to 100,000 hands each. Who bets only one size also bets more or fewer hands and is called by
+   others, and with the first change alone that still looked like a leak.
+
+Practice, sessions of 300 deals against the two (60 sessions, seed 3001), in bb/100:
+
+| Adapting less not adapting | `half` | `pot` |
+| --- | --- | --- |
+| Main at 32555ac | +0.6 ± 5.8 | -9.6 ± 6.2 |
+| Before (pull request 39) | -0.8 ± 4.8 | -9.0 ± 6.0 |
+| Only the first change | -1.5 ± 3.8 | -5.4 ± 5.6 |
+| **Both** | **-0.4 ± 2.6** | **-2.0 ± 2.3** |
+
+The two tables were fitted to these two players, so the last row flatters the change. It has to be tested on strong players that nobody has fitted or practised on. As a first look, one of the
+two tables was left out each time (24 sessions of 200 hands, seed 72). Without its own table `pot` is taken for strong with a chance of 0.83 after 50 hands, and `half` with 0.89.
+
+@@REST@@

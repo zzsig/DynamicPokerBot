@@ -16,8 +16,8 @@ from pokerbot.opponent_model import (
     shown_chance, style_likelihood, style_means)
 from pokerbot.opponents import OPPONENTS, StyleBot
 from pokerbot.player_types import (
-    BLIND, LEAKS, NEAR_BASELINE, NO_TASTE, SAMPLES, SPOTS, STEPS, TASTES, hand_steps, kind_of,
-    player_types, spot_of)
+    BLIND, LEAKS, NEAR_BASELINE, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types, spot_of,
+    taste_chances)
 from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
 from pokerbot.table import (
@@ -585,7 +585,7 @@ def test_a_weak_player_is_soon_told_from_the_baseline():
     assert np.mean(trust) > 0.8
 
 
-@pytest.mark.parametrize("strategy", range(6))
+@pytest.mark.parametrize("strategy", range(4))
 def test_a_strong_player_is_soon_recognized_and_stays_so(strategy):
     """Final test K: after 300 hands the bot still took one in six for a weak player."""
     for seed in range(2):
@@ -610,7 +610,7 @@ class OneSize(OfType):
         return view.raise_to(max(view.street_bets) + round(self.share * (view.pot + view.to_call)))
 
 
-@pytest.mark.parametrize("share, strategy", [(0.33, 0), (0.5, 1), (0.5, 4), (1.0, 2), (1.0, 5), (1.5, 3)])
+@pytest.mark.parametrize("share, strategy", [(0.33, 0), (0.5, 1), (0.5, 3), (1.0, 2), (1.5, 3)])
 def test_a_strong_player_who_likes_one_size_is_recognized(share, strategy):
     """The bot took Slumbot for a weak player during 10,000 hands, because it nearly always bets half the pot."""
     for seed in range(2):
@@ -622,9 +622,10 @@ def test_a_strong_player_who_likes_one_size_is_recognized(share, strategy):
 
 
 @pytest.mark.parametrize("share", [0.33, 0.5, 1.0])
-def test_a_weak_player_who_likes_one_size_is_still_seen_as_weak(share):
+def test_a_weak_player_who_uses_one_size_is_mostly_still_seen_as_weak(share):
+    """Only one in fifty real people makes 90% of their bets with the same size, so the bot errs with a few of them."""
     trust = [learned(OneSize(name, 1, share), 40).trust for name in TYPES]
-    assert np.mean(trust) > 0.85 and min(trust) > 0.4
+    assert np.mean(trust) > 0.7 and np.median(trust) > 0.95
 
 
 class Caller(OfType):
@@ -1124,22 +1125,33 @@ def flop_state():
     return state
 
 
-def test_the_same_size_again_says_less_and_less():
-    """At first it may be typical of a type. Later it is only what this player likes."""
-    model, state, said = TypeModel(make_prior()), flop_state(), []
+@pytest.mark.parametrize("raise_to, size", [(180, 0), (300, 1), (600, 2), (900, 3)])
+def test_the_same_size_again_soon_speaks_for_a_strong_player(raise_to, size):
+    """Whatever it is. At first a size may be more usual for some type of weak player."""
+    model, state = TypeModel(make_prior()), flop_state()
     for _ in range(12):
-        seen = np.log(model.bet_sizes(state, 1)[..., 1].mean(axis=1))
-        said.append(seen.max() - seen.min())
-        model.learn(bets_flop(300), None)
-    assert said[0] > 0.3 and said[-1] < 0.25 * said[0]
-    assert model.bet_sizes(state, 1)[..., 1].min() > 0.7
+        model.learn(bets_flop(raise_to), None)
+    chances = model.bet_sizes(state, 1)[..., size].mean(axis=1)
+    assert chances[-1] > 0.75 and chances[-1] > chances[:-1].max()
 
 
-def test_half_of_the_players_have_no_taste_as_far_as_the_bot_knows_at_first():
-    model, others = TypeModel(make_prior()), len(TASTES) - 1
+def test_a_player_who_always_uses_one_size_is_followed_for_thousands_of_hands():
+    """Some tastes are ruled out for people from the start, and all others look impossible in the end."""
+    model, state = TypeModel(make_prior()), flop_state()
+    model.learn(bets_flop(300), None)
+    for logs in model._tastes.values():
+        logs *= 10_000
+    sizes = model.bet_sizes(state, 1)
+    assert np.isfinite(sizes).all() and sizes.sum(axis=-1) == pytest.approx(np.ones(sizes.shape[:-1]))
+    model.learn(bets_flop(300), None)
+    assert np.isfinite(model.shares).all()
+
+
+def test_the_bot_starts_with_the_usual_chances_of_each_taste():
+    model = TypeModel(make_prior())
     for state in (flop_state(), river(200), river(2000)):  # a bet, and raises of two sizes of bets
-        expected = np.average(model.types.sizes_by_taste(*kind_of(state, 1)), axis=1,
-                              weights=[NO_TASTE, *[(1 - NO_TASTE) / others] * others])
+        by_taste = model.types.sizes_by_taste(*kind_of(state, 1))
+        expected = np.einsum("tk,tksz->tsz", taste_chances(len(TYPES)), by_taste)
         assert model.bet_sizes(state, 1) == pytest.approx(expected)
 
 
@@ -1186,7 +1198,7 @@ def test_who_goes_all_in_shows_a_taste_for_that_size_or_a_larger_one():
     assert abs(model._tastes[spot_of(kind_of(state, 1)[0])]).max() < 1e-6
     model.learn(bets_flop(360, stack=660), None)
     tastes = _softmax(model._tastes[spot_of(kind_of(state, 1)[0])][-1])
-    assert tastes[1] < 0.2 * tastes[2:5].min()  # a single size, below what they went all in with
+    assert tastes[1] < 0.2 * tastes[2:5].min()  # the taste for a single size that is below the all in
 
 
 def test_the_size_of_a_raise_before_the_flop_says_nothing():
