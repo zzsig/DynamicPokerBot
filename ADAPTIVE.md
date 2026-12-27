@@ -70,14 +70,13 @@ Each type is a table of how often its people fold, check or call, and bet or rai
 for 38 kinds of decision and every strength of hand. The tables were fitted to 330,328 hands of 3,843 real
 people, who played for small money in 2009, in Juho Kim's
 [Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.24632964) (CC BY 4.0). See "Tables of what
-people do with each hand" below. The player close to the baseline is described by six tables of the same form,
-each fitted to the play of another strong strategy with 100 big blinds. Two of those bet a single size after the
-flop. In each kind of spot they may play like any of the six, perhaps with a leak. No strong player is quite like those, so
-each hand also counts a little for them (0.02 nats): a weak player has to keep showing it.
+people do with each hand" below. The player close to the baseline is described by four tables of the same form,
+each fitted to the play of another strong strategy with 100 big blinds. In each kind of spot they may play like
+any of the four, perhaps with a leak. No strong player is quite like those, so each hand also counts a little for
+them (0.02 nats): a weak player has to keep showing it.
 
-**Everybody may like some sizes of bets,** or use a single one, and that alone doesn't make them weak. So for every type, the bot learns
-in each kind of spot whether this player prefers one or two of the four sizes. The first bets of an unusual size still say
-something about the type. Once the preference is known, more bets of that size say little.
+**Everybody may like some sizes of bets** more than others. For every type, the bot learns in each kind of spot whether this player has such a taste.
+Real people have mild ones, and hardly any uses a single size. A strong player may well do that. So always the same size soon speaks for a strong player.
 
 The bot trusts this read as far as it doubts that the opponent is close to the baseline. Before the first
 hand it does not use it at all, so it opens with the baseline.
@@ -2543,34 +2542,108 @@ of a type (60 sessions, seed 9401) cost 9.5 ± 3.9, on main 9.7 ± 4.8. The bot 
 
 Mark 1 was missed for the full bot, so the advice is to keep it off the play page. On main the full bot is easier to mislead, so that is no reason against this change.
 
-## A strong player who likes one size of bets
+## A strong player who uses one size of bets
 
 In 10,000 hands against Slumbot (pull request 38), adapting cost the bot 11.3 ± 8.7 bb/100. It took Slumbot for a weak player who raises often but folds to raises,
-with full trust from the first hundred hands to the last. The reason was the sizes of its bets. Slumbot bets about half the pot in 98% of its bets on the flop after it raised
-last, and the bot expected that size of a strong player in 40%. Every such bet counted against a strong player, for 10,000 hands. Everything else that Slumbot did spoke for one.
+with full trust from the first hundred hands to the last. The reason was the sizes of its bets. After it raised last, 98% of Slumbot's bets on the flop are about half the pot, and
+the bot expected that size of a strong player in 40%. Every such bet counted against a strong player, for 10,000 hands. Everything else that Slumbot did spoke for one.
 
 **The hands against Slumbot were not used to repair this,** and can't show whether a repair works. Instead two strong strategies were trained for practice, with 100 big blinds and
 100,000 boards each. After the flop `half` bets only half the pot, `pot` only the pot, and both can go all in. The fault showed there too: before the
 change adapting costs 9.0 ± 6.0 against `pot`.
 
-**Two changes:**
+**The change: sizes that a player likes.** Each type has the sizes that are usual for it, by the strength of the hand. Now a player may like one or two of the four sizes more than that. The chance of each
+such taste is learned in every kind of spot, for each type by itself, from the hands that the type would hold or from the shown one. Who may have which taste decides what a size says:
 
-1. **Sizes that a player likes.** Each type has the sizes that are usual for it, by the strength of the hand. Now a player of any type may like one or two of the four sizes
-   more than that (14 such tastes, and none). The chance of each taste is learned in every kind of spot, for each type by itself, from the hands that the type would hold or from the
-   shown one. Before the first bet, half of the players have no taste. So the first half-pot bets still count against a strong player, the tenth hardly.
-2. **Two more tables of strong play,** for `half` and `pot`, fitted as the other four were, to 100,000 hands each. Who bets only one size also bets more or fewer hands and is called by
-   others, and with the first change alone that still looked like a leak.
+- **Real people** may have a mild taste for one size, which makes the other three five times rarer. Seven of ten have none. This explains the bets of 24 real people better than no tastes, by 0.4 ± 0.4 nats in their
+  first 100 hands and 3.1 ± 2.2 over up to 300. Strong tastes, which make the other sizes thirty times rarer, explained their first 100 hands no better (0.0 ± 0.6). Of the 2,216 people with 30 or more bets
+  after the flop, 2.1% used one of the four sizes in at least 90% of them, and 0.4% in at least 95%.
+- **A strong player** may have a mild or strong taste for one size, or for two. Three of ten have none. These two numbers are judged from practice, as there are too few strong players to count.
 
-Practice, sessions of 300 deals against the two (60 sessions, seed 3001), in bb/100:
+So one size again and again soon speaks for a strong player, and no longer against one.
+
+**A first version was dropped** (commit 3b88e9e). It gave every type the same tastes and added two tables of strong play, fitted to `half` and `pot`. It worked against these two, but not better against strong players that
+the bot does not know. The reviewer's own three, `third` and `fourth` with all bets set to 0.4, 0.5 or 0.75 of the pot, cost it 9.8 ± 6.9 in the first 100 hands (before the change 14.2 ± 7.2). The cause showed when the
+table of a known strong strategy was left out: with more tables each one has a smaller starting chance in every spot, and with strong tastes the types of people imitated strong play.
+
+How far the bot trusts the read of a weak type, averaged over the first 150 hands, on the same hands for all versions. A low trust is right against strong players and wrong against weak ones. 9 sessions with each of
+eleven strong strategies, without their own table if they have one, and 3 with each of 17 weak players, for each of two seeds (501 and 502):
+
+| Version | Eleven strong | `published` without its table | Nine weak | Eight extreme |
+| --- | --- | --- | --- | --- |
+| Before (pull request 39) | 0.17 | 0.46 | 0.82 | 0.89 |
+| First version | 0.15 | 0.66 | 0.81 | 0.90 |
+| Tastes only for the strong player | 0.11 | 0.48 | 0.81 | 0.85 |
+| **This version** | **0.12** | **0.51** | **0.85** | **0.88** |
+
+A larger credit for every hand (0.05 instead of 0.02 nats) helped against the strong players too, but weak ones were then trusted with 0.67 instead of 0.82, so it was dropped.
+
+`published` stays hard. It is the strategy that differs most from the other three. If the bot does not know it, the chance of a strong player is still only 0.65 after 150 hands. That is probably how it went with Slumbot
+as well: the reviewer split its first 3,000 hands into ten sessions, and the first version saw a strong player in seven of them after 300 hands, but only in one after 100. **So a strong player who is really
+different still costs something in the first 100 to 200 hands.** This change is about the sizes, and does not repair that.
+
+Practice in whole sessions of 300 deals against the two (60 sessions, seed 3001), in bb/100:
 
 | Adapting less not adapting | `half` | `pot` |
 | --- | --- | --- |
 | Main at 32555ac | +0.6 ± 5.8 | -9.6 ± 6.2 |
 | Before (pull request 39) | -0.8 ± 4.8 | -9.0 ± 6.0 |
-| Only the first change | -1.5 ± 3.8 | -5.4 ± 5.6 |
-| **Both** | **-0.4 ± 2.6** | **-2.0 ± 2.3** |
+| First version, with their tables | -0.4 ± 2.6 | -2.0 ± 2.3 |
+| **This version, which does not know them** | **-0.6 ± 3.0** | **-2.9 ± 3.8** |
 
-The two tables were fitted to these two players, so the last row flatters the change. It has to be tested on strong players that nobody has fitted or practised on. As a first look, one of the
-two tables was left out each time (24 sessions of 200 hands, seed 72). Without its own table `pot` is taken for strong with a chance of 0.83 after 50 hands, and `half` with 0.89.
+**Single leaks that are not there.** The leak model still finds one in some of these strangers. Trust in the whole read after 100, 200 and 300 hands, on the same hands (seeds 503 and 504):
 
-@@REST@@
+| Strong player | Before | This version |
+| --- | --- | --- |
+| Eleven strategies without their own table, 6 sessions each | 0.13, 0.20, 0.20 | 0.08, 0.15, 0.16 |
+| of them `pot` | 0.52, 0.45, 0.55 | 0.26, 0.41, 0.50 |
+| of them `published` | 0.63, 0.79, 0.87 | 0.56, 0.85, 0.88 |
+| A strategy like `half` with 200 big blinds, 16 sessions | 0.39, 0.37, 0.40 | 0.00, 0.07, 0.08 |
+
+The reviewer sees the same in the hands against Slumbot: after 300 hands the types see a strong player in eight of ten sessions, but the leak model is trusted in most of them. Three repairs were tried: two more tables of strong play only for
+the leak model, five more, and a price of 0.02 nats for each decision that a leak explains. They bring the 0.16 down to 0.14, 0.14 and 0.05. But each also misses real leaks: averaged over 300 hands, the trust in
+`leaky-tightens-up`, who pays the bot about 60 for it, falls from 0.30 to 0.21, 0.22 and 0.09. So the leak model stays as it is. A leak that isn't there cost little here: against `pot`, adapting costs 2.0 ± 5.8 in
+deals 151 to 225 and wins 1.7 ± 7.6 in the last 75. In 40 sessions of 1,000 deals against `pot` (seed 3010), adapting costs 1.8 ± 3.0 over all, and in the four quarters 1.6 ± 5.2, -0.3 ± 5.9, 9.1 ± 6.5 and
+-3.0 ± 5.4. After the first 250 deals that makes 1.9 ± 3.6: not clearly a loss, and not clearly none. So the plan has a mark for it.
+
+**Strong players with one real leak** seem to pay as much as before: the six pay 4.0 ± 1.8 less than on main at f4a0c0e (50 sessions each, seed 2085). With pull request 39 it was 4.2 ± 2.1 on other hands.
+
+**The price:** a weak player who does use a single size is taken for a strong one more often. Made-up players of each type who always bet half the pot are trusted with 0.90 after 50 hands and those who always bet the pot with 0.77, both
+with 1.00 before. Hardly any real person plays like that, as counted above.
+
+## Plan for run S: strong players with one bet size
+
+Written before the run. The settings do not change after this point.
+
+"New" is the commit that adds this plan, and "before" is pull request 39 at 7dfd2ec. All hands are new, and everything is played to the end. Neither bot solves.
+
+- **Four strong players that nobody has fitted, practised on or looked at.** They were trained for this run (200,000 boards each, 400,000 for the last), three of them with the card groups of `fourth`:
+  1. `thirds` bets a third of the pot after the flop, and nothing else but all in;
+  2. `twothirds` bets two thirds of the pot, opens larger before the flop, other card groups;
+  3. `mix` bets half the pot on the flop and half the pot or the pot later, as Slumbot does, other card groups;
+  4. `mix200` is the same with 200 big blinds, and the bot plays its own strategy for that depth from the Slumbot match.
+
+  100 sessions of 300 deals each, seed 2091, new, before and not adapting.
+- **Long sessions:** `mix` and `mix200`, 40 sessions of 1,000 deals each, seed 2093, new, before and not adapting.
+- **What the bot thinks of the four:** the chance of a strong player, the model it goes by and its trust after 100, 200, 300 and 1,000 hands, 16 sessions each, seed 2094, new and before.
+- **Weak players:** the 18, 80 sessions of 300 deals each, seed 109, new and before.
+- **Other strong players:** `big`, `fourth` and `leaky-passive`, 100 sessions each, `leaky-calls` and the six others with one leak, 50 each, seed 2092, new, before and not adapting.
+- **False habits against anyone:** `calls` in pots of up to 10, 20 and 40 big blinds, `nit`, `station`, `maniac` and `folds` up to 20. 100 sessions of 300 deals each, seed 6161, new and before,
+  and for `calls` not adapting.
+
+Marks:
+
+1. **Main mark:** over all 300 deals, adapting costs at most 2.5 on average against the four new strong players, at most 5 at the end of that range, and at most 5 on average against each.
+2. **The first 75 deals** by themselves: adapting costs at most 8 on average against the four, and at most 15 at the end of that range.
+3. Averaged over the four, new less before is above zero, over all deals and over the first 75, and its range does not lie wholly below zero.
+4. **The price:** averaged over the 18 weak players, the range of new less before is above -3 over 300 hands and above -6 over the first 100.
+5. Against `big`, `fourth` and `leaky-passive` the range of new less before does not lie wholly below zero.
+6. From `leaky-calls`, and averaged over the six, the bot wins at least 90% of what it won by adapting before.
+7. **After the start:** in deals 251 to 1,000 of the long sessions, adapting costs at most 2.5 on average over the two, and at most 6 at the end of that range.
+8. Averaged over the seven false habits, the range of new less before does not lie wholly below zero, and adapting to `calls` costs at most 10 on average with each limit.
+
+Mark 2 is there because the reviewer found nearly all of the loss in the first 100 hands. It allows more than mark 1, because in practice the first 75 deals cost 3.3 ± 11.8 and 5.7 ± 8.9 against `half` and `pot`, and that
+part is known and not repaired.
+
+Reported as well, with no mark: `extreme-1` and `extreme-6`, the two that the bot reads as "plays like most, but bets large". The first version took such players for strong ones more often, and `extreme-1`
+paid it 13.1 ± 8.9 less than before (40 sessions, seed 105; all 18 weak players on average 0.8 ± 1.6 more). This version sees a strong player in that type with a chance of 0.21 after 25 hands, as before (0.20).
