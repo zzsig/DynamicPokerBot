@@ -75,6 +75,9 @@ each fitted to the play of another strong strategy with 100 big blinds. In each 
 any of the four, perhaps with a leak. No strong player is quite like those, so each hand also counts a little for
 them (0.02 nats): a weak player has to keep showing it.
 
+**Everybody may like some sizes of bets** more than others. For every type, the bot learns in each kind of spot whether this player has such a taste.
+Real people have mild ones, and hardly any uses a single size. A strong player may well do that. So always the same size soon speaks for a strong player.
+
 The bot trusts this read as far as it doubts that the opponent is close to the baseline. Before the first
 hand it does not use it at all, so it opens with the baseline.
 `pokerbot watch --adapt` and the page for playing the bot name the likeliest type.
@@ -2538,3 +2541,213 @@ In the first 25 to 100 hands the bot that solves against habits loses nothing, w
 of a type (60 sessions, seed 9401) cost 9.5 ± 3.9, on main 9.7 ± 4.8. The bot can't tell them from real weak players before it has seen enough big pots, and real ones are what it is made for.
 
 Mark 1 was missed for the full bot, so the advice is to keep it off the play page. On main the full bot is easier to mislead, so that is no reason against this change.
+
+## A strong player who uses one size of bets
+
+In 10,000 hands against Slumbot (pull request 38), adapting cost the bot 11.3 ± 8.7 bb/100. It took Slumbot for a weak player who raises often but folds to raises,
+with full trust from the first hundred hands to the last. The reason was the sizes of its bets. After it raised last, 98% of Slumbot's bets on the flop are about half the pot, and
+the bot expected that size of a strong player in 40%. Every such bet counted against a strong player, for 10,000 hands. Everything else that Slumbot did spoke for one.
+
+**The hands against Slumbot were not used to repair this,** and can't show whether a repair works. Instead two strong strategies were trained for practice, with 100 big blinds and
+100,000 boards each. After the flop `half` bets only half the pot, `pot` only the pot, and both can go all in. The fault showed there too: before the
+change adapting costs 9.0 ± 6.0 against `pot`.
+
+**The change: sizes that a player likes.** Each type has the sizes that are usual for it, by the strength of the hand. Now a player may like one or two of the four sizes more than that. The chance of each
+such taste is learned in every kind of spot, for each type by itself, from the hands that the type would hold or from the shown one. Who may have which taste decides what a size says:
+
+- **Real people** may have a mild taste for one size, which makes the other three five times rarer. Seven of ten have none. This explains the bets of 24 real people better than no tastes, by 0.4 ± 0.4 nats in their
+  first 100 hands and 3.1 ± 2.2 over up to 300. Strong tastes, which make the other sizes thirty times rarer, explained their first 100 hands no better (0.0 ± 0.6). Of the 2,216 people with 30 or more bets
+  after the flop, 2.1% used one of the four sizes in at least 90% of them, and 0.4% in at least 95%.
+- **A strong player** may have a mild or strong taste for one size, or for two. Three of ten have none. These two numbers are judged from practice, as there are too few strong players to count.
+
+So one size again and again soon speaks for a strong player, and no longer against one.
+
+**A first version was dropped** (commit 3b88e9e). It gave every type the same tastes and added two tables of strong play, fitted to `half` and `pot`. It worked against these two, but not better against strong players that
+the bot does not know. The reviewer's own three, `third` and `fourth` with all bets set to 0.4, 0.5 or 0.75 of the pot, cost it 9.8 ± 6.9 in the first 100 hands (before the change 14.2 ± 7.2). The cause showed when the
+table of a known strong strategy was left out: with more tables each one has a smaller starting chance in every spot, and with strong tastes the types of people imitated strong play.
+
+How far the bot trusts the read of a weak type, averaged over the first 150 hands, on the same hands for all versions. A low trust is right against strong players and wrong against weak ones. 9 sessions with each of
+eleven strong strategies, without their own table if they have one, and 3 with each of 17 weak players, for each of two seeds (501 and 502):
+
+| Version | Eleven strong | `published` without its table | Nine weak | Eight extreme |
+| --- | --- | --- | --- | --- |
+| Before (pull request 39) | 0.17 | 0.46 | 0.82 | 0.89 |
+| First version | 0.15 | 0.66 | 0.81 | 0.90 |
+| Tastes only for the strong player | 0.11 | 0.48 | 0.81 | 0.85 |
+| **This version** | **0.12** | **0.51** | **0.85** | **0.88** |
+
+A larger credit for every hand (0.05 instead of 0.02 nats) helped against the strong players too, but weak ones were then trusted with 0.67 instead of 0.82, so it was dropped.
+
+`published` stays hard. It is the strategy that differs most from the other three. If the bot does not know it, the chance of a strong player is still only 0.65 after 150 hands. That is probably how it went with Slumbot
+as well: the reviewer split its first 3,000 hands into ten sessions, and the first version saw a strong player in seven of them after 300 hands, but only in one after 100. **So a strong player who is really
+different still costs something in the first 100 to 200 hands.** This change is about the sizes, and does not repair that.
+
+Practice in whole sessions of 300 deals against the two (60 sessions, seed 3001), in bb/100:
+
+| Adapting less not adapting | `half` | `pot` |
+| --- | --- | --- |
+| Main at 32555ac | +0.6 ± 5.8 | -9.6 ± 6.2 |
+| Before (pull request 39) | -0.8 ± 4.8 | -9.0 ± 6.0 |
+| First version, with their tables | -0.4 ± 2.6 | -2.0 ± 2.3 |
+| **This version, which does not know them** | **-0.6 ± 3.0** | **-2.9 ± 3.8** |
+
+**Single leaks that are not there.** The leak model still finds one in some of these strangers. Trust in the whole read after 100, 200 and 300 hands, on the same hands (seeds 503 and 504):
+
+| Strong player | Before | This version |
+| --- | --- | --- |
+| Eleven strategies without their own table, 6 sessions each | 0.13, 0.20, 0.20 | 0.08, 0.15, 0.16 |
+| of them `pot` | 0.52, 0.45, 0.55 | 0.26, 0.41, 0.50 |
+| of them `published` | 0.63, 0.79, 0.87 | 0.56, 0.85, 0.88 |
+| A strategy like `half` with 200 big blinds, 16 sessions | 0.39, 0.37, 0.40 | 0.00, 0.07, 0.08 |
+
+The reviewer sees the same in the hands against Slumbot: after 300 hands the types see a strong player in eight of ten sessions, but the leak model is trusted in most of them. Three repairs were tried: two more tables of strong play only for
+the leak model, five more, and a price of 0.02 nats for each decision that a leak explains. They bring the 0.16 down to 0.14, 0.14 and 0.05. But each also misses real leaks: averaged over 300 hands, the trust in
+`leaky-tightens-up`, who pays the bot about 60 for it, falls from 0.30 to 0.21, 0.22 and 0.09. So the leak model stays as it is. A leak that isn't there cost little here: against `pot`, adapting costs 2.0 ± 5.8 in
+deals 151 to 225 and wins 1.7 ± 7.6 in the last 75. In 40 sessions of 1,000 deals against `pot` (seed 3010), adapting costs 1.8 ± 3.0 over all, and in the four quarters 1.6 ± 5.2, -0.3 ± 5.9, 9.1 ± 6.5 and
+-3.0 ± 5.4. After the first 250 deals that makes 1.9 ± 3.6: not clearly a loss, and not clearly none. So the plan has a mark for it.
+
+**Strong players with one real leak** seem to pay as much as before: the six pay 4.0 ± 1.8 less than on main at f4a0c0e (50 sessions each, seed 2085). With pull request 39 it was 4.2 ± 2.1 on other hands.
+
+**The price:** a weak player who does use a single size is taken for a strong one more often. Made-up players of each type who always bet half the pot are trusted with 0.90 after 50 hands and those who always bet the pot with 0.77, both
+with 1.00 before. Hardly any real person plays like that, as counted above.
+
+## Plan for run S: strong players with one bet size
+
+Written before the run. The settings do not change after this point.
+
+"New" is the commit that adds this plan, and "before" is pull request 39 at 7dfd2ec. All hands are new, and everything is played to the end. Neither bot solves.
+
+- **Four strong players that nobody has fitted, practised on or looked at.** They were trained for this run (200,000 boards each, 400,000 for the last), three of them with the card groups of `fourth`:
+  1. `thirds` bets a third of the pot after the flop, and nothing else but all in;
+  2. `twothirds` bets two thirds of the pot, opens larger before the flop, other card groups;
+  3. `mix` bets half the pot on the flop and half the pot or the pot later, as Slumbot does, other card groups;
+  4. `mix200` is the same with 200 big blinds, and the bot plays its own strategy for that depth from the Slumbot match.
+
+  100 sessions of 300 deals each, seed 2091, new, before and not adapting.
+- **Long sessions:** `mix` and `mix200`, 40 sessions of 1,000 deals each, seed 2093, new, before and not adapting.
+- **What the bot thinks of the four:** the chance of a strong player, the model it goes by and its trust after 100, 200, 300 and 1,000 hands, 16 sessions each, seed 2094, new and before.
+- **Weak players:** the 18, 80 sessions of 300 deals each, seed 109, new and before.
+- **Other strong players:** `big`, `fourth` and `leaky-passive`, 100 sessions each, `leaky-calls` and the six others with one leak, 50 each, seed 2092, new, before and not adapting.
+- **False habits against anyone:** `calls` in pots of up to 10, 20 and 40 big blinds, `nit`, `station`, `maniac` and `folds` up to 20. 100 sessions of 300 deals each, seed 6161, new and before,
+  and for `calls` not adapting.
+
+Marks:
+
+1. **Main mark:** over all 300 deals, adapting costs at most 2.5 on average against the four new strong players, at most 5 at the end of that range, and at most 5 on average against each.
+2. **The first 75 deals** by themselves: adapting costs at most 8 on average against the four, and at most 15 at the end of that range.
+3. Averaged over the four, new less before is above zero, over all deals and over the first 75, and its range does not lie wholly below zero.
+4. **The price:** averaged over the 18 weak players, the range of new less before is above -3 over 300 hands and above -6 over the first 100.
+5. Against `big`, `fourth` and `leaky-passive` the range of new less before does not lie wholly below zero.
+6. From `leaky-calls`, and averaged over the six, the bot wins at least 90% of what it won by adapting before.
+7. **After the start:** in deals 251 to 1,000 of the long sessions, adapting costs at most 2.5 on average over the two, and at most 6 at the end of that range.
+8. Averaged over the seven false habits, the range of new less before does not lie wholly below zero, and adapting to `calls` costs at most 10 on average with each limit.
+
+Mark 2 is there because the reviewer found nearly all of the loss in the first 100 hands. It allows more than mark 1, because in practice the first 75 deals cost 3.3 ± 11.8 and 5.7 ± 8.9 against `half` and `pot`, and that
+part is known and not repaired.
+
+Reported as well, with no mark: `extreme-1` and `extreme-6`, the two that the bot reads as "plays like most, but bets large". The first version took such players for strong ones more often, and `extreme-1`
+paid it 13.1 ± 8.9 less than before (40 sessions, seed 105; all 18 weak players on average 0.8 ± 1.6 more). This version sees a strong player in that type with a chance of 0.21 after 25 hands, as before (0.20).
+
+## Results of run S: seven of eight marks met
+
+Commit 93c3b93 against pull request 39 at 7dfd2ec, on 27 December 2026. Adapting costs less than before against strong players who use one size, and weak players pay the same. Mark 8 is missed: strong
+players who fake a habit in small pots cost 1.9 ± 1.0 more than before.
+
+**Four strong players that nobody has fitted, practised on or looked at** (marks 1 to 3), 100 sessions of 300 deals each, seed 2091, without solving:
+
+| Strong player | Not adapting | New | Before | New less not adapting | Before less not adapting | New less before |
+| --- | --- | --- | --- | --- | --- | --- |
+| `thirds` | +13.6 ± 8.1 | +9.8 ± 8.1 | +2.9 ± 7.9 | -3.8 ± 2.5 | -10.8 ± 5.5 | +7.0 ± 5.4 |
+| `twothirds` | +6.8 ± 8.8 | +7.1 ± 8.9 | +3.1 ± 9.5 | +0.3 ± 2.1 | -3.7 ± 4.6 | +4.0 ± 4.0 |
+| `mix` | +6.6 ± 8.8 | +5.3 ± 8.6 | +4.7 ± 8.6 | -1.3 ± 2.3 | -1.9 ± 2.5 | +0.6 ± 1.8 |
+| `mix200` | +3.0 ± 10.3 | -1.2 ± 10.5 | -0.5 ± 10.9 | -4.2 ± 3.4 | -3.5 ± 4.4 | -0.7 ± 3.1 |
+| **Average** | | | | **-2.2 ± 1.5** | -5.0 ± 2.3 | **+2.7 ± 1.9** |
+
+The first 75 deals by themselves:
+
+| Strong player | New less not adapting | Before less not adapting | New less before |
+| --- | --- | --- | --- |
+| `thirds` | -8.7 ± 7.9 | -16.8 ± 12.1 | +8.1 ± 9.2 |
+| `twothirds` | -0.5 ± 7.6 | -6.6 ± 10.2 | +6.1 ± 6.7 |
+| `mix` | -4.6 ± 9.1 | -7.7 ± 9.1 | +3.1 ± 6.3 |
+| `mix200` | -13.8 ± 12.1 | -10.9 ± 14.5 | -2.9 ± 9.8 |
+| **Average** | **-6.9 ± 5.1** | -10.5 ± 5.4 | +3.6 ± 4.0 |
+
+Marks 1, 2 and 3 are met: adapting costs 2.2 on average and 3.7 at the end of the range (2.5 and 5 allowed), at most 4.2 against one of them (5), and 6.9 and 12.0 in the first 75 deals (8 and 15).
+
+**The gain comes from `thirds` and `twothirds`, the two that use a single size.** Against `mix` and `mix200`, which bet half the pot or the pot as Slumbot does, nothing is clearly better than before:
+adapting cost little there already, apart from the first 75 deals, and that part has not become smaller against `mix200`.
+
+**Long sessions** (mark 7), 40 sessions of 1,000 deals each, seed 2093, over not adapting:
+
+| Strong player | New, all deals | The first 250 | After them | Before, all deals | After the first 250 |
+| --- | --- | --- | --- | --- | --- |
+| `mix` | -0.6 ± 1.3 | -0.1 ± 4.5 | -0.8 ± 1.0 | +0.1 ± 1.6 | -0.7 ± 0.9 |
+| `mix200` | +0.8 ± 2.8 | -1.9 ± 7.6 | +1.8 ± 2.1 | -0.5 ± 3.3 | +2.0 ± 2.3 |
+| Average | +0.1 ± 1.6 | -1.0 ± 4.7 | **+0.5 ± 1.2** | -0.2 ± 1.8 | +0.7 ± 1.3 |
+
+Mark 7 is met: after the start adapting costs nothing. But it cost nothing before the change either. **So these two did not show Slumbot's fault.** `thirds` did, as the next table shows.
+
+**What the bot thinks of the four**, 16 sessions of 1,000 hands each, seed 2094. The chance it gives to a strong player, and its trust in the habits it goes by, after 100, 300 and 1,000 hands:
+
+| Strong player | Strong, new | Strong, before | Trust, new | Trust, before |
+| --- | --- | --- | --- | --- |
+| `thirds` | 1.00, 1.00, 1.00 | 0.11, 0.00, 0.00 | 0.11, 0.61, 0.38 | 0.89, 1.00, 0.98 |
+| `twothirds` | 0.96, 1.00, 1.00 | 0.43, 0.57, 0.59 | 0.04, 0.24, 0.59 | 0.57, 0.52, 0.74 |
+| `mix` | 1.00, 1.00, 1.00 | 0.90, 1.00, 1.00 | 0.00, 0.00, 0.19 | 0.10, 0.00, 0.19 |
+| `mix200` | 1.00, 1.00, 1.00 | 0.97, 1.00, 1.00 | 0.00, 0.31, 0.44 | 0.03, 0.31, 0.44 |
+
+`thirds` shows Slumbot's fault: before the change the bot takes it for a weak player and still does so after 1,000 hands, with full trust. Now it sees a strong player in all four within 100 hands.
+What trust is left comes from the model of a strong player with one leak. It follows small differences between two strong strategies. The long sessions above show that this costs nothing against `mix`
+and `mix200`; the two others were not played that long.
+
+**Weak players** (mark 4), 80 sessions of 300 deals each, seed 109. The 18 pay 51.7 ± 5.9 now and 51.6 ± 6.0 before. **New less before is +0.1 ± 1.1 over 300 hands** and +1.1 ± 1.7 over the first 100,
+where more than -3 and more than -6 was asked for. The mark is met, and this change has no visible price. Single players lie between -2.5 ± 4.6 (`slow-player`) and +5.2 ± 5.8 (`extreme-1`). The two
+that the bot reads as "plays like most, but bets large" come to +5.2 ± 5.8 (`extreme-1`) and -2.3 ± 3.3 (`extreme-6`). Together with pull request 39, which cost 1.9 ± 0.7 on other hands, the weak
+players pay about 1.8 ± 1.3 less than on main at 32555ac.
+
+**Other strong players** (marks 5 and 6), used in practice or in earlier runs, seed 2092. 100 sessions of 300 deals each against `big`, `fourth` and `leaky-passive`, 50 against the seven with one leak
+that the bot wins from:
+
+| Strong player | Not adapting | New | Before | New less before | New less not adapting |
+| --- | --- | --- | --- | --- | --- |
+| `leaky-calls` | +106.7 ± 20.1 | +724.9 ± 30.2 | +725.6 ± 29.4 | -0.7 ± 6.8 | +618.2 ± 37.6 |
+| `leaky-calls-flop` | +6.0 ± 10.3 | +7.1 ± 9.5 | +7.4 ± 9.4 | -0.3 ± 1.2 | +1.1 ± 3.1 |
+| `leaky-folds-river` | +9.4 ± 9.2 | +7.2 ± 9.1 | +8.4 ± 9.3 | -1.1 ± 1.2 | -2.2 ± 1.9 |
+| `leaky-raises-river` | +2.5 ± 10.9 | +0.6 ± 11.5 | +0.6 ± 11.4 | +0.0 ± 1.1 | -1.9 ± 2.5 |
+| `leaky-passive-late` | +7.6 ± 10.8 | +6.9 ± 9.4 | +7.0 ± 9.3 | -0.1 ± 0.6 | -0.7 ± 6.4 |
+| `leaky-bluffs-early` | +5.1 ± 11.6 | +3.1 ± 11.9 | +4.2 ± 11.7 | -1.1 ± 1.3 | -2.0 ± 1.8 |
+| `leaky-tightens-up` | +49.9 ± 12.6 | +95.9 ± 15.2 | +95.7 ± 15.7 | +0.1 ± 2.5 | +46.0 ± 13.3 |
+| average of these six | +13.4 ± 8.5 | +20.1 ± 8.3 | +20.5 ± 8.3 | -0.4 ± 0.6 | +6.7 ± 3.4 |
+| `leaky-passive` | +14.4 ± 6.8 | +13.2 ± 6.9 | +14.1 ± 6.8 | -0.9 ± 1.2 | -1.1 ± 5.2 |
+| `big` | +1.0 ± 8.2 | -0.5 ± 8.5 | -0.3 ± 8.5 | -0.2 ± 1.1 | -1.5 ± 2.0 |
+| `fourth` | +7.5 ± 7.4 | +3.4 ± 7.4 | +3.5 ± 7.4 | -0.1 ± 1.6 | -4.1 ± 2.4 |
+
+Nothing has clearly changed against any of them, so both marks are met. The bot still wins as much from `leaky-calls` by adapting as before (618 and 619), and 94% as much from the six others (6.7 and
+7.1, at least 90% asked for).
+
+**False habits against anyone** (mark 8), 100 sessions of 300 deals each, seed 6161. Someone shows the habit in pots of up to so many big blinds and plays the bot's own strategy in larger ones,
+without knowing the bot:
+
+| Habit | Up to | Not adapting | New | Before | New less not adapting | Before less not adapting | New less before |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `calls` | 10 | +6.1 ± 8.8 | -0.6 ± 8.8 | -0.9 ± 8.8 | -6.7 ± 4.0 | -7.0 ± 4.0 | +0.3 ± 2.1 |
+| `calls` | 20 | +12.5 ± 9.1 | +5.4 ± 9.6 | +7.8 ± 9.8 | -7.1 ± 5.8 | -4.7 ± 5.6 | -2.4 ± 2.4 |
+| `calls` | 40 | +30.3 ± 9.3 | +38.7 ± 11.0 | +40.6 ± 10.6 | +8.4 ± 8.1 | +10.3 ± 7.5 | -1.9 ± 3.2 |
+| `nit` | 20 | +24.9 ± 7.5 | +23.2 ± 7.4 | +22.7 ± 7.5 | -1.7 ± 5.6 | -2.1 ± 5.4 | +0.5 ± 2.1 |
+| `station` | 20 | +18.1 ± 7.0 | +1.6 ± 7.6 | +7.7 ± 8.3 | **-16.5 ± 6.2** | -10.4 ± 6.8 | **-6.2 ± 4.1** |
+| `maniac` | 20 | +21.9 ± 8.9 | +12.4 ± 8.4 | +16.2 ± 8.6 | -9.5 ± 5.9 | -5.7 ± 5.6 | -3.8 ± 3.7 |
+| `folds` | 20 | +31.9 ± 7.5 | +35.9 ± 7.7 | +35.6 ± 7.7 | +4.0 ± 3.2 | +3.8 ± 3.1 | +0.2 ± 1.0 |
+| **Average** | | | | | -4.2 ± 3.3 | -2.3 ± 3.1 | **-1.9 ± 1.0** |
+
+**Mark 8 is missed.** Its second half is met (`calls` costs at most 7.1, 10 allowed), but the average of new less before lies wholly below zero, and nearly all of it comes from `station` and `maniac`,
+who fake a whole type of weak player. Without adapting, the four last habits were played after the run and were not in the plan.
+
+The reason shows when both versions read the same saved hands. Against `station` the chance of a strong player is 0.11 after 100 hands, before 0.18, and against `maniac` 0.47 and 0.57. Someone who
+fakes a type plays all the usual sizes of a strong player in large pots. The strong type now starts by expecting a taste for some sizes (0.7), so such play speaks a little less for it than before. The
+larger part of the loss is older: before this change too, the bot still trusted the faked `station` with 0.79 in a pot of 100 big blinds after 300 hands. That was known from run R, and it is not
+repaired.
+
+**What run S does not show.** Neither bot solves here, while the bot that played Slumbot solves the turn and the river, as the play page's does. So the run shows that the bot now reads strong players
+with one size as strong and that its stored play loses less to them. It does not show how much less it would lose to Slumbot; that takes a second match. In the first 75 deals adapting still costs 6.9
+± 5.1 against a strong player whose strategy is really different.
