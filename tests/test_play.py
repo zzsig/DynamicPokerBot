@@ -200,6 +200,27 @@ def test_with_the_switch_on_the_bot_solves_against_your_habits_from_the_flop_on(
     assert seen == {"preflop", "flop", "turn", "river"}
 
 
+def test_the_solver_adapts_by_the_bots_own_settings(solving):
+    solving.bot.settings = replace(solving.bot.settings, smallest_trust=0.4, smallest_solved=3000)
+    solving.set_flop_play(True)
+    assert solving.solver.reading.settings == solving.bot.settings
+    assert solving.state()["flop_play"]["smallest_stack"] == 3000
+
+
+def test_a_solved_decision_is_not_shifted_once_more(solving, monkeypatch):
+    """The solver has used the habits already."""
+    shifted, adjust = [], solving.bot.adjust
+    monkeypatch.setattr(solving.bot, "adjust",
+                        lambda view, base: shifted.append(view.street) or adjust(view, base))
+    solving.set_flop_play(True)
+    streets = set()
+    for _ in range(3):
+        play_on(solving, Random(4), (0, 1, 0))
+        streets.update(choice.view.street for choice in solving.choices)
+        solving.next_hand(solving.number)
+    assert streets == {"preflop", "flop", "turn", "river"} and set(shifted) == {"preflop"}
+
+
 def test_the_solver_knows_what_was_learned_up_to_the_last_hand(solving):
     solving.set_flop_play(True)
     first = solving.solver
