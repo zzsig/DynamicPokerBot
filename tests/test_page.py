@@ -53,3 +53,20 @@ def test_a_slow_answer_is_explained_until_it_comes(path, wait, lost, waiting):
     assert seen["waiting"] == waiting
     assert seen.get("shown", "") == seen["after"] == "" and not seen["busy"]
     assert bool(seen["error"]) == lost
+
+
+@pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")
+@pytest.mark.parametrize("on, now, over, start", [
+    (False, False, False, "The bot would work out the flop"),
+    (True, True, False, "The bot works out the flop"),
+    (True, False, False, "This hand has its flop already, so this starts with the next one."),
+    (False, True, False, "This hand has its flop already, so this stops with the next one."),
+    (True, False, True, "The bot works out the flop"),
+])
+def test_the_switch_says_when_it_starts_and_stops(on, now, over, start):
+    text = re.search(r"^function flopPlayText\(.*?^}$", PAGE, re.S | re.M).group()
+    given = json.dumps({"on": on, "now": now, "smallest_stack": 1000})
+    run = subprocess.run([NODE, "-e", f"{text}\nconsole.log(flopPlayText({given}, {json.dumps(over)}))"],
+                         capture_output=True, text=True, timeout=30)
+    assert run.stdout.startswith(start)
+    assert ("down to 10 big blinds" in run.stdout) == on

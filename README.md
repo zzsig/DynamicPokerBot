@@ -82,6 +82,11 @@ The bot plays before the flop and on the flop from its stored strategy. On the t
 out its play for the exact cards, bets and stacks, which takes a few seconds on the turn. With
 `--no-solve` it looks those up as well, and `--published` plays the earlier strategy.
 
+Under "The bot's read on you" there is a switch, **Use my habits from the flop on**. With it the bot works out the
+flop, turn and river against the way you play, instead of shifting its standard play a little. In tests that
+won clearly more from weak players. It takes a few seconds more on the flop and turn, and someone who knows
+the bot well can mislead it more easily ([EXPLOITING.md](EXPLOITING.md)). It is off whenever you start the bot.
+
 You and the bot both start with 10,000 chips and take turns on the button. The page shows
 your result, how you play compared with the bot's standard strategy, and how far the bot has
 moved its play because of you. After a hand you can look at the bot's cards and at how it changed its play for you.

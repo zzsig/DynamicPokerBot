@@ -2,7 +2,8 @@
 
 It plays our own trained strategy, works out the turn and river while you play (see
 `pokerbot/search.py`), and shifts its betting to how you play. It downloads the strategy the first
-time.
+time. A switch on the page lets it work out the flop too, and all three streets against your habits
+(see `pokerbot/exploit.py`). It is off at every start.
 
 A game goes on, hand after hand, until one player has all the chips. The next game then starts with
 the same stacks, or with others that you choose.
@@ -16,7 +17,7 @@ import json
 import tarfile
 import webbrowser
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,10 +34,12 @@ from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cards import hand_value
 from pokerbot.cli import add_strategy_options, make_strategy, strategy_label
+from pokerbot.exploit import ExploitStrategy
 from pokerbot.luck import board_luck
 from pokerbot.match import summarize
 from pokerbot.opponent_model import group
 from pokerbot.public import FOLD_, KIND, RAISE_, PublicState, walk
+from pokerbot.search import SearchStrategy
 from pokerbot.sessions import record_hand
 from pokerbot.strategy import Decision
 from pokerbot.table import BIG_BLIND, FOLD, STACK, STREETS, Action, Hand, PlayerActed, View
@@ -60,10 +63,14 @@ class Refused(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Choice:
-    """One decision of the bot, with what the baseline would have played."""
+    """One decision of the bot, with what the baseline would have played.
+
+    There is no `base` where the bot solved against your habits. Working that out as well would
+    make you wait about twice as long.
+    """
 
     view: View
-    base: Decision
+    base: Decision | None
     adapted: Decision
     action: Action
 
@@ -83,6 +90,7 @@ class Game:
     def __init__(self, strategy, prior, file: Path, rng: Random | None = None):
         self.strategy, self.prior, self.file = strategy, prior, file
         self.rng = rng or SystemRandom()
+        self.flop_play = False  # whether to solve against your habits from the flop on
         self._clear()
         for number, (hand, chips) in enumerate(read_hands(file)):
             if number % 500 == 0:
@@ -117,7 +125,18 @@ class Game:
         self.hand = Hand.deal(self.rng, len(self.results) % 2, min(self.chips))
         self.choices: list[Choice] = []
         self.revealed = False
+        self._choose_solver()
         self._let_bot_act()
+
+    def _choose_solver(self):
+        """Decide how the bot plays this hand from the flop on. That must not change once it is there,
+        because it takes its own earlier play in the hand into account."""
+        self.solver = self._make_solver() if self.flop_play else None
+
+    def _make_solver(self) -> ExploitStrategy:
+        """It knows your habits up to now, so every hand needs a new one."""
+        return ExploitStrategy(self.strategy.base, self.bot.model,
+                               replace(self.strategy.settings, first_street="flop"), self.bot.settings)
 
     # What the person can do. `hand` and `step` say what they were looking at, so that a double
     # click or a second browser tab cannot act on something they have not seen.
@@ -181,6 +200,20 @@ class Game:
             raise Refused("The bot's cards stay hidden until the hand is over")
         self.revealed = True
 
+    def set_flop_play(self, on: bool) -> None:
+        """Solve against your habits from the flop on, or stop that. A hand that has its flop goes on
+        as it began."""
+        if on:
+            if not isinstance(self.strategy, SearchStrategy):
+                raise Refused("The bot was started with --no-solve, so it cannot work out the flop")
+            try:
+                self._make_solver()
+            except RuntimeError as error:  # a C part is missing
+                raise Refused(str(error).rstrip(".")) from error
+        self.flop_play = on
+        if not self.hand.board:
+            self._choose_solver()
+
     def start_over(self) -> None:
         """Forget everything about this player. The old hands stay in a file of their own."""
         if self.file.exists():
@@ -201,8 +234,11 @@ class Game:
     def _let_bot_act(self):
         while not self.hand.finished and self.hand.actor == BOT:
             view = self.hand.view()
-            base = self.strategy.decide(view)
-            adapted = self.bot.adjust(view, base)
+            if self.solver and view.street in self.solver.solved_streets:
+                base, adapted = None, self.solver.decide(view)
+            else:
+                base = self.strategy.decide(view)
+                adapted = self.bot.adjust(view, base)
             action = adapted.pick(self.rng)
             self.choices.append(Choice(view, base, adapted, action))
             self.hand.act(action)
@@ -210,7 +246,7 @@ class Game:
             save_hand(self.file, self.hand, self.chips)
             self._count()
             self._count_game()
-            self.moves.extend(choice.moved for choice in self.choices)
+            self.moves.extend(choice.moved for choice in self.choices if choice.base)
 
     def _count(self):
         """Add the finished hand to the results, and let the bot learn from it."""
@@ -259,6 +295,9 @@ class Game:
             "adjusted": self.adjusted, "adjusted_rate": rate(self.adjusted),
             "verdict": verdict(self.adjusted),
             "recent": self.recent[::-1],
+            "flop_play": {"on": self.flop_play, "now": self.solver is not None,
+                          "possible": isinstance(self.strategy, SearchStrategy),
+                          "smallest_stack": self.bot.settings.smallest_solved},
             "read": self._read(), "habits": self._habit_rows(),
         }
 
@@ -336,10 +375,11 @@ def describe_choice(choice: Choice, chips: tuple[int, int]) -> dict:
     state = PublicState(view.button, view.stack)
     for event in view.history:
         state.apply(event)
+    usually = choice.base.probabilities if choice.base else [None] * len(choice.adapted.actions)
     return {"street": view.street, "options": [
         {"text": describe_action(state, view.seat, action, chips), "usual": usual, "played": played,
          "chosen": action == choice.action}
-        for action, usual, played in zip(choice.base.actions, choice.base.probabilities,
+        for action, usual, played in zip(choice.adapted.actions, usually,
                                          choice.adapted.probabilities)]}
 
 
@@ -431,7 +471,7 @@ def make_server(game: Game, port: int) -> ThreadingHTTPServer:
     """A server for this computer only. Port 0 picks a free one."""
     lock = Lock()
     actions = {"/api/act": game.act, "/api/next": game.next_hand, "/api/reveal": game.reveal,
-               "/api/new-game": game.new_game,
+               "/api/new-game": game.new_game, "/api/flop-play": game.set_flop_play,
                "/api/start-over": game.start_over}
 
     class Handler(BaseHTTPRequestHandler):
@@ -500,6 +540,7 @@ def check_arguments(path: str, arguments) -> None:
     """Raise ValueError unless a request has the arguments its action needs, of the right types."""
     needed = {"/api/act": {"hand": int, "step": int, "kind": str, "raise_to": int},
               "/api/new-game": {"hand": int, "you": int, "bot": int},
+              "/api/flop-play": {"on": bool},
               "/api/next": {"hand": int}, "/api/reveal": {"hand": int}, "/api/start-over": {}}[path]
     if type(arguments) is not dict or {k: type(v) for k, v in arguments.items()} != needed:
         raise ValueError(f"{path} needs {needed}")

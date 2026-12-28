@@ -137,9 +137,11 @@ def test_the_real_check_for_the_solver(monkeypatch):
     (check,) = {line.split('"')[1] for line in LAUNCHER.read_text().splitlines()
                 if '-c "' in line}
     exec(check)
-    monkeypatch.setattr("pokerbot.solver._library", None)
-    with pytest.raises(RuntimeError):
-        exec(check)
+    for part in ("solver", "flop"):
+        with monkeypatch.context() as patch:
+            patch.setattr(f"pokerbot.{part}._library", None)
+            with pytest.raises(RuntimeError):
+                exec(check)
 
 
 def test_the_window_waits_until_return_is_pressed(project):

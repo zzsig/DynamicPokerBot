@@ -1,6 +1,7 @@
 import http.client
 import json
 import sys
+from dataclasses import replace
 from random import Random
 from threading import Thread
 from urllib.request import urlopen
@@ -139,11 +140,15 @@ def test_the_bot_plays_its_adapted_strategy(game, monkeypatch):
         assert choice.adapted != choice.base
 
 
+QUICK = Settings(flop=Sizes((1.0,), (), 1), turn_on_flop=Sizes((), (), 0),
+                 river_on_flop=Sizes((), (), 0), turn=Sizes((1.0,), (), 1),
+                 river_on_turn=Sizes((), (), 0), river=Sizes((1.0,), (), 1),
+                 flop_rounds=8, turn_rounds=4, turn_cards=4, river_rounds=8)
+
+
 def test_a_game_with_solving_goes_on_after_a_restart(stub_strategy, file):
     """Chips carry over, so nearly every hand is played for another stack."""
-    quick = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
-                     river=Sizes((1.0,), (), 1), turn_rounds=4, turn_cards=4, river_rounds=8)
-    game = Game(SearchStrategy(AnyStack(stub_strategy), quick), make_prior(), file, Random(3))
+    game = Game(SearchStrategy(AnyStack(stub_strategy), QUICK), make_prior(), file, Random(3))
     rng, solved, stacks = Random(4), 0, set()
     for _ in range(25):
         play_on(game, rng, (0, 6, 2))
@@ -152,9 +157,133 @@ def test_a_game_with_solving_goes_on_after_a_restart(stub_strategy, file):
         game.next_hand(game.number)
     assert solved > 10 and len(stacks) > 5
     # The saved hands are read back without solving anything.
-    again = Game(SearchStrategy(AnyStack(stub_strategy), quick), make_prior(), file, Random(3))
+    again = Game(SearchStrategy(AnyStack(stub_strategy), QUICK), make_prior(), file, Random(3))
     assert again.results == game.results and not again.strategy._solutions._items
     assert again.bot.model.hands == game.bot.model.hands
+
+
+# The switch for solving against your habits from the flop on
+
+@pytest.fixture
+def solving(stub_strategy, file):
+    return Game(SearchStrategy(AnyStack(stub_strategy), QUICK), make_prior(), file, Random(3))
+
+
+def reach_the_flop(game):
+    """Call and check until a hand has its flop and it is your turn."""
+    while game.hand.finished or not game.hand.board:
+        if game.hand.finished:
+            game.next_hand(game.number)
+        else:
+            act(game, game.hand.view().passive.kind)
+
+
+def test_the_switch_is_off_at_every_start(solving):
+    assert solving.state()["flop_play"] == {"on": False, "now": False, "possible": True,
+                                            "smallest_stack": 1000}
+    solving.set_flop_play(True)
+    assert solving.state()["flop_play"] == {"on": True, "now": True, "possible": True,
+                                            "smallest_stack": 1000}
+    assert not reopen(solving).state()["flop_play"]["on"]
+
+
+def test_with_the_switch_on_the_bot_solves_against_your_habits_from_the_flop_on(solving):
+    solving.set_flop_play(True)
+    seen, rng = set(), Random(4)
+    for _ in range(12):
+        play_on(solving, rng, (0, 6, 2))
+        for choice in solving.choices:
+            seen.add(choice.view.street)
+            solved = choice.view.street != "preflop"
+            assert (choice.base is None) == solved == (choice.adapted.source == "solved")
+        solving.next_hand(solving.number)
+    assert seen == {"preflop", "flop", "turn", "river"}
+
+
+def test_the_solver_knows_what_was_learned_up_to_the_last_hand(solving):
+    solving.set_flop_play(True)
+    first = solving.solver
+    assert first.settings == replace(QUICK, first_street="flop")
+    assert first.base is solving.strategy.base
+    assert first.reading.model is solving.bot.model and first.bigger_bets
+    play_on(solving, Random(4), (0, 1, 0))
+    solving.next_hand(solving.number)
+    assert solving.solver is not first and not solving.solver._solutions._items
+    solving.start_over()  # which begins with a new model
+    assert solving.flop_play and solving.solver.reading.model is solving.bot.model
+
+
+def test_with_the_switch_off_nothing_changes(solving, stub_strategy, tmp_path):
+    """Switching on and off again before the flop leaves the bot as it was."""
+    other = Game(solving.strategy, make_prior(), tmp_path / "other.jsonl", Random(3))
+    other.set_flop_play(True)
+    other.set_flop_play(False)
+    for game in (solving, other):
+        rng = Random(4)
+        for _ in range(4):
+            play_on(game, rng, (0, 6, 2))
+            assert all(choice.base for choice in game.choices)
+            game.next_hand(game.number)
+    assert solving.state() == other.state()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_hand_with_a_flop_goes_on_as_it_began(solving, on):
+    solving.set_flop_play(not on)
+    reach_the_flop(solving)
+    solver = solving.solver
+    solving.set_flop_play(on)
+    assert solving.solver is solver
+    assert solving.state()["flop_play"] == {"on": on, "now": not on, "possible": True,
+                                            "smallest_stack": 1000}
+    play_on(solving, Random(4), (0, 1, 0))
+    assert {choice.base is None for choice in solving.choices
+            if choice.view.street != "preflop"} == {not on}
+    solving.next_hand(solving.number)
+    assert solving.state()["flop_play"]["now"] == on
+
+
+def test_choices_without_a_standard_are_shown_but_not_counted_as_moved(solving):
+    solving.set_flop_play(True)
+    reach_the_flop(solving)
+    play_on(solving, Random(4), (0, 1, 0))
+    state = solving.state()
+    later = [choice for choice in state["choices"] if choice["street"] != "preflop"]
+    assert later and all(option["usual"] is None for choice in later for option in choice["options"])
+    for choice in state["choices"]:
+        assert sum(option["played"] for option in choice["options"]) == pytest.approx(1)
+        assert [option["chosen"] for option in choice["options"]].count(True) == 1
+    assert len(solving.moves) == state["read"]["decisions"]
+    assert sum(choice.base is not None for choice in solving.choices) == len(
+        [choice for choice in state["choices"] if choice["street"] == "preflop"])
+
+
+def test_the_switch_needs_a_bot_that_solves(game):
+    assert not game.state()["flop_play"]["possible"]
+    with pytest.raises(Refused, match="--no-solve"):
+        game.set_flop_play(True)
+    assert not game.flop_play and game.solver is None
+
+
+def test_a_missing_c_part_leaves_the_switch_off(solving, monkeypatch):
+    monkeypatch.setattr("pokerbot.flop._library", None)
+    with pytest.raises(Refused, match="pip install"):
+        solving.set_flop_play(True)
+    assert not solving.flop_play and solving.solver is None
+
+
+def test_the_switch_over_the_web(ask_for, solving):
+    ask = ask_for(solving)
+    status, state = ask("POST", "/api/flop-play", {"on": True})
+    assert status == 200 and state["flop_play"]["on"] and solving.flop_play
+    for body in ({}, {"on": 1}, {"on": "true"}, {"on": True, "hand": 1}):
+        assert ask("POST", "/api/flop-play", body)[0] == 400
+    assert not ask("POST", "/api/flop-play", {"on": False})[1]["flop_play"]["on"]
+
+
+def test_the_web_says_why_the_switch_is_refused(ask):
+    status, state = ask("POST", "/api/flop-play", {"on": True})
+    assert status == 409 and "--no-solve" in state["error"] and not state["flop_play"]["on"]
 
 
 def test_hands_saved_with_another_strategy_still_count(game):
@@ -662,25 +791,38 @@ def test_starting_over_keeps_the_old_hands_in_another_file(game, file):
 # The server
 
 @pytest.fixture
-def ask(game):
-    server = play.make_server(game, 0)
-    Thread(target=server.serve_forever, daemon=True).start()
+def ask_for():
+    """Start the server for a game, and return how to ask it something."""
+    servers = []
 
-    def ask(method, path, body=None, **headers):
-        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
-        headers = {"Content-Type": "application/json", **headers} if method == "POST" else headers
-        content = body if isinstance(body, str) else json.dumps(body)
-        connection.request(method, path, content if method == "POST" else None, headers)
-        answer = connection.getresponse()
-        text = answer.read().decode()
-        is_json = answer.getheader("Content-Type") == "application/json"
-        connection.close()
-        return answer.status, json.loads(text) if is_json else text
+    def ask_for(game):
+        server = play.make_server(game, 0)
+        servers.append(server)
+        Thread(target=server.serve_forever, daemon=True).start()
 
-    ask.server = server
-    yield ask
-    server.shutdown()
-    server.server_close()
+        def ask(method, path, body=None, **headers):
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+            headers = {"Content-Type": "application/json", **headers} if method == "POST" else headers
+            content = body if isinstance(body, str) else json.dumps(body)
+            connection.request(method, path, content if method == "POST" else None, headers)
+            answer = connection.getresponse()
+            text = answer.read().decode()
+            is_json = answer.getheader("Content-Type") == "application/json"
+            connection.close()
+            return answer.status, json.loads(text) if is_json else text
+
+        ask.server = server
+        return ask
+
+    yield ask_for
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def ask(ask_for, game):
+    return ask_for(game)
 
 
 def test_a_hand_over_the_web(ask, game):
