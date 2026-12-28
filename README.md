@@ -3,8 +3,9 @@ Creating a Poker Bot that changes play based on others' play. Plays heads-up no 
 
 The bot starts from a near-GTO strategy that we trained ourselves, works out the turn and river while
 it plays, and shifts its betting to the player it faces. You can play against it in your browser. It
-does not connect to any poker site. The commands for measuring it play the stored strategy alone unless
-you add `--solve` and `--adapt`.
+does not connect to any poker site. Only one command, which you have to start yourself, goes online to
+play another bot, [Slumbot](https://slumbot.com), for play money. The commands for measuring it play the
+stored strategy alone unless you add `--solve` and `--adapt`.
 
 ## Set up
 
@@ -161,6 +162,20 @@ training cannot go on from each other's work.
 Scoring and training have C parts, built by `pip install`. If there was no compiler then, install one
 (on a Mac, `xcode-select --install`) and run `pip install -e .` again.
 
+To see how the bot does against a strong bot that we did not make, let it play Slumbot over the internet:
+
+```sh
+python -m pokerbot.slumbot results/slumbot.jsonl --hands 1000 --solve --adapt --trained FOLDER
+python -m pokerbot.slumbot results/slumbot.jsonl --score --workers 4 --solve --adapt --trained FOLDER
+```
+
+Slumbot plays with 200 big blinds, so FOLDER needs a strategy for that size as well, and the default one
+has none. The site is free and shared by everyone, so the bot plays one hand at a time and waits between
+its requests. The first command plays and counts the chips won. The second one plays nothing: it takes most
+of the luck out of these hands, which `pokerbot/aivat.py` explains, and also tells what the bot would have won
+without adapting. It needs the same options as the first, and can run while the match is still going on.
+`MEASUREMENTS.md` has the result of 10,000 hands: the bot lost 13.9 ± 10.9 big blinds per 100 hands.
+
 `--help` after any command lists its options. The same `--seed` always gives the same result.
 
 ## The game
@@ -201,6 +216,8 @@ with 100 big blinds unless you add `--stack`.
 | `pokerbot/cli.py` | What the commands share: choosing the strategy and saving results. |
 | `pokerbot/play.py`, `play.html` | The table for playing against the bot in a browser. |
 | `pokerbot/luck.py` | Takes the luck of the board cards out of a finished hand. |
+| `pokerbot/slumbot.py` | Plays the bot against Slumbot, a strong bot on the internet. |
+| `pokerbot/aivat.py` | Takes most of the luck out of the hands of such a match. |
 | `Play Poker.command` | Starts that table with a double-click on a Mac. |
 | `pokerbot/attack.py` | An attacker that knows the strategy, to measure how much the bot can lose. |
 
