@@ -173,7 +173,7 @@ def river_table(folder: Path) -> np.ndarray:
         np.save(folder / RIVER_GROUPS, groups)
     if (groups[table[table <= 2 * MAX_MARGIN]] < 0).any():
         raise ValueError(f"{RIVER_GROUPS} has no group for some hands")
-    return np.append(groups, 0).astype(np.uint16)[table]
+    return np.concatenate((groups, [0])).astype(np.uint16)[table]
 
 
 def stored_amounts() -> tuple[np.ndarray, np.ndarray, np.ndarray]:

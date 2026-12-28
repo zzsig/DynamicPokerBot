@@ -390,7 +390,7 @@ class Training:
                                for name, dtype in zip(GROUPS, ("<u2", "<i4", "<u2")))
         river = river_groups(self.folder)
         by_flop = flop.reshape(-1, FLOP_HANDS)
-        starts = np.append(0, by_flop.max(axis=1) + 1).astype(np.int32)
+        starts = np.concatenate(([0], by_flop.max(axis=1) + 1)).astype(np.int32)
         if preflop.max() + 1 != CLASSES or (by_flop.min(axis=1) != starts[:-1]).any():
             raise ValueError("Training with all hands needs the 169 starting hands apart, and card "
                              "groups for each flop that no other flop uses")
