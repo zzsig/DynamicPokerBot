@@ -11,12 +11,14 @@ from pokerbot.opponent_model import Beliefs, HandReader, OpponentModel
 from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
+from pokerbot.strategy import Decision
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
-from test_opponent_model import Fixed, make_prior
+from test_opponent_model import Caller, Fixed, OnlyInSmallPots, learned, make_prior
 
 SETTINGS = AdaptSettings()
 MIX = np.array([0.3, 0.5, 0.2])
 PLENTY = np.full(3, 1e6)
+SURE = np.ones(3)
 
 
 class Rates(Beliefs):
@@ -156,13 +158,13 @@ def test_a_reraise_never_costs_more_than_giving_up():
 
 def test_no_difference_means_no_move():
     values = np.array([-100.0, 50.0, 80.0])
-    assert shift(MIX, values, values, PLENTY, 1, SETTINGS) is MIX
+    assert shift(MIX, values, values, PLENTY, SURE, SETTINGS) is MIX
 
 
 @pytest.mark.parametrize("trust, evidence", [(0, 1e6), (1, 0)])
 def test_no_trust_or_evidence_means_no_move(trust, evidence):
     learned = np.array([0.0, 0.0, 9999.0])
-    moved = shift(MIX, learned, np.zeros(3), np.full(3, evidence), trust, SETTINGS)
+    moved = shift(MIX, learned, np.zeros(3), np.full(3, evidence), trust * SURE, SETTINGS)
     assert moved == pytest.approx(MIX)
 
 
@@ -172,7 +174,7 @@ def test_the_move_never_passes_the_cap():
         baseline = rng.dirichlet(np.full(4, 0.3))
         settings = AdaptSettings(cap=rng.random())
         moved = shift(baseline, rng.normal(0, 1e6, 4), rng.normal(0, 1e6, 4),
-                      np.full(4, 1e9), 1.0, settings)
+                      np.full(4, 1e9), np.ones(4), settings)
         assert moved.min() >= 0 and moved.sum() == pytest.approx(1)
         assert np.abs(moved - baseline).sum() / 2 <= settings.cap + 1e-9
 
@@ -180,22 +182,29 @@ def test_the_move_never_passes_the_cap():
 def test_the_move_grows_with_evidence_gain_and_trust():
     def size(n=20, gain=100, trust=0.5):
         learned = np.array([0.0, 0.0, gain])
-        return shift(MIX, learned, np.zeros(3), np.full(3, n), trust, SETTINGS)[2] - MIX[2]
+        return shift(MIX, learned, np.zeros(3), np.full(3, n), trust * SURE, SETTINGS)[2] - MIX[2]
 
     assert 0 < size() < size(n=200) and size() < size(gain=1000) and size() < size(trust=1)
+
+
+def test_the_move_goes_by_the_trust_in_the_action_it_moves_toward():
+    def move(*trust):
+        return shift(MIX, np.array([0.0, 0.0, 500.0]), np.zeros(3), PLENTY, np.array(trust), SETTINGS)[2] - MIX[2]
+
+    assert move(1, 1, 0.25) == pytest.approx(move(1, 1, 1) / 4) and move(0, 0, 1) == move(1, 1, 1)
 
 
 def test_an_action_the_baseline_avoids_must_be_good_in_itself():
     baseline, usual = np.array([1.0, 0.0]), np.array([0.0, -1000.0])
     better = np.array([0.0, -500.0])  # improved, but still worse than the baseline's choice
-    assert shift(baseline, better, usual, PLENTY[:2], 1, SETTINGS) is baseline
+    assert shift(baseline, better, usual, PLENTY[:2], SURE[:2], SETTINGS) is baseline
     good = np.array([0.0, 500.0])
-    assert shift(baseline, good, usual, PLENTY[:2], 1, SETTINGS)[1] > 0.5
+    assert shift(baseline, good, usual, PLENTY[:2], SURE[:2], SETTINGS)[1] > 0.5
 
 
 def test_an_action_that_only_got_less_bad_is_not_enough():
     usual, learned = np.array([-100.0, -100.0, -900.0]), np.array([-100.0, -100.0, -500.0])
-    assert shift(MIX, learned, usual, PLENTY, 1, SETTINGS) is MIX
+    assert shift(MIX, learned, usual, PLENTY, SURE, SETTINGS) is MIX
 
 
 def test_a_reraise_is_never_called_for_more_than_the_stack():
@@ -223,10 +232,10 @@ def test_a_reraise_is_expected_to_triple_the_pot():
 
 def test_never_moves_toward_an_action_that_is_not_allowed():
     learned, allowed = np.array([0.0, 300.0, 9999.0]), np.array([True, True, False])
-    moved = shift(MIX, learned, np.zeros(3), PLENTY, 1, SETTINGS, allowed)
+    moved = shift(MIX, learned, np.zeros(3), PLENTY, SURE, SETTINGS, allowed)
     assert moved is MIX  # the forbidden action is the only good one, so stay
     # Leaving a bad action behind is still fine.
-    away = shift(MIX, np.array([0.0, 0.0, -9999.0]), np.zeros(3), PLENTY, 1, SETTINGS, allowed)
+    away = shift(MIX, np.array([0.0, 0.0, -9999.0]), np.zeros(3), PLENTY, SURE, SETTINGS, allowed)
     assert away[2] < MIX[2]
 
 
@@ -278,6 +287,65 @@ def test_a_strong_player_without_a_leak_is_no_reason_to_move(stub_strategy, monk
     # Compared with the baseline's own habits, the same player would seem to have a leak.
     monkeypatch.setattr(OpponentModel, "usual", model.prior)
     assert bot.adjust(view, base).probabilities != pytest.approx(base.probabilities)
+
+
+def test_each_action_is_answered_in_the_pot_with_the_call():
+    view, actions = river_view(), (CHECK, Action("raise", 600), Action("raise", 9700))
+    assert action_values(view, actions, Rates(0.4, 0.5, 0.1)).pots == (600, 1800, 20000)
+    hand = Hand("Ks Kh 7s 2h As Qd 9h Js 3c".split(), 1)
+    hand.act(Action("raise", 300))  # to a big blind of 100, so 400 before the call and 600 with it
+    actions = (FOLD, CALL, Action("raise", 1000))
+    assert action_values(hand.view(), actions, Rates(0.4, 0.5, 0.1)).pots == (600, 600, 2000)
+
+
+def test_no_move_without_trust_in_the_pot_with_the_bet_to_call(stub_strategy):
+    bot, view = trained(stub_strategy, Fixed(0.9, 0.0), 60), river_view("7s 2h")
+    base = stub_strategy.decide(view)
+    assert bot.adjust(view, base).probabilities != pytest.approx(base.probabilities)
+    bot.model.trust_in_pot = lambda pot: 1.0 if pot < 600 else 0.0
+    assert bot.adjust(view, base) is base
+    hand = Hand("Ks Kh 7s 2h As Qd 9h Js 3c".split(), 1)
+    hand.act(Action("raise", 300))
+    base = stub_strategy.decide(hand.view())
+    assert bot.adjust(hand.view(), base) is base
+
+
+def test_a_bet_counts_on_a_habit_only_as_far_as_it_holds_in_the_pot_of_the_answer(stub_strategy, monkeypatch):
+    """The bot went all in from small pots against someone who calls too much there, and lost 50 big blinds per
+    100 hands to them, because they play well in big pots."""
+    model = OpponentModel(make_prior())
+    monkeypatch.setattr(OpponentModel, "best", "strength")
+    monkeypatch.setattr(OpponentModel, "usual", Rates(0.6, 0.4, 0))
+    monkeypatch.setattr(OpponentModel, "read", lambda model, *hand: Rates(0.1, 0.9, 0).read(*hand))
+    monkeypatch.setattr(OpponentModel, "evidence", lambda model, situation: 1e6)
+    base = Decision((CHECK, Action("raise", 600), Action("raise", 9700)), (0.8, 0.15, 0.05), "stub")
+    bot, view = AdaptiveBot(stub_strategy, model, learning=False), river_view("Ac Ad")
+
+    def moves(in_big_pots, in_front=1.0):
+        model.trust_in_pot = lambda pot: in_front if pot <= 2000 else in_big_pots
+        return np.array(bot.adjust(view, base).probabilities) - base.probabilities
+
+    always, doubtful, never = (moves(trust) for trust in (1.0, 0.5, 0.0))
+    assert always[2] > 0.8 and never[1] > 0.4 and always[1] < 0 and never[2] < 0
+    # Half the trust halves the move and what the bet is expected to win beyond the usual.
+    values, usual = (action_values(view, base.actions, beliefs).chips
+                     for beliefs in (Rates(0.1, 0.9, 0), Rates(0.6, 0.4, 0)))
+    values[2] = (values[2] + usual[2]) / 2
+    expected = shift(np.array(base.probabilities), values, usual, PLENTY, np.array([1, 1, 0.5]), bot.settings)
+    assert doubtful == pytest.approx(expected - base.probabilities) and 0 < doubtful[2] < always[2] / 2
+    # With the same trust in every pot nothing is in doubt about the big ones. The bot only moves less.
+    assert moves(0.5, in_front=0.5) == pytest.approx(always / 2)
+
+
+def test_who_calls_too_much_only_in_small_pots_is_not_put_all_in_from_them(stub_strategy):
+    def all_in(limit):
+        """How often the bot bets 97 big blinds into 6 with top pair, after 200 hands."""
+        view = river_view("Ac 7d")
+        base = Decision((CHECK, Action("raise", 600), Action("raise", 9700)), (0.6, 0.4, 0.0), "stub")
+        return np.mean([AdaptiveBot(stub_strategy, learned(OnlyInSmallPots(Caller, limit, seed), 200, seed),
+                                    learning=False).adjust(view, base).probabilities[2] for seed in range(2)])
+
+    assert all_in(2000) < 0.3 and all_in(2 * STACK) > 0.7
 
 
 def test_folding_counts_the_evidence_of_the_other_actions(stub_strategy, monkeypatch):

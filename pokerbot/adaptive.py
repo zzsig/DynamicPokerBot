@@ -46,6 +46,7 @@ class AdaptSettings:
 class Values:
     chips: np.ndarray  # expected winnings of each action, for the whole hand
     situations: tuple[tuple[str, ...], ...]  # the opponent decisions each action depends on
+    pots: tuple[int, ...]  # the pot in which the opponent answers each action, once they have called
 
 
 def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
@@ -75,15 +76,16 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
     outcomes = table.outcomes(view.hole)
     ahead = float(reader.weights @ outcomes)
     mine, theirs = view.contributed[seat], view.contributed[other]
-    chips, situations = [], []
+    chips, situations, pots = [], [], []
     for action in actions:
-        consulted = list(past)
+        consulted, pot = list(past), view.pot + view.to_call
         if action.kind == "fold":
             value, consulted = -mine, []
         elif action.kind == "raise":
             after = state.after_raise(seat, action.raise_to)
             reply = after.situation(other)
             consulted.append(reply)
+            pot = after.pot(other)
             answers = reader.answers(after, table)
             total = after.paid[seat]
             called = float(answers[:, PASSIVE_].sum())
@@ -100,16 +102,17 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
             value = played_on(ahead, total) * total
         chips.append(value)
         situations.append(tuple(consulted))
-    return Values(np.array(chips, dtype=float), tuple(situations))
+        pots.append(pot)
+    return Values(np.array(chips, dtype=float), tuple(situations), tuple(pots))
 
 
 def shift(baseline: np.ndarray, learned: np.ndarray, usual: np.ndarray, evidence: np.ndarray,
-          trust: float, settings: AdaptSettings, allowed: np.ndarray | None = None) -> np.ndarray:
+          trust: np.ndarray, settings: AdaptSettings, allowed: np.ndarray | None = None) -> np.ndarray:
     """Move probability from the baseline toward the best action against this opponent.
 
     `learned` and `usual` are each action's value against the learned opponent and against one
-    with the baseline's habits. The total moved is never more than `settings.cap`. `allowed` marks
-    the actions it may move toward, all of them by default.
+    with the baseline's habits. `evidence` and `trust` are for each action too. The total moved is never
+    more than `settings.cap`. `allowed` marks the actions it may move toward, all of them by default.
     """
     # Actions the baseline mixes should be worth about the same against the usual opponent. The
     # ones it avoids keep their estimated shortfall.
@@ -120,10 +123,10 @@ def shift(baseline: np.ndarray, learned: np.ndarray, usual: np.ndarray, evidence
     # The action must also look better in itself. Otherwise a weak hand would raise just because
     # raising costs less than usual against this opponent.
     gain = min(float(value[best] - baseline @ value), float(learned[best] - baseline @ learned))
-    if gain <= 0 or trust <= 0:
+    if gain <= 0 or trust[best] <= 0:
         return baseline
     n = float(evidence[best])
-    move = (settings.cap * trust * n / (n + settings.evidence_needed)
+    move = (settings.cap * trust[best] * n / (n + settings.evidence_needed)
             * gain / (gain + settings.worthwhile))
     target = np.zeros(len(baseline))
     target[best] = 1
@@ -158,7 +161,7 @@ class AdaptiveBot:
     def adjust(self, view: View, base: Decision) -> Decision:
         """The baseline's decision, shifted as far as the evidence about the opponent allows."""
         model = self.model
-        if (model.trust <= 0 or len(base.actions) < 2
+        if (model.trust_in_pot(view.pot + view.to_call) <= 0 or len(base.actions) < 2
                 or view.stack < self.settings.smallest_stack):
             return base
         learned = action_values(view, base.actions, model, self.settings)
@@ -173,8 +176,12 @@ class AdaptiveBot:
         # covers the button's first raise, because the small blind still has chips to call. Letting
         # the button open more hands was tested and won nothing (run D in ADAPTIVE.md).
         allowed = np.array([action.kind != "raise" or not view.to_call for action in base.actions])
-        probabilities = shift(np.array(base.probabilities), learned.chips, usual.chips,
-                              evidence, model.trust, self.settings, allowed)
+        # The opponent answers a bet in a larger pot, where they may not have the habit. So the bot moves
+        # toward the bet less, and counts on what it usually wins as far as the habit is in doubt.
+        trust = np.array([model.trust_in_pot(pot) for pot in learned.pots])
+        expected = usual.chips + trust / trust.max() * (learned.chips - usual.chips)
+        probabilities = shift(np.array(base.probabilities), expected, usual.chips, evidence, trust,
+                              self.settings, allowed)
         return Decision(base.actions, tuple(probabilities.tolist()), base.source)
 
     def act(self, view: View, rng: Random) -> Action:

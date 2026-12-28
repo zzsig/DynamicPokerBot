@@ -79,6 +79,11 @@ The bot trusts this read as far as it doubts that the opponent is close to the b
 hand it does not use it at all, so it opens with the baseline.
 `pokerbot watch --adapt` and the page for playing the bot name the likeliest type.
 
+In large pots the trust can be lower. Someone may show a habit only while it is cheap, for example to mislead the bot. So the bot compares, for
+nine sizes of pots, how well the habit and strong play foresaw what the opponent did there. The habit is taken to hold in every pot or
+only up to some size, and what is seen in large pots decides. Before that, a type of weak player is hardly doubted, and a single leak of someone who
+otherwise plays well is doubted by half. A bet counts for the pot with the call in it, so an all in from a small pot is a decision about a large one.
+
 **Deciding.** For each action the bot estimates the winnings against the opponent as learned, and
 against a player with the baseline's habits. A strong player with a leak is compared with the same strong
 player without it instead. The bot moves toward the action that gains most from
@@ -2100,7 +2105,8 @@ it is an open question of its own (pull request 36). A loss of up to 7 against t
 ## On other hands, the player who seldom raises still costs a little
 
 For the next change, `leaky-passive` was played on 100 new sessions of 300 deals (seed 2085) with this version. There adapting costs 6.9 ± 5.0, though it was +0.6 ± 3.7 in the
-200 sessions of run P. **All 300 sessions together: -1.9 ± 3.0.** So "nothing" was too good. A loss of up to 5 is
+200 sessions of run P. **All 300 sessions together: -1.9 ± 3.0.** (200 more, later, make it
+-4.0 ± 2.4, see the results of run Q.) So "nothing" was too good. A loss of up to 5 is
 possible. **The first 75 hands clearly cost something,** -10.2 ± 6.6 over all 300 sessions, and the rest does not, +0.9 ± 3.5. It is the same with `fourth` in the next section: the loss comes before the bot knows the player. Pull request 35 lost 29.0 ± 4.9 in run P.
 
 ## Two strong strategies that nobody had used: a mark narrowly missed
@@ -2157,3 +2163,378 @@ river, in bb/100 (32 spots, seed 6122, the same for both versions, without pull 
   fake the sizes of bets are unknown.
 
 **Before the full bot goes on the play page this needs a repair:** a check whether the habit also shows in bigger pots.
+
+## Plan for run Q: trust by the size of the pot
+
+Written before the run. The settings do not change after this point.
+
+**The change.** The bot now compares, for nine sizes of pots, how well the habit and strong play foresaw each action of the opponent there. Both go by the
+hands that the read expected before the action, so that only this action counts. The habit holds in every pot, which has a chance of one half
+before the first hand, or only up to one of eight sizes from 5 to 56 big blinds. From that follows the chance that it holds in a pot of a given size,
+and the trust is multiplied with it. Solving against habits uses the same number for each decision, for the hands that the opponent may have, and for
+whether the bot considers bigger bets. An opponent who does it the other way round, with a false habit in a few large pots, is not
+covered. That probably costs them far more, but it is not measured.
+
+**A limit that stays.** (After run Q it did not stay, see "All in against someone who calls too much in small pots".) When the bot on the play page thinks about a bet, it uses the trust for the pot in front of it, but the answer comes in a larger pot. The reviewer
+measured it: after 300 hands of `calls` or `passive` faked up to 10 big blinds, trusting only as for the pot of the answer changes +6 ± 18 and -10 ± 18 against near-GTO answers,
+so nothing clear. `gain.py` leaves out small pots. In river pots of 4 to 10 big blinds (16 spots, seed 7791) a perfect player wins 4 ± 4, 1 ± 1 and 2 ± 1 from
+the play page's bot after `folds`, `calls` and `passive`, and 22 ± 20, 4 ± 1 and 15 ± 8 from the full bot.
+
+**A first look,** on spots and hands that were used before. Against f4a0c0e, a perfect player wins this from the play page's bot and the full bot, on the river, 32 spots, seed
+6122: `folds` 48 and 129 before, 15 and 29 now; `bets` 50 and 176, now 3 and 10; `calls` 20 and 59, now 2 and 8; `passive` 71 and 90, now 4 and 19; `nit` 56 and 122, now 33
+and 27; `station` 37 and 55, now 25 and 28. From weak players the bot wins the same, and from strong players with a leak hardly less: 744 ± 38 instead of 748 from `leaky-calls`, 15.1 instead of 16.1 on
+average from the six of run H. The first version had four sizes and a starting chance of 0.8. No other values were tried.
+
+"New" is the commit that adds this plan, on top of pull request 36, and "before" is f4a0c0e joined with pull request 36. Neither the spots nor the hands were used for
+the change, except where it says so. Everything is played to the end, also if a mark is missed early.
+
+- **False habits:** what a perfect player wins on the river after 300 hands of each, 32 spots, seed 6141, all twelve habits of FULL-BOT.md shown in
+  pots of up to 10 big blinds, new and before.
+- **Other limits:** someone who knows the repair would pick another size. So `folds`, `bets`, `calls`, `passive`, `nit` and `station` are also shown
+  in pots of up to 5 and up to 20 big blinds, new only, seed 6142. What it costs to show them up to 20 is measured too (`cost.py`, 100 sessions, seed
+  6143), without a mark.
+- **Weak players:** `python -m pokerbot.score`, 40 sessions of 300 deals for each of the 18 and the usual casual player, seed 105, new and before.
+- **Strong players with a leak:** `leaky-calls` and the six of run H, 50 sessions of 300 deals each, and `leaky-passive`, 100 sessions, seed 2085, new
+  and before.
+- **Strong players:** `big`, `small`, `100bb-v1`, `third`, `fourth` and the bot's own strategy, 100 sessions of 300 deals each, seed 2085, new, before
+  and not adapting.
+- **With solving against habits from the flop on:** `leaky-passive` (48 spots, seed 4931), `big` (48, 4930) and the usual casual player (64, 4922), new and
+  before. These spots were used before.
+
+Marks:
+
+1. **Main mark:** the false habit that pays best against the full bot, of all twelve, pays less than the best one before, and its mean is at most 60. The
+   same for the play page's bot, without the 60.
+2. For the full bot, averaged over the twelve habits, the range of new less before lies wholly below zero.
+3. With each of the other limits, none of the six habits pays more than 80 on average against the full bot or the play page's bot.
+4. Averaged over the 18 weak players, the range of new less before is above -3 over 300 hands and above -6 over the first 100. The same for the casual player
+   with -10 and -20, because it is only one.
+5. From `leaky-calls`, and averaged over the six, the bot wins at least 90% of what it won by adapting before.
+6. Against each of the strong players and `leaky-passive` the range of new less before does not lie wholly below zero.
+7. With solving, the range of new less before lies wholly below zero against none of the three.
+
+## Results of run Q: the price is a little too high
+
+Commit d9fb21f against f4a0c0e with pull request 36, on 26 December 2026. **Mark 4 is missed,** and the other six are met.
+
+**False habits** (marks 1 to 3). What a perfect player wins on the river after 300 hands, more than against near-GTO play before, 32 spots, seed 6141:
+
+| False habit, up to 10 big blinds | Play page's bot, before | New | Full bot, before | New |
+| --- | --- | --- | --- | --- |
+| `folds` | 35.2 ± 16.6 | 10.0 ± 5.3 | 161.9 ± 58.8 | 22.9 ± 11.2 |
+| `calls` | 7.8 ± 4.6 | 2.7 ± 1.7 | 20.4 ± 8.1 | 9.5 ± 5.8 |
+| `bets` | 48.2 ± 15.0 | 4.8 ± 2.4 | 144.8 ± 33.6 | 13.3 ± 6.2 |
+| `folds-later` | 9.3 ± 7.4 | 5.7 ± 7.1 | 32.2 ± 33.5 | 11.5 ± 15.0 |
+| `calls-later` | 1.8 ± 2.0 | 0.6 ± 0.7 | 3.8 ± 4.5 | 1.3 ± 1.5 |
+| `bets-later` | 23.7 ± 10.0 | 7.0 ± 5.7 | 89.1 ± 42.2 | 15.6 ± 11.9 |
+| `passive` | 57.8 ± 18.4 | 2.3 ± 1.9 | 76.2 ± 24.7 | 16.5 ± 9.3 |
+| `big-is-strong` | 0.0 ± 0.0 | -0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 |
+| `big-is-weak` | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 |
+| `station` | 30.9 ± 17.9 | 17.1 ± 7.9 | 80.9 ± 32.5 | 19.4 ± 6.6 |
+| `maniac` | 2.4 ± 1.8 | 4.5 ± 7.6 | 20.7 ± 20.9 | 7.8 ± 6.9 |
+| `nit` | 37.7 ± 18.7 | 23.5 ± 14.1 | 82.8 ± 33.6 | 24.6 ± 13.0 |
+| Average, new less before | | -14.7 ± 3.7 | | -47.5 ± 8.9 |
+
+Marks 1 and 2 are met.
+
+With other limits, seed 6142, new only, the play page's bot and the full bot:
+
+| False habit | Up to 5 big blinds | Up to 20 |
+| --- | --- | --- |
+| `folds` | 0.1 ± 0.1 and 1.5 ± 1.5 | 44.9 ± 12.8 and 49.2 ± 18.9 |
+| `bets` | 11.4 ± 18.1 and 10.4 ± 7.5 | 9.3 ± 6.0 and 16.8 ± 10.4 |
+| `calls` | 0.0 ± 0.0 and 0.3 ± 0.6 | 5.8 ± 3.4 and 3.1 ± 1.6 |
+| `passive` | 1.2 ± 1.3 and 7.0 ± 3.1 | 18.1 ± 11.4 and 23.5 ± 7.0 |
+| `nit` | 6.3 ± 5.6 and 12.5 ± 5.8 | 23.7 ± 9.3 and 16.9 ± 6.0 |
+| `station` | 3.8 ± 3.2 and 10.9 ± 8.3 | 23.7 ± 10.2 and 18.2 ± 5.0 |
+
+Someone who knows the repair would pick `folds` up to 20 big blinds.
+
+**Weak players** (mark 4), 40 sessions of 300 deals each, seed 105. The 18 pay 54.6 ± 10.6 now and 56.6 ± 10.2 before. **New less before is -2.0 ± 2.2, down to
+-4.2, where -3 was allowed.** Without `maniac` (-11.8 ± 7.1) it is
+-1.4 ± 2.3. In the first 100 hands the 18 pay 1.4 ± 3.4 less. The casual player is among the 18, with +0.4 ± 7.2.
+
+**Strong players** (marks 5 and 6), seed 2085, 50 sessions with a leak and 100 for the others:
+
+| Opponent | Not adapting | New | Before | New less before | New less not adapting |
+| --- | --- | --- | --- | --- | --- |
+| `leaky-calls` |  | +766.2 ± 28.7 | +767.5 ± 28.8 | -1.3 ± 6.0 |  |
+| `leaky-calls-flop` |  | +15.4 ± 14.4 | +15.2 ± 14.4 | +0.2 ± 0.7 |  |
+| `leaky-folds-river` |  | +19.8 ± 12.9 | +19.5 ± 12.9 | +0.3 ± 0.6 |  |
+| `leaky-raises-river` |  | +9.4 ± 14.5 | +9.5 ± 14.4 | -0.1 ± 0.7 |  |
+| `leaky-passive-late` |  | +10.7 ± 10.0 | +11.0 ± 9.9 | -0.3 ± 1.8 |  |
+| `leaky-bluffs-early` |  | +9.9 ± 14.1 | +10.3 ± 14.2 | -0.4 ± 0.6 |  |
+| `leaky-tightens-up` |  | +129.9 ± 17.1 | +131.7 ± 17.8 | -1.9 ± 5.1 |  |
+| average of these six |  | +32.5 ± 11.4 | +32.9 ± 11.4 | -0.4 ± 0.9 |  |
+| `leaky-passive` | +11.2 ± 6.3 | +3.9 ± 6.9 | +4.2 ± 6.8 | -0.3 ± 1.7 | -7.2 ± 5.1 |
+| `big` | +7.7 ± 7.8 | +6.4 ± 7.8 | +5.9 ± 7.8 | +0.4 ± 0.7 | -1.3 ± 2.4 |
+| `small` | +2.5 ± 8.4 | +1.7 ± 8.4 | +1.2 ± 8.4 | +0.5 ± 0.8 | -0.7 ± 1.8 |
+| `100bb-v1` | +27.2 ± 7.3 | +26.0 ± 7.4 | +26.1 ± 7.4 | -0.2 ± 0.7 | -1.3 ± 1.4 |
+| `third` | +5.3 ± 8.2 | +5.0 ± 8.3 | +5.2 ± 8.3 | -0.2 ± 0.5 | -0.3 ± 1.2 |
+| `fourth` | +13.6 ± 9.5 | +11.8 ± 9.9 | +11.7 ± 9.9 | +0.1 ± 1.0 | -1.7 ± 1.8 |
+| v2, the bot's own | -2.5 ± 9.2 | -3.7 ± 9.1 | -3.6 ± 9.1 | -0.1 ± 0.6 | -1.1 ± 1.3 |
+
+Against none of them does the range of new less before lie wholly below zero (mark 6). By adapting the bot wins 651.1 ± 30.7 from `leaky-calls`, 652.4 ± 30.1
+before, and 12.9 ± 2.7 from the six on average, 13.2 ± 2.8 before (mark 5).
+
+Adapting to `leaky-passive` still costs 7.2 ± 5.1 on these hands. This change does not cause that (-0.3 ± 1.7). 200 more sessions with the version before (seed 2086)
+give the same, -7.2 ± 3.9. With those of run P that makes 500 sessions, and **over all of them adapting costs 4.0 ± 2.4**: 15.4 ± 5.2 in the first 75 hands and
+0.2 ± 2.8 after them. The bot still wins 7.2 ± 3.0 from this player, and 11.3 ± 3.0 without adapting. Before pull request 37, adapting cost 29.0 ± 4.9. What is left
+comes from the first hands, where some strong players are taken for weak ones. A more careful start would be a change of its own.
+
+**With solving** (mark 7), by the thread that works on solving, new less before from the flop on:
+
+| Opponent | Spots | Solving against habits from the flop on | The play page's bot |
+| --- | --- | --- | --- |
+| `leaky-passive` | 48 | +2.3 ± 8.2 | +0.4 ± 1.6 |
+| `big` | 48 | +1.0 ± 1.8 | +0.0 ± 0.0 |
+| The usual casual player | 64 | +0.6 ± 11.0 | -0.9 ± 5.9 |
+
+The same thread also looked at the first 25 to 100 hands, which had no mark: 108 spots against the nine practice kinds, seed 4940. There the bot that solves against habits
+from the flop on wins 15.4 ± 13.7 less, 72.2 instead of 87.6. The play page's bot wins 1.6 ± 3.6 less.
+
+**The cause.** Large pots are rare. Until some were seen, a starting chance of one half for "every pot" halves the trust there, also for the weak players who are
+what the bot is made for. So the starting chance was raised to 0.8, for a run R of its own. That run was stopped before anybody saw a number, because of the next section. On recorded evidence (10 sessions of 300 deals each, seed 7), the
+trust in pots of 25 big blinds after 100 and 300 hands:
+
+| Habit | Real, 0.5 | Real, 0.8 | Real, always sure | Faked, 0.5 | Faked, 0.8 | Faked, always sure |
+| --- | --- | --- | --- | --- | --- | --- |
+| `folds` | 0.81, 1.00 | 0.85, 1.00 | 0.86, 1.00 | 0.16, 0.23 | 0.20, 0.40 | 0.24, 0.78 |
+| `bets` | 0.74, 0.99 | 0.77, 1.00 | 0.79, 1.00 | 0.17, 0.09 | 0.20, 0.19 | 0.22, 0.88 |
+| `calls` | 1.00, 1.00 | 1.00, 1.00 | 1.00, 1.00 | 0.39, 0.37 | 0.52, 0.39 | 0.72, 0.80 |
+| `passive` | 0.98, 1.00 | 0.99, 1.00 | 1.00, 1.00 | 0.53, 0.28 | 0.65, 0.39 | 1.00, 1.00 |
+| `nit` | 0.64, 0.64 | 0.77, 0.74 | 0.88, 0.80 | 0.44, 0.43 | 0.58, 0.57 | 0.71, 0.69 |
+| `station` | 0.73, 0.80 | 0.87, 0.91 | 0.96, 1.00 | 0.41, 0.55 | 0.51, 0.74 | 0.58, 0.93 |
+
+## All in against someone who calls too much in small pots
+
+What a false habit costs to show was measured with run Q as well (`cost.py`, 100 sessions of 300 hands, seed 6143, the play page's bot without solving, near-GTO play in
+bigger pots). Most of them cost something or nothing. But **someone who calls too much in pots of up to 20 big blinds wins a lot from the bot,** in hands 101 to 300 more
+than a near-GTO player does:
+
+| Version | `calls` in pots of up to 20 big blinds wins |
+| --- | --- |
+| Pull request 35 | 17.6 ± 10.8 |
+| Main, with the leak model of pull request 37 | 54.8 ± 14.3 |
+| d9fb21f (run Q) | 53.2 ± 13.0 |
+
+This player needs to know nothing about the bot. It is a plausible way to play: call small bets because it is cheap, and be careful when it gets expensive.
+Pull request 37 made it three times worse, and no run had tested it.
+
+**The cause.** On 40 of these sessions main goes all in from pots of up to 20 big blinds in 13.2% of the hands, and in 0.7% without adapting. The bot took the pot in front of
+it, where the habit is real. But the answer to an all in comes in a pot of 200 big blinds, where this player folds everything but great hands.
+
+**The fix** has two parts.
+
+1. **A bet counts for the pot in which it is answered,** with the call in it. The bot moves toward the bet by the trust there. And as far as the habit
+   is in doubt there, it counts on what the bet usually wins. Solving against habits did that already.
+2. **What is known about big pots.** The starting chance that a habit holds in every pot was a guess, and is now measured on real people: 300 with 200 hands or more, from
+   the hands that the types were fitted to. The best starting chance is the one that makes what all of them did in small and big pots likeliest (see `realpots.py` and `realml.py` with the raw files):
+
+   | Read by | After | People | Best | Range of 95% |
+   | --- | --- | --- | --- | --- |
+   | The types | 100 hands | 285 | 1.00 | 0.94 to 1.00 |
+   | | 200 hands | 265 | 1.00 | 0.92 to 1.00 |
+   | | 300 hands | 154 | 0.99 | 0.88 to 1.00 |
+   | The leak model | 200 hands | 28 | 0.01 | 0.01 to 0.51 |
+   | | 300 hands | 24 | 1.00 | 0.49 to 1.00 |
+
+   So it is 0.98 for the types and 0.5 for the leak and strength models. Someone who fakes a type gets the same credit as a real one, until big pots speak against them.
+   Two limits: the types were made from the same source of hands, so this is no independent evidence. And it says nothing about people who pretend on purpose. Against them, 0.98 is the weak side.
+
+The steps on used hands (`calls`: the 40 sessions above, over not adapting. Weak players: the nine practice kinds and the eight extreme ones, 40 sessions each, seed 105, less main):
+
+| Version | `calls` up to 20 | Weak players |
+| --- | --- | --- |
+| Main | -50.3 ± 15.9 | |
+| 0.8 for all, the bet counts on the usual answer as far as in doubt | -26.7 ± 13.0 | |
+| The move goes by the trust there too | -16.4 ± 9.1 | |
+| 0.9 for weak and 0.5 for strong players | -6.5 ± 7.7 | -2.5 ± 1.7 |
+| **0.98 for the types and 0.5 for the leak and strength models** | **-6.6 ± 8.4** | **-2.0 ± 1.4** |
+
+Weak players pay for all ins from small pots, about half of what the bot wins from them on main (24.7 of 52.3 on 108 sessions, seed 7001). So being careful there has a price, and this
+change can't be free. With the last version the nine practice kinds pay 0.2 ± 1.9 less than on main and the eight extreme ones 3.9 ± 1.8 less. The usual casual player pays 2.7 ± 5.4 less.
+For the types, 0.98 instead of 0.9 wins 2.0 ± 1.9 more from the nine practice kinds.
+
+Strong players on used hands (seed 2085), less main: `big` +0.2 ± 0.9, `leaky-passive` +0.2 ± 3.0, and `leaky-calls` -29.5 ± 14.1. From that one the bot now wins 622.9 ± 33.0 by adapting,
+652.4 on main. They call every all in, so doubting that costs.
+
+**The reviewer's own callers,** which nobody here had seen (60 sessions of 300 hands each, seed 9301), what adapting costs over not adapting:
+
+| Caller | Main | Now |
+| --- | --- | --- |
+| Up to 10 big blinds | 24.3 ± 7.6 | 9.7 ± 5.8 |
+| Up to 20 | 51.0 ± 12.9 | 2.1 ± 7.8 |
+| Up to 28, a weaker habit | 26.5 ± 7.4 | 3.3 ± 7.0 |
+| Up to 40 | 76.2 ± 14.7 | -6.3 ± 9.8 |
+| Up to 20, with the strategy `third` in big pots | 70.5 ± 11.2 | 4.2 ± 6.6 |
+| Average | 49.7 ± 7.8 | 2.6 ± 5.3 |
+
+What a perfect player wins on the river after a false habit up to 10 big blinds (32 spots, seed 6141, over near-GTO play). The last column of each bot is the version of the plan below, except
+for `folds` and `bets`, which were played with 0.9 for the types and hardly depend on it:
+
+| False habit | Play page's bot: main | d9fb21f | Now | Full bot: main | d9fb21f | Now |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nit` | 38 | 24 | 42 ± 19 | 83 | 25 | 66 ± 26 |
+| `station` | 31 | 17 | 33 ± 20 | 81 | 19 | 48 ± 27 |
+| `passive` | 58 | 2 | 26 ± 16 | 76 | 17 | 36 ± 18 |
+| `maniac` | 2 | 5 | 4 ± 7 | 21 | 8 | 8 ± 6 |
+| `folds` | 35 | 10 | 7 ± 5 | 162 | 23 | 24 ± 11 |
+| `bets` | 48 | 5 | 3 ± 2 | 145 | 13 | 13 ± 5 |
+
+**So there is a price on this side.** Pretending to be a whole type of weak player pays as much as on main against the play page's bot, and a little less against the full bot. The bot can't tell
+someone who fakes a type from a real one before it has seen enough big pots, and real ones are what it is made for. Whoever wins this much has to know exactly how the
+bot plays and never make a mistake afterwards. With 0.9 for the types, `nit` won 27 and 45.
+
+## Plan for run R
+
+Written before the run. The settings do not change after this point.
+
+"New" is the commit that adds this plan, and "before" is main at 32555ac, which has pull requests 36 and 37. All hands and spots are new, and everything is played to the end.
+Seeds 107, 4944, 6151, 6152 and 2087 were meant for the run R that was stopped. No result of them was seen.
+
+- **False habits against someone who knows the bot:** all twelve in pots of up to 10 big blinds, river, 32 spots, seed 6151, new and before. The six of run Q in pots of up to 5
+  and up to 20, seed 6152, new only.
+- **False habits against anyone:** `calls` in pots of up to 10, 20 and 40 big blinds, `nit`, `station` and `maniac` up to 20 and 40, and `folds`, `bets` and
+  `passive` up to 20. 100 sessions of 300 deals each, seed 6144, without solving, new, before and not adapting.
+- **Weak players:** the 18, 80 sessions of 300 deals each, seed 107, new and before.
+- **Strong players:** `big`, `fourth` and `leaky-passive`, 100 sessions of 300 deals each, and `leaky-calls` and the six of run H, 50 each, seed 2087, new, before
+  and not adapting.
+- **With solving against habits from the flop on:** the first 25 to 100 hands of the nine practice kinds, 48 spots each, seed 4944, new and before. And
+  `leaky-passive` (48 spots, seed 4945), `big` (48, 4946) and the usual casual player (64, 4947), new and before.
+
+Marks:
+
+1. The false habit that pays best against the full bot, of all twelve, pays less than the best one before, and its mean is at most 60. The same for the play page's
+   bot, without the 60.
+2. For the full bot, averaged over the twelve habits, the range of new less before lies wholly below zero.
+3. With each of the other limits, none of the six habits pays more than 80 on average against the full bot or the play page's bot.
+4. **Main mark:** averaged over the 18 weak players, the range of new less before is above -3 over 300 hands and above -6 over the first 100.
+5. From `leaky-calls`, and averaged over the six, the bot wins at least 90% of what it won by adapting before.
+6. Against `big`, `fourth` and `leaky-passive` the range of new less before does not lie wholly below zero.
+7. With solving, the range of new less before lies wholly below zero in none of the four tests, neither for the bot that solves against habits nor for the play page's
+   bot. In the first 25 to 100 hands the mean is also above -5 for the bot that solves against habits. If its range still reaches below -10, the result is "not
+   shown", not "met".
+8. Against `calls` up to 20 big blinds the range of new less before lies wholly above zero. With each of its three limits adapting costs at most 10 on average, and at most
+   20 at the end of the range, over 300 hands and over hands 101 to 300. Averaged over the other nine, the range of new less before does not lie wholly below zero.
+
+Both starting chances and the pot of the answer were chosen on used sessions and spots, so only run R's new ones count for them. The cost in mark 8, and `nit`, `station` and `maniac` in
+that test, were added at the reviewer's wish before the run.
+
+From the used spots above, `nit` is likely to miss the 60 of mark 1 for the full bot. The mark stays as it is.
+
+Reported as well, with no mark: `maniac` alone, because it paid most of the price in run Q, and the habits' winnings of run Q and run R side by side, on different spots.
+
+## Results of run R: the caller is repaired, for a price
+
+Commit 7dfd2ec against main at 32555ac, on 27 December 2026. **The repair works against the caller it was made for.** Someone who calls too much in pots of up to 10, 20 or 40 big blinds
+wins 15.1 ± 5.3, 47.6 ± 7.8 and 85.4 ± 9.1 less from the adapting bot than on main. **The price is 2 to 3% of what the bot wins from weak players:** 57.6 instead of 59.5.
+Marks 2, 3, 4, 6 and 8 are met. **Marks 1, 5 and 7 are missed:** faking a very tight player wins 63.4 ± 25.7 from the full bot, where 60 was
+allowed. Six strong players with one leak pay 4.2 ± 2.1 less. And the play page's bot wins 0.8 ± 0.6 less in the first 25 to 100 hands.
+
+**False habits against someone who knows the bot** (marks 1 to 3). What a perfect player wins on the river after 300 hands, more than against near-GTO play before, 32 spots, seed 6151:
+
+| False habit, up to 10 big blinds | Play page's bot, main | New | Run Q's | Full bot, main | New | Run Q's |
+| --- | --- | --- | --- | --- | --- | --- |
+| `folds` | 64.7 ± 51.2 | 15.6 ± 9.5 | 10.0 | 194.4 ± 66.6 | 32.1 ± 14.6 | 22.9 |
+| `calls` | 9.0 ± 5.0 | 3.7 ± 2.3 | 2.7 | 38.5 ± 24.7 | 14.0 ± 6.6 | 9.5 |
+| `bets` | 34.8 ± 13.0 | 3.7 ± 3.7 | 4.8 | 139.3 ± 42.4 | 14.7 ± 6.4 | 13.3 |
+| `folds-later` | 15.1 ± 9.2 | 6.2 ± 4.1 | 5.7 | 24.5 ± 13.9 | 12.5 ± 10.3 | 11.5 |
+| `calls-later` | 0.1 ± 0.1 | 0.3 ± 0.6 | 0.6 | 0.6 ± 0.9 | 0.6 ± 0.9 | 1.3 |
+| `bets-later` | 30.3 ± 11.3 | 6.3 ± 5.4 | 7.0 | 171.7 ± 64.9 | 13.2 ± 6.3 | 15.6 |
+| `passive` | 47.3 ± 19.0 | 6.6 ± 5.9 | 2.3 | 94.6 ± 38.9 | 18.2 ± 6.9 | 16.5 |
+| `big-is-strong` | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 |
+| `big-is-weak` | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 |
+| `station` | 28.1 ± 10.7 | 21.5 ± 16.6 | 17.1 | 74.4 ± 44.9 | 33.3 ± 20.3 | 19.4 |
+| `maniac` | 5.6 ± 6.1 | 3.3 ± 3.4 | 4.5 | 39.5 ± 28.3 | 14.4 ± 14.2 | 7.8 |
+| `nit` | 36.6 ± 21.7 | 37.4 ± 21.9 | 23.5 | 126.9 ± 55.0 | 63.4 ± 25.7 | 24.6 |
+| Average, new less main | | -13.9 ± 5.0 | | | -57.3 ± 16.4 | |
+
+The false habit that pays best is `nit` against both bots. It pays less than the best one before, 63.4 against 194.4 for the full bot and 37.4 against 64.7 for the play page's.
+**But 63.4 ± 25.7 is more than the 60 that mark 1 allows for the full bot, so mark 1 is missed.** Mark 2 is met with -57.3 ± 16.4. The columns of run Q are for
+comparison and come from other spots, so differences to them can be luck.
+
+For the play page's bot, the one that people play, `nit` is as good a disguise as on main (37.4 ± 21.9 and 36.6 ± 21.7). So the best that a false habit wins there fell from 65 to 37, and the
+average of the twelve by 13.9 ± 5.0.
+
+With other limits, seed 6152, new only, the play page's bot and the full bot:
+
+| False habit | Up to 5, play page and full bot | Up to 20 |
+| --- | --- | --- |
+| `folds` | 0.0 ± 0.1 and 2.6 ± 2.5 | 20.4 ± 10.4 and 38.1 ± 23.5 |
+| `bets` | 2.3 ± 3.6 and 5.8 ± 3.1 | 4.7 ± 4.0 and 13.4 ± 5.0 |
+| `calls` | 0.0 ± 0.0 and 0.0 ± 0.0 | 2.9 ± 1.6 and 10.0 ± 4.4 |
+| `passive` | 0.3 ± 0.4 and 12.6 ± 10.6 | 38.2 ± 14.6 and 45.1 ± 18.3 |
+| `nit` | 1.8 ± 1.1 and 7.8 ± 5.1 | 42.1 ± 19.6 and 57.1 ± 22.2 |
+| `station` | 1.8 ± 1.5 and 10.2 ± 8.0 | 39.3 ± 14.7 and 52.5 ± 17.0 |
+
+None pays more than 80, so mark 3 is met. In pots of up to 5 big blinds there is almost nothing to win. Up to 20 `nit` pays the most again, 57.1 ± 22.2 from the full bot, and against the
+play page's bot `nit`, `station` and `passive` pay about 40. These spots were not played with main, so they do not show whether that is better or worse than before.
+
+**False habits against anyone** (mark 8). What the bot wins from someone who has the habit only in small pots and plays near-GTO in bigger ones, 100 sessions of 300 deals each, seed 6144, without solving:
+
+| Habit | Up to | Not adapting | New | Before | New less not adapting | Hands 101 to 300 | Before less not adapting | New less before |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `calls` | 10 | +1.4 ± 8.5 | -5.1 ± 8.9 | -20.2 ± 10.1 | -6.5 ± 4.0 | -5.0 ± 4.6 | -21.6 ± 6.3 | +15.1 ± 5.3 |
+| `calls` | 20 | +9.7 ± 9.3 | +5.8 ± 9.2 | -41.8 ± 10.6 | -3.9 ± 5.6 | +4.4 ± 7.0 | -51.5 ± 8.3 | +47.6 ± 7.8 |
+| `calls` | 40 | +23.0 ± 9.9 | +30.9 ± 9.7 | -54.4 ± 10.5 | +7.9 ± 7.7 | +25.4 ± 10.2 | -77.4 ± 9.2 | +85.4 ± 9.1 |
+| `nit` | 20 | +17.1 ± 7.6 | +17.0 ± 7.2 | +16.0 ± 7.0 | -0.2 ± 4.8 | +0.4 ± 6.4 | -1.2 ± 4.7 | +1.0 ± 2.4 |
+| `nit` | 40 | +23.2 ± 6.9 | +24.5 ± 6.9 | +23.3 ± 6.7 | +1.3 ± 5.1 | +3.1 ± 6.6 | +0.1 ± 5.2 | +1.2 ± 2.1 |
+| `station` | 20 | +13.3 ± 8.7 | +0.9 ± 8.1 | +1.2 ± 8.5 | -12.4 ± 7.1 | -10.1 ± 8.6 | -12.1 ± 7.2 | -0.3 ± 2.3 |
+| `station` | 40 | +18.2 ± 8.3 | +3.4 ± 8.7 | +2.9 ± 8.7 | -14.8 ± 6.9 | -11.0 ± 8.7 | -15.3 ± 6.7 | +0.5 ± 2.3 |
+| `maniac` | 20 | +9.4 ± 9.5 | +2.9 ± 9.6 | +5.0 ± 9.2 | -6.5 ± 4.2 | -2.8 ± 5.2 | -4.4 ± 4.7 | -2.1 ± 3.7 |
+| `maniac` | 40 | +14.1 ± 10.5 | +16.9 ± 9.8 | +17.0 ± 10.1 | +2.8 ± 5.6 | +3.6 ± 7.2 | +2.9 ± 5.8 | -0.1 ± 3.4 |
+| `folds` | 20 | +20.2 ± 7.0 | +26.2 ± 7.5 | +17.9 ± 8.2 | +5.9 ± 3.4 | +8.4 ± 4.3 | -2.3 ± 4.9 | +8.3 ± 3.8 |
+| `bets` | 20 | +2.2 ± 9.3 | +7.1 ± 9.9 | +5.4 ± 11.1 | +4.9 ± 5.0 | +8.9 ± 7.1 | +3.2 ± 7.5 | +1.7 ± 7.1 |
+| `passive` | 20 | +15.0 ± 6.3 | +8.7 ± 6.0 | +9.2 ± 6.1 | -6.3 ± 5.2 | -6.3 ± 6.9 | -5.8 ± 6.0 | -0.5 ± 3.2 |
+
+Mark 8 is met. **Someone who calls too much in small pots no longer wins a lot from the bot:** up to 20 big blinds the bot wins 47.6 ± 7.8 more than on main, and up to 40 85.4 ± 9.1 more.
+Adapting costs 6.5 ± 4.0 and 3.9 ± 5.6 with the limits of 10 and 20 big blinds, and wins 7.9 ± 7.7 with 40. The other nine habits, new less before, come to +1.1 ± 1.3 on average.
+
+**Weak players** (mark 4, the main one), 80 sessions of 300 deals each, seed 107. The 18 pay 57.6 ± 6.5 now and 59.5 ± 6.4 before. **New less before is -1.9 ± 0.7 over 300 hands** and
+-2.3 ± 1.3 over the first 100, where more than -3 and more than -6 was asked for. The mark is met, but this is a real price: the bot wins about 3% less from the players it is made for.
+The most is lost from `extreme-7` (-8.8 ± 5.3) and `extreme-8` (-5.7 ± 5.5). `maniac`, who paid most of the price in run Q, has +0.2 ± 3.6 now, and the usual casual player -1.3 ± 3.1.
+
+**Strong players** (marks 5 and 6), seed 2087, 50 sessions with a leak and 100 for `big`, `fourth` and `leaky-passive`:
+
+| Strong player | Not adapting | New | Before | New less before | New less not adapting |
+| --- | --- | --- | --- | --- | --- |
+| `leaky-calls` | +127.4 ± 17.2 | +758.0 ± 37.7 | +779.1 ± 34.9 | -21.1 ± 16.7 | +630.6 ± 30.6 |
+| `leaky-calls-flop` | +5.6 ± 12.4 | +7.8 ± 12.9 | +7.7 ± 12.9 | +0.1 ± 0.5 | +2.1 ± 2.8 |
+| `leaky-folds-river` | +14.3 ± 9.7 | +13.1 ± 9.3 | +13.0 ± 9.3 | +0.1 ± 0.1 | -1.2 ± 2.4 |
+| `leaky-raises-river` | +6.3 ± 11.4 | +5.3 ± 11.5 | +5.1 ± 11.5 | +0.2 ± 0.2 | -1.0 ± 1.9 |
+| `leaky-passive-late` | +13.8 ± 9.5 | +20.1 ± 11.0 | +21.0 ± 10.8 | -0.8 ± 3.2 | +6.3 ± 5.3 |
+| `leaky-bluffs-early` | +5.9 ± 12.7 | +4.2 ± 12.7 | +4.1 ± 12.7 | +0.1 ± 0.2 | -1.7 ± 2.2 |
+| `leaky-tightens-up` | +49.7 ± 12.8 | +106.2 ± 20.8 | +131.0 ± 19.6 | -24.7 ± 12.0 | +56.5 ± 15.9 |
+| average of these six |  | +26.1 ± 10.1 | +30.3 ± 9.9 | -4.2 ± 2.1 |  |
+| `leaky-passive` | +11.6 ± 7.2 | +8.0 ± 8.0 | +8.1 ± 7.5 | -0.1 ± 3.5 | -3.5 ± 5.1 |
+| `big` | +4.5 ± 7.7 | +4.2 ± 8.0 | +5.0 ± 8.0 | -0.9 ± 1.1 | -0.3 ± 2.5 |
+| `fourth` | +8.6 ± 9.2 | +6.8 ± 9.1 | +6.2 ± 8.8 | +0.6 ± 1.1 | -1.7 ± 2.2 |
+
+Against none of `big`, `fourth` and `leaky-passive` does the range of new less before lie wholly below zero (mark 6 is met). By adapting the bot wins 630.6 ± 30.6 from `leaky-calls`, 651.7 ± 30.5
+before (21.1 ± 16.7 less, all in the first half). That is enough for mark 5. But from the six on average it is **10.2 ± 3.4, and 14.4 ± 3.5 before. Mark 5 is missed:** that is 71%, and 90% was needed.
+
+Nearly all of that comes from `leaky-tightens-up`, -24.7 ± 12.0. In the first half of the session this player calls 40% of the hands that the strategy folds, in pots of any
+size, and then stops. It is the other side of the repair. Against a strong player who calls too much in small pots, the bot now goes all in less often, until big
+pots have shown the same. In hands 1 to 75 that costs 24 ± 23 against main, in hands 76 to 150 74 ± 36, and nothing after them. Adapting still wins 56.5 ± 15.9 from this player,
+and with the read of pull request 35 it won 16.9 ± 7.8 on other hands. Before the run only `leaky-calls` had been played with this version on used hands, not the six, so the plan did not foresee it.
+On 6,000 other hands of the first 150 (20 sessions, seed 7102) the bot is all in by its own bet in 12.0% of them, 15.3% before, and wins 227 instead of 267 bb/100 through those hands.
+
+**With solving** (mark 7), from the flop on, seeds 4944 to 4947:
+
+| Opponent | Spots | Solving against habits from the flop on: before | New | New less before | The play page's bot: before | New | New less before |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| The nine practice kinds, hands 25 to 100 | 9 × 48 | +82.7 ± 10.8 | +82.9 ± 10.8 | +0.2 ± 2.3 | +48.4 ± 7.9 | +47.6 ± 8.0 | -0.8 ± 0.6 |
+| `leaky-passive` | 48 | +5.3 ± 20.1 | +0.6 ± 20.6 | -4.7 ± 11.2 | -0.3 ± 17.0 | +0.4 ± 17.2 | +0.7 ± 1.6 |
+| `big` | 2 × 48 | -3.7 ± 10.7 | -3.9 ± 10.7 | -0.2 ± 0.8 | -3.5 ± 11.1 | -3.3 ± 11.1 | +0.2 ± 0.4 |
+| The usual casual player | 64 | +73.4 ± 23.7 | +76.2 ± 23.3 | +2.8 ± 4.5 | +43.8 ± 16.5 | +44.3 ± 17.0 | +0.5 ± 1.6 |
+
+Against `leaky-passive`, `big` and the casual player neither bot has a range of new less before wholly below zero. The one of `leaky-passive` is wide, and a loss of up to 16 is not ruled out there.
+In the first 25 to 100 hands the bot that solves against habits loses nothing, where the first version (run Q) lost 15.4 ± 13.7 on other spots. **But the play page's bot wins 0.8 ± 0.6 less,**
+47.6 instead of 48.4, and the range lies wholly below zero. So mark 7 is missed there. All nine kinds pay a little less, 0.1 to 1.4. It is the same small price as in mark 4.
+
+**What it does not repair.** Someone who fakes a whole type of weak player in small pots is not covered. Against `station` adapting costs 12.4 ± 7.1 up to 20 big blinds and 14.8 ± 6.9 up to
+40, on main 12.1 ± 7.2 and 15.3 ± 6.7. For `nit` and `maniac` the costs lie between -2.8 and 6.5, and for `passive`, one leak, it is 6.3 ± 5.2. The reviewer's own three fakers
+of a type (60 sessions, seed 9401) cost 9.5 ± 3.9, on main 9.7 ± 4.8. The bot can't tell them from real weak players before it has seen enough big pots, and real ones are what it is made for.
+
+Mark 1 was missed for the full bot, so the advice is to keep it off the play page. On main the full bot is easier to mislead, so that is no reason against this change.

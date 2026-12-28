@@ -168,7 +168,7 @@ class SearchStrategy:
             for path, _, move in extra:
                 added[path] = (*added.get(path, ()), move)
             street = start[-1].street
-            bot = self._bot_sizes(seat, stack, street)
+            bot = self._bot_sizes(seat, stack, street, 2 * level)
             if street == "flop":
                 return build_flop(level, 1 - button, sizes.flop, sizes.turn_on_flop,
                                   sizes.river_on_flop, added, stack, bot)
@@ -219,8 +219,8 @@ class SearchStrategy:
 
         return self._solutions.get((seat, button, stack, start, extra), make)
 
-    def _bot_sizes(self, seat: int, stack: int, street: str) -> BotSizes | None:
-        """Bets that only the bot, in `seat`, considers."""
+    def _bot_sizes(self, seat: int, stack: int, street: str, pot: int) -> BotSizes | None:
+        """Bets that only the bot, in `seat`, considers on a street that starts with `pot` in the middle."""
         return None
 
     def _solution(self, button: int, stack: int, start, other: int, solve,
