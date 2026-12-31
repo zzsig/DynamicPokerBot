@@ -27,7 +27,7 @@ import numpy as np
 from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
 from pokerbot.cards import COMBOS
 from pokerbot.player_types import (BLIND, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types,
-                                   size_bin, spot_of, steps_of)
+                                   size_bin, spot_of, steps_of, taste_chances)
 from pokerbot.public import FOLD_, KIND, PASSIVE_, RAISE_, HandRecord, PublicState, price
 from pokerbot.table import STACK, Action, BoardDealt
 
@@ -527,6 +527,10 @@ class TypeModel(Beliefs):
         # Log weights of the habits in each spot, one row for each type.
         self._habits = {spot: np.zeros((len(common), SAMPLES)) for spot in SPOTS}
         self._leaks = {spot: np.zeros(len(self.types._leaks[spot])) for spot in SPOTS}
+        # The same for the sizes that they like to bet (`TASTES`). Here the baseline type has a row too.
+        with np.errstate(divide="ignore"):  # some tastes are only for the baseline type
+            self._taste_start = np.log(taste_chances(len(common)))
+        self._tastes = {spot: np.zeros(self._taste_start.shape) for spot in SPOTS}
         self.seen = 0.0
         self._cache = {}
 
@@ -587,6 +591,15 @@ class TypeModel(Beliefs):
                                 leaks @ self.types.near_rates(kind, situation))
         return self._cache[key]
 
+    def bet_sizes(self, state: PublicState, seat: int) -> np.ndarray:
+        """How likely a bet or raise has each size, by type and strength, as far as their taste is known."""
+        kind, size = kind_of(state, seat)
+        key = "sizes", kind, size
+        if key not in self._cache:
+            tastes = np.array([_softmax(row) for row in self._tastes[spot_of(kind)] + self._taste_start])
+            self._cache[key] = np.einsum("tk,tksz->tsz", tastes, self.types.sizes_by_taste(kind, size))
+        return self._cache[key]
+
     def chances(self, state, seat, weights, table):
         everyone = np.tile(weights, (len(self._logs), 1))
         return np.einsum("t,tha->ha", self.shares, self.by_type(state, seat, everyone, table))
@@ -608,12 +621,17 @@ class TypeModel(Beliefs):
             self._habits[spot] += np.log(np.einsum("thx,tx->th", rules, strengths[:-1]))
             near = self.types.near_rules(kind, size, can_raise)[action]
             self._leaks[spot] += np.log(near @ strengths[-1])
+        for state, sizes, rows in reader.sizes:
+            kind, steps = kind_of(state, seat), hand_steps(state.board)
+            strengths = np.array([_strengths(steps, row, record.shown, STEPS) for row in rows])
+            seen = self.types.sizes_by_taste(*kind)[..., sizes].sum(axis=-1)
+            self._tastes[spot_of(kind[0])] += np.log(np.einsum("tks,ts->tk", seen, strengths))
         self.seen += len(reader.decisions)
         self._cache = {}
 
     def fade(self, keep: float) -> None:
         self._logs = self._start + keep * (self._logs - self._start)
-        for logs in (*self._habits.values(), *self._leaks.values()):
+        for logs in (*self._habits.values(), *self._leaks.values(), *self._tastes.values()):
             logs *= keep
         self.seen *= keep
         self._cache = {}
@@ -639,6 +657,8 @@ class TypeReader(HandReader):
     def __init__(self, beliefs: TypeModel, *hand):
         self._shares = beliefs.shares
         self.by_type = []
+        # For each bet or raise after the flop: the state, the sizes it stands for, and each type's hands once it bets.
+        self.sizes = []
         super().__init__(beliefs, *hand)
 
     def explained(self, shown) -> np.ndarray:
@@ -671,9 +691,11 @@ class TypeReader(HandReader):
         goes all in might have bet more with more chips, so that stands for its own size and all larger ones.
         """
         state, seat = self._state, 1 - self.hand[1]
-        sizes, size = self.beliefs.types.bet_sizes(*kind_of(state, seat)), size_bin(state, seat, raise_to)
+        size = size_bin(state, seat, raise_to)
         all_in = raise_to - state.bets[seat] == state.stack - state.paid[seat]
-        seen = sizes[:, :, size:].sum(axis=2) if all_in else sizes[:, :, size]
+        sizes = slice(size, None if all_in else size + 1)
+        self.sizes.append((state.copy(), sizes, self._rows()))
+        seen = self.beliefs.bet_sizes(state, seat)[..., sizes].sum(axis=-1)
         joint = self._joint * seen[:, hand_steps(state.board)]
         self._keep(joint, self._total(joint))
 

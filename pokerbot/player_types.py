@@ -14,6 +14,7 @@ strategies named in `strong`, with 100 big blinds, half against itself and half 
 """
 
 from functools import lru_cache
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +43,33 @@ SUITED, CONNECTED, PAIRED = 1.0, 2.0, 1.5
 SIZE_CUTS = (0.42, 0.7, 1.15)  # between the four sizes of bets, as a share of the pot
 RARELY = 0.004  # nobody is certain to take or avoid a legal action
 LEAKS = 60  # sets of habits in each spot for players near the baseline, for each strong strategy
+
+
+def _tastes() -> np.ndarray:
+    """Factors on how often a player bets each of the four sizes, whatever they hold.
+
+    No taste, four strong and four mild ones for a single size, and six for two sizes.
+    """
+    one = [np.where(np.arange(4) == size, 1, factor) for factor in (0.03, 0.2) for size in range(4)]
+    two = [np.where(np.isin(np.arange(4), pair), 1, 0.05) for pair in combinations(range(4), 2)]
+    return np.array([np.ones(4), *one, *two])
+
+
+# A player may bet some sizes more than others of their type do. A taste is learned for each spot, and only what it
+# does not explain says something about the type. Real people have mild tastes. A strong player may well use
+# a single size, because their strategy was worked out for that one.
+TASTES = _tastes()
+MILD = slice(5, 9)
+NO_TASTE, STRONG_NO_TASTE = 0.7, 0.3  # the starting chance that a real person, and a strong player, has none
+
+
+def taste_chances(people: int) -> np.ndarray:
+    """The starting chance of each taste for so many types of people, and in the last row for a strong player."""
+    chances = np.zeros((people + 1, len(TASTES)))
+    chances[:-1, MILD] = (1 - NO_TASTE) / len(TASTES[MILD])
+    chances[-1] = (1 - STRONG_NO_TASTE) / (len(TASTES) - 1)
+    chances[:, 0] = [NO_TASTE] * people + [STRONG_NO_TASTE]
+    return chances
 
 
 def kind_of(state: PublicState, seat: int) -> tuple[str, float]:
@@ -226,6 +254,15 @@ class PlayerTypes:
             near = (sizes[1] + sizes[2].mean(axis=0)) / 2
             chances = np.concatenate([sizes[0], near[None]])
             self._bets[key] = 0.95 * chances + 0.05 / chances.shape[-1]
+        return self._bets[key]
+
+    def sizes_by_taste(self, kind: str, size: float) -> np.ndarray:
+        """As `bet_sizes`, for each of `TASTES` along a new second axis."""
+        key = "tastes", kind, size
+        if key not in self._bets:
+            liked = self.bet_sizes(kind, size)[:, None] * TASTES[:, None]
+            liked /= liked.sum(axis=-1, keepdims=True)
+            self._bets[key] = 0.98 * liked + 0.02 / liked.shape[-1]
         return self._bets[key]
 
     def near_rates(self, kind: str, situation: str) -> np.ndarray:
