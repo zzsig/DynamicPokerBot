@@ -76,6 +76,8 @@ details p + p { margin-top: 8px; }
 #chart { display: block; width: 100%; height: 170px; margin-top: 10px; touch-action: pan-y; }
 .meter { height: 10px; border-radius: 5px; background: var(--line); margin: 10px 0; overflow: hidden; }
 .meter div { height: 100%; border-radius: 5px; background: var(--series); }
+.switch { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 10px; font-weight: 600; cursor: pointer; }
+.switch input { width: 20px; height: 20px; margin: 0; accent-color: #a3213f; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 15px; }
 th, td { text-align: right; padding: 7px 0 7px 12px; border-top: 1px solid var(--line); white-space: nowrap; }
@@ -154,6 +156,10 @@ th:first-child, td:first-child { text-align: left; padding-left: 0; }
       <p id="read"></p>
       <div class="meter" aria-hidden="true"><div id="moved"></div></div>
       <p class="soft" id="read-note"></p>
+      <div id="flop-play-part">
+        <label class="switch"><input type="checkbox" id="flop-play" aria-describedby="flop-play-note">Use my habits from the flop on</label>
+        <p class="soft" id="flop-play-note"></p>
+      </div>
     </section>
   </div>
 
@@ -278,7 +284,7 @@ function drawControls() {
   $("next-row").style.display = over ? "" : "none";
   $("reveal").style.display = over && !state.bot_cards ? "" : "none";
   for (const id of ["fold", "passive", "raise", "slider", "amount"]) $(id).disabled = !turn;
-  $("start-over").disabled = $("deal").disabled = busy;
+  $("start-over").disabled = $("deal").disabled = $("flop-play").disabled = busy;
   $("next").textContent = state.over ? "Next game" : "Next hand";
   $("presets").replaceChildren();
   if (!turn) return;
@@ -317,6 +323,13 @@ function labelRaise() {
     : `Between ${chips(turn.min)} and ${chips(turn.max)}`;
 }
 
+function flopPlayText({on, now, smallest_stack}, over) {
+  return (on === now || over ? "" : `This hand has its flop already, so this ${on ? "starts" : "stops"} with the next one. `) +
+    (on ? `The bot works out the flop, turn and river against the way you play, with stacks down to ${smallest_stack / 100} big blinds. Those decisions are not part of the share above. `
+      : "The bot would work out the flop, turn and river against the way you play. ") +
+    "In tests that won more from weak players. It needs a few seconds more on the flop and turn, and is easier to mislead. It is off whenever you start the bot.";
+}
+
 function drawPanels() {
   const hands = state.results.length;
   for (const [id, results, rate] of [["", state.results, state.rate], ["adjusted-", state.adjusted, state.adjusted_rate]]) {
@@ -338,6 +351,10 @@ function drawPanels() {
     `It learns and adapts only while both of you have at least ${smallest_stack / 100} big blinds. With less, everyone plays differently.` +
     (resets ? ` It has dropped a wrong read ${resets === 1 ? "once" : resets + " times"}.` : "");
 
+  $("flop-play-part").style.display = state.flop_play.possible ? "" : "none";
+  $("flop-play").checked = state.flop_play.on;
+  $("flop-play-note").textContent = flopPlayText(state.flop_play, state.won !== null);
+
   const pair = (yours, usual) => `${percent(yours)} (${percent(usual)})`;
   if (state.habits.length) table("habits", ["Spot", "Times", "You fold", "You bet or raise"], state.habits.map(h => [
     capital(h.street) + (h.facing ? ", chips to call" : ", free to check"), chips(h.count),
@@ -345,7 +362,8 @@ function drawPanels() {
   else $("habits").replaceChildren();
 
   $("review-note").textContent = state.choices.length
-    ? "How often its standard strategy picks each action with these cards, and how often it did against you."
+    ? "How often its standard strategy picks each action with these cards, and how often it did against you." +
+      (state.choices.some(choice => choice.options[0].usual === null) ? " Where it used your habits from the flop on, there is no standard to compare with." : "")
     : state.bot_cards ? "The bot made no decision this hand."
     : "You can see these once the hand is over and the bot's cards are showing.";
   $("review").replaceChildren(...state.choices.flatMap((choice, i) => {
@@ -353,7 +371,7 @@ function drawPanels() {
     node.id = "choice-" + i;
     $("review").append(node);
     table(node.id, ["Action", "Standard", "Against you"], choice.options.map(o =>
-      [o.text + (o.chosen ? " (chosen)" : ""), percent(o.usual), percent(o.played)]));
+      [o.text + (o.chosen ? " (chosen)" : ""), o.usual === null ? "\u2013" : percent(o.usual), percent(o.played)]));
     choice.options.forEach((o, k) => o.chosen && node.rows[k + 1].classList.add("chosen"));
     return [el("h3", capital(choice.street)), node];
   }));
@@ -474,6 +492,7 @@ $("passive").onclick = () => act(state.turn.to_call ? "call" : "check");
 $("raise").onclick = () => act("raise", Number($("amount").value));
 $("next").onclick = () => send("/api/next", {hand: state.hand});
 $("reveal").onclick = () => send("/api/reveal", {hand: state.hand});
+$("flop-play").onchange = () => send("/api/flop-play", {on: $("flop-play").checked});
 $("start-over").onclick = () => {
   if (confirm("Start over? The bot forgets how you play and your result goes back to zero.")) send("/api/start-over", {});
 };

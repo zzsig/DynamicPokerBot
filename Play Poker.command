@@ -24,11 +24,11 @@ if curl --silent --noproxy "*" --max-time 5 "$page" | grep -q "<title>Play the b
 fi
 
 # An update can bring new or changed parts in C, which have to be built on this computer.
-if ! .venv/bin/python -c "from pokerbot.solver import check_library; check_library()" 2>/dev/null; then
+if ! .venv/bin/python -c "from pokerbot import flop, solver; solver.check_library(); flop.check_library()" 2>/dev/null; then
     echo "Finishing an update. This takes about a minute..."
     .venv/bin/python -m pip install --quiet -e . || stop "The update did not finish. The lines above say why."
-    .venv/bin/python -c "from pokerbot.solver import check_library; check_library()" 2>/dev/null ||
-        stop "The bot needs Apple's free compiler to work out the turn and river. Open Terminal, run \
+    .venv/bin/python -c "from pokerbot import flop, solver; solver.check_library(); flop.check_library()" 2>/dev/null ||
+        stop "The bot needs Apple's free compiler to work out its play. Open Terminal, run \
 xcode-select --install, wait until that is done, and double-click this file again."
 fi
 
