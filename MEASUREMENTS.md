@@ -59,8 +59,8 @@ GTO Wizard's AI won 19.4 from Slumbot in 2022, with a standard deviation of 4.1,
 ([paper](https://arxiv.org/abs/2603.23660)). The first three rows have most of the luck taken out (`pokerbot/aivat.py`),
 and all ranges are 95%.
 
-**The bot now plays about even with Slumbot, but it is not proven that the repair did it.** The plan had two marks, and
-neither is decided:
+**The second match has no clear winner, but a loss of up to 11 is still possible, and it is not proven that the
+repair did it.** The plan had two marks, and neither is decided:
 
 1. *Adapting costs less than 5.* It cost 2.0, but its range goes down to 6.1.
 2. *The repair helps against Slumbot.* This compares both bots on the same hands of the first match, each hand counted
@@ -70,8 +70,12 @@ neither is decided:
 
 The old bot on the hands of the *second* match would have won 12.6 ± 6.3 less than the new one. That does not count for
 the mark. The old bot sometimes goes all in into a tiny pot and the new one hardly ever does, so such hands are missing
-there. The mark was changed for this reason on the reviewer's advice, after 284 hands and before any score of the match
-had been looked at.
+there. That probably favours the new bot a little: in the first match, the 187 hands with a bet above eight times the
+pot added 1.8 ± 4.1 bb/100 to the old bot's result.
+
+The second mark was changed for this reason on the reviewer's advice, after 284 hands and before any score of the second
+match had been looked at. But the reviewer had already seen how the new bot does on 658 hands of the first match, +24 ±
+32 over the old one, when proposing it.
 
 **What the bot takes Slumbot for.** In the first match it was a weak player who "raises often, but folds to raises",
 from about hand 30 to the end. The reason was the size of Slumbot's bets: when it raised last before the flop and then
