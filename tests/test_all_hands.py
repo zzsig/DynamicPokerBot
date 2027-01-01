@@ -1,6 +1,7 @@
 """Training with all hands at once, checked against a slow version that follows the same rules."""
 
 import ctypes
+import hashlib
 import math
 import shutil
 import signal
@@ -12,7 +13,7 @@ import eval7
 import numpy as np
 import pytest
 
-from pokerbot import all_hands, exact, train, trained
+from pokerbot import all_hands, exact, trained
 from pokerbot.all_hands import (
     ALL_IN, BINS, ENDED, ENDS, FIRST_BOARDS, FIRST_FLOPS, FLOP_HANDS, FOLDS, GOES_ON, HANDS, KEPT,
     LANES, NEXT_STREET, ROUND, SHOWS, STATE, Training,
@@ -24,7 +25,6 @@ from pokerbot.trained import TrainedStrategy, _flops, margins
 from test_exact import (  # noqa: F401
     MONOTONE, PAIRED, RAINBOW, few_cards, flop_number, make_symmetric,
 )
-from test_train import write_folder as write_groups
 from test_trained import Trainer
 
 pytestmark = pytest.mark.skipif(all_hands._library is None or exact._library is None,
@@ -34,10 +34,15 @@ FLOP_GROUPS = 40  # on each flop
 
 
 def write_folder(folder, trainer=None):
-    """A folder with made-up card groups. Working out where every hand ends takes too long here, so
-    this is made up as well."""
-    write_groups(folder, trainer or Trainer(1), (5, 5, 50), river=12)
+    """What slumbot2019 prepares, with made-up card groups and nothing trained. Working out where
+    every hand ends takes too long here, so this is made up as well."""
+    folder.mkdir()
+    (folder / trained.TREE).write_bytes(b"".join((trainer or Trainer(1)).records))
+    np.save(folder / trained.RIVER_GROUPS, np.arange(1981) % 12)
     rng = np.random.default_rng(3)
+    turns = rng.integers(0, 50, 63193 * 1128, dtype="<u2")
+    turns[:50] = np.arange(50)  # each group is there
+    turns.tofile(folder / trained.GROUPS[2])
     suited = HIGH % 4 == LOW % 4
     high, low = HIGH // 4, LOW // 4
     classes = np.where(suited, low * 13 + high, high * 13 + low)
@@ -85,7 +90,7 @@ def sizes_that_differ(level):
 @pytest.mark.parametrize("trainer", [Trainer(1), Trainer(2, sizes_that_differ)])
 def test_every_action_has_one_place_and_leads_where_it_should(trainer):
     root, _ = trained.read_tree(b"".join(trainer.records))
-    layout = all_hands.Layout(train.nodes_of(exact.Tree(root)))
+    layout = all_hands.Layout(all_hands.nodes_of(exact.Tree(root)))
     nodes = layout.nodes
     seen = {0}  # situations with a choice
     waiting = []  # (street, batch, lane, node) at the start of the flop
@@ -151,7 +156,7 @@ def test_every_action_has_one_place_and_leads_where_it_should(trainer):
 
     # Everything has been seen. Situations without a choice have become what follows them.
     def key(node):
-        return tuple(nodes[node][name].item() for name in ("street", "player", "first"))
+        return tuple(nodes[node][name].item() for name in ("street", "player", "slot"))
 
     later = {key(i) for i in range(len(nodes)) if nodes[i]["street"] and nodes[i]["kind"] == ACTS}
     assert {key(node) for node in seen if node} == later and len(seen) == len(later) + 1
@@ -160,6 +165,17 @@ def test_every_action_has_one_place_and_leads_where_it_should(trainer):
     for tables in layout.streets:
         acts = tables["acts"][np.argsort(tables["acts"]["first"])]
         assert (acts["first"] == np.cumsum([0, *acts["width"][:-1]])).all()
+
+
+def test_trees_with_too_many_actions_are_refused():
+    """Fold, call and up to six raises are fine."""
+    def nodes_with(raises):
+        trainer = Trainer(1, lambda level: set(range(4, 4 + raises)) if level == 2 else {200})
+        return all_hands.nodes_of(exact.Tree(trained.read_tree(b"".join(trainer.records))[0]))
+
+    assert nodes_with(6)["count"].max() == all_hands.MOST_ACTIONS
+    with pytest.raises(ValueError, match="9 actions"):
+        nodes_with(7)
 
 
 # The rules.
@@ -229,7 +245,7 @@ class SlowTraining:
             return self.without_luck(number, street - 1, reach,
                                      self.value(number, street, reach, part))
         me, count = int(node["player"]), int(node["count"])
-        groups, key = self.group[street], (street, me, int(node["first"]))
+        groups, key = self.group[street], (street, me, int(node["slot"]))
         regrets = self.regrets.setdefault(key, np.zeros((self.groups[street], count)))
         played = self.played.setdefault(key, np.zeros((self.groups[street], count)))
         above = np.maximum(regrets, 0)
@@ -648,13 +664,24 @@ def test_wrong_files_are_refused(copy):
         Training(copy)
 
 
-def test_the_folder_gets_the_river_groups(copy):
-    expected = np.load(copy / trained.RIVER_GROUPS)
-    (copy / trained.RIVER_GROUPS).unlink()
-    groups = all_hands.river_groups(copy)
-    saved = np.load(copy / trained.RIVER_GROUPS)
-    assert groups.shape == expected.shape and (groups == np.maximum(saved, 0)).all()
+def test_river_groups_have_the_numbers_that_slumbot2019_gives_them(tmp_path):
+    """Otherwise strategies for different stack sizes could not share their card groups."""
+    groups = all_hands.river_groups(tmp_path)
+    saved = np.load(tmp_path / trained.RIVER_GROUPS)
+    # The list that was once made from slumbot2019's own file of 5.5 GB.
+    assert hashlib.sha256(saved.astype("<i4").tobytes()).hexdigest() == (
+        "f3a166e1dbb43eec2ed8699fbb597bde404f73452a1a3c6feeffb79a4c8e46a5")
     assert (saved >= 0).sum() == all_hands.RIVER_MARGINS == saved.max() + 1
+    assert (groups == np.maximum(saved, 0)).all()
+
+    # The same by hand for the first few boards.
+    first = {}
+    for board in islice(trained.different_boards("river"), 20):
+        found = margins(tuple(sorted(DECK[card] for card in board)))
+        for hand in sorted(found, key=lambda hand: trained.hand_number(hand, board)):
+            first.setdefault(found[hand], len(first))
+    assert len(first) > 30
+    assert {margin: saved[margin + 990] for margin in first} == first
 
 
 # The command line.
@@ -699,22 +726,3 @@ def test_random_numbers_are_loaded_before_training_starts():
 def test_mistakes_are_explained(tmp_path, args, message):
     done = subprocess.run(command(tmp_path, *args), capture_output=True, text=True)
     assert done.returncode and message in done.stderr and "Traceback" not in done.stderr
-
-
-# The C part.
-
-def test_a_c_part_with_another_layout_is_not_used(monkeypatch):
-    path = exact.find_part("pokerbot._all_hands")
-    assert all_hands.load_library(path)
-
-    class Changed(ctypes.Structure):
-        _fields_ = [*all_hands._Job._fields_, ("new", ctypes.c_int64)]
-
-    monkeypatch.setattr(all_hands, "_Job", Changed)
-    assert all_hands.load_library(path) is None
-
-
-def test_a_missing_c_part_is_explained(folder, monkeypatch):
-    monkeypatch.setattr(all_hands, "_library", None)
-    with pytest.raises(RuntimeError, match="C compiler"):
-        Training(folder)

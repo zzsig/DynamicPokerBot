@@ -7,6 +7,7 @@ import eval7
 RANKS = "23456789TJQKA"
 SUITS = "cdhs"
 DECK = tuple(rank + suit for rank in RANKS for suit in SUITS)
+CARD = {name: number for number, name in enumerate(DECK)}
 COMBOS = tuple(combinations(DECK, 2))  # all 1,326 two-card hands
 EVAL7 = {name: eval7.Card(name) for name in DECK}
 

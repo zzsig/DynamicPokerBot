@@ -37,6 +37,8 @@ MAX_TRANSLATED_NEIGHBOURS = 6
 # close to the choice that gives an all-in player the least.
 CALL_MARGIN = 1.3
 RAISE_STRENGTH = 0.8
+
+
 @dataclass(frozen=True, slots=True)
 class Decision:
     actions: tuple[Action, ...]
@@ -62,6 +64,14 @@ def rule_action(view: View, menu: tuple[Action, ...], strength: float) -> Action
         return CHECK
     price = view.to_call / (view.pot + view.to_call)
     return CALL if strength >= CALL_MARGIN * price else FOLD
+
+
+class Strategy:
+    """What is the same in every strategy: `spot` sorts out the betting, and `card_group` the cards."""
+
+    def decide(self, view: View) -> Decision:
+        """The action probabilities for the player to act."""
+        return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
 
 
 class Row(NamedTuple):
@@ -130,7 +140,7 @@ class Spot:
     actions: tuple[Action, ...]
 
 
-class GtoStrategy:
+class GtoStrategy(Strategy):
     def __init__(self, data: Path | None = None, gaps: str = "nearest", bucket=None):
         """`bucket(hole, board)` replaces the downloaded card tables, for tests."""
         if gaps not in GAPS:
@@ -162,10 +172,6 @@ class GtoStrategy:
     def checksums(self) -> dict[str, str]:
         """SHA256 of every file this strategy was loaded from. Takes several seconds."""
         return {path.name: baseline.file_sha256(path) for path in sorted(self.folder.iterdir())}
-
-    def decide(self, view: View) -> Decision:
-        """The strategy's action probabilities for the player to act."""
-        return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
 
     def card_group(self, hole, board):
         """What the strategy knows about the cards: a starting hand or a strength group."""

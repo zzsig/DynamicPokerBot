@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from pokerbot.boards import BoardTable, board_table, combo_index
-from pokerbot.cards import COMBOS, compare
+from pokerbot.boards import BoardTable, against, board_table, combo_index
+from pokerbot.cards import CARD, COMBOS, compare
 from pokerbot.opponents import strength
 
 RIVER = ("2c", "7d", "9h", "Js", "3c")
@@ -64,3 +64,12 @@ def test_strength_covers_the_whole_scale_on_every_street():
         table = board_table(board)
         assert table.strength.max() > 0.98
         assert table.strength[table.possible].mean() == pytest.approx(0.5, abs=0.001)
+
+
+def test_only_hands_without_a_shared_card_can_meet():
+    hands = COMBOS[::7]
+    high, low = np.array([[CARD[a], CARD[b]] for a, b in hands]).T
+    reach = np.random.default_rng(1).random(len(hands))
+    expected = [sum(chance for chance, other in zip(reach, hands) if not set(hand) & set(other))
+                for hand in hands]
+    assert against(high, low, reach) == pytest.approx(expected)

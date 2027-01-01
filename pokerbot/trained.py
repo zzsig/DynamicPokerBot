@@ -1,8 +1,8 @@
-"""Play a strategy that we trained ourselves with slumbot2019.
+"""Play a strategy that we trained ourselves, for one stack size.
 
-slumbot2019 (https://github.com/ericgjackson/slumbot2019, MIT licence) is a C++ trainer. This
-module reads the files it writes, so nothing from it is copied into this repository. The bot
-does not use this strategy unless asked to.
+`pokerbot.all_hands` trains it. The files have the format of slumbot2019
+(https://github.com/ericgjackson/slumbot2019, MIT licence), a C++ trainer that prepares the betting
+tree and the card groups. Nothing from it is copied into this repository.
 
 The trained game is smaller than the real one in two ways:
 
@@ -15,17 +15,12 @@ The trained game is smaller than the real one in two ways:
   https://www.cs.cmu.edu/~sandholm/reverse%20mapping.ijcai13.pdf). They pick one size at random
   and stay with it for the hand. Here every decision averages over both, so the probabilities
   that `decide_for` returns are exactly the ones played.
-
-`python -m pokerbot.trained FOLDER` prepares a folder that slumbot2019 trained. It needs the
-trainer's large file of river groups once, and writes the small table that replaces it. Folders
-trained with `pokerbot.train` need no such step.
 """
 
-import argparse
 import math
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import combinations, islice, permutations
+from itertools import combinations, permutations
 from pathlib import Path
 from struct import Struct
 
@@ -33,20 +28,18 @@ import eval7
 import numpy as np
 
 from pokerbot.baseline import file_sha256
-from pokerbot.cards import DECK, EVAL7
+from pokerbot.cards import CARD, DECK, EVAL7
 from pokerbot.opponents import strength
-from pokerbot.strategy import Decision, rule_action
+from pokerbot.strategy import Decision, Strategy, rule_action
 from pokerbot.table import (
     BIG_BLIND, FOLD, SMALL_BLIND, STREETS, Action, PlayerActed, View,
 )
 
-# The trainer counts in small blinds, and numbers cards the way `DECK` is ordered.
-CARD = {name: number for number, name in enumerate(DECK)}
+# The trainer counts in small blinds, and numbers cards like `CARD`.
 TREE = "betting_tree.holdem.2.small"
 GROUPS = ("buckets.holdem.13.4.3.null.0", "buckets.holdem.13.4.3.null.1",
           "buckets.holdem.13.4.3.hs.2")
-RIVER_GROUPS_RAW = "buckets.holdem.13.4.3.hs.3"  # 5.5 GB, only needed to prepare a folder
-RIVER_GROUPS = "river-groups.npy"
+RIVER_GROUPS = "river-groups.npy"  # the group for each margin plus MAX_MARGIN, or -1
 SUMS = "sumprobs.x.0.0.{street}.{stage}.p{player}.i"
 # Wins minus losses against the 990 hands an opponent can hold on the river.
 MAX_MARGIN = 990
@@ -302,34 +295,32 @@ def open_groups(folder: Path) -> tuple[list, np.ndarray, dict[str, int]]:
     return groups, river, dict(zip(STREETS, (int(part.max()) + 1 for part in (*groups, river))))
 
 
-class TrainedStrategy:
+class TrainedStrategy(Strategy):
     def __init__(self, folder: Path | str):
-        self.folder = Path(folder)
-        if not (self.folder / RIVER_GROUPS).exists():
-            raise FileNotFoundError(f"Run `python -m pokerbot.trained {folder}` first")
-        self.root, self.widths = read_tree((self.folder / TREE).read_bytes())
+        folder = Path(folder)
+        stage = latest_stage(folder)
+        self._open(folder, open_groups(folder), "<i4", lambda street, player: SUMS.format(
+            street=STREETS.index(street), stage=stage, player=player))
+        self._files += [folder / name for name in (*GROUPS, RIVER_GROUPS)]
+
+    def _open(self, folder: Path, groups, dtype: str, name) -> None:
+        """Open the betting tree and the numbers in the file `name(street, player)` of each."""
+        self.folder = folder
+        self.root, self.widths = read_tree((folder / TREE).read_bytes())
         self.stack = trained_stack(self.root)
         self._starts = street_starts(self.root)
-        self._groups, self._river_groups, self._hands = open_groups(self.folder)
-        self._files = [self.folder / name for name in (TREE, *GROUPS, RIVER_GROUPS)]
-        self._sums = {}
-        stage = latest_stage(self.folder)
+        self._groups, self._river_groups, self._hands = groups
+        self._files, self._sums = [folder / TREE], {}
         for (street, player), width in self.widths.items():
-            number = STREETS.index(street)
-            path = self.folder / SUMS.format(street=number, stage=stage, player=player)
-            sums = np.memmap(path, dtype="<i4", mode="r")
-            if len(sums) != width * self._hands[street]:
-                raise ValueError(f"{path.name} does not match the betting tree and card groups")
-            self._sums[street, player] = sums
+            path = folder / name(street, player)
+            self._sums[street, player] = np.memmap(path, dtype=dtype, mode="r")
+            if len(self._sums[street, player]) != width * self._hands[street]:
+                raise ValueError(f"{path} does not match the betting tree and card groups")
             self._files.append(path)
 
     def checksums(self) -> dict[str, str]:
         """SHA256 of every file this strategy was loaded from. Takes several seconds."""
         return {path.name: file_sha256(path) for path in sorted(self._files)}
-
-    def decide(self, view: View) -> Decision:
-        """The strategy's action probabilities for the player to act."""
-        return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
 
     def card_group(self, hole, board) -> CardGroup:
         """What the strategy knows about the cards."""
@@ -462,43 +453,3 @@ def latest_stage(folder: Path) -> int:
     if not stages:
         raise FileNotFoundError(f"{folder} has no trained strategy")
     return max(stages)
-
-
-def prepare(folder: Path) -> None:
-    """Work out which river group each margin has, from the trainer's own file."""
-    raw = np.memmap(folder / RIVER_GROUPS_RAW, dtype="<u2", mode="r")
-    hands_per_board = 47 * 46 // 2
-    # Groups are numbered in the order they first appear, so each new one raises the maximum.
-    firsts, known = [], 0
-    block = hands_per_board * 20_000
-    for offset in range(0, len(raw), block):
-        part = np.asarray(raw[offset:offset + block])
-        while part.max() >= known:
-            firsts.append(offset + int(np.argmax(part >= known)))
-            known += 1
-    table = np.full(2 * MAX_MARGIN + 1, -1, dtype=np.int32)
-    boards = {first // hands_per_board for first in firsts}
-    in_order = enumerate(islice(different_boards("river"), max(boards) + 1))
-    wanted = {number: board for number, board in in_order if number in boards}
-    for group, first in enumerate(firsts):
-        number, hand = divmod(first, hands_per_board)
-        board = wanted[number]
-        found = margins(tuple(sorted(DECK[card] for card in board)))
-        margin = next(m for hole, m in found.items() if hand_number(hole, board) == hand)
-        if table[margin + MAX_MARGIN] != -1:
-            raise ValueError("Two river groups have the same strength")
-        table[margin + MAX_MARGIN] = group
-    np.save(folder / RIVER_GROUPS, table)
-
-
-def main():
-    parser = argparse.ArgumentParser(prog="pokerbot.trained", description=__doc__)
-    parser.add_argument("folder", type=Path, help="a folder with slumbot2019's files")
-    folder = parser.parse_args().folder
-    prepare(folder)
-    TrainedStrategy(folder)
-    print(f"The strategy in {folder} is ready.")
-
-
-if __name__ == "__main__":
-    main()

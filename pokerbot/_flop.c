@@ -1,31 +1,19 @@
 /* The number-heavy part of flop.py, which explains the method and prepares the tables.
 
    Every table has one column per hand, for the hands possible on the flop. Hands that a later card
-   makes impossible stay in the tables with a chance of zero. `reach` is how likely the other
-   player is to hold each hand and to have played this way with it. `values` is what the walking
-   player wins with each hand, weighted by the chance that the other player gets here.
+   makes impossible stay in the tables with a chance of zero. _betting.h explains `reach` and
+   `values`.
 
    On the river, hands are put into groups by strength, and the betting is played out by groups.
    Many endings of the turn have the same river betting apart from the amounts, so LANES of them
    are worked out side by side, as one block. */
 
-#define PY_SSIZE_T_CLEAN
-#include <Python.h>
-#include <math.h>
 #include <pthread.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-#ifdef __SSE__
-#include <xmmintrin.h>
-#define CAN_FLUSH 1
-#endif
-#include "_hand_value.h"
-#define EXPORT __attribute__((visibility("default")))
-#define INLINE static inline __attribute__((always_inline))
 
-enum { ACTS, FOLDED, SHOWDOWN, CARD_COMES }; /* the turn uses SHOWDOWN like CARD_COMES */
-enum { LEARN, BEST, AVERAGE };
+#define QUICK_SHARES
+#include "_betting.h"
+#include "_hand_value.h"
+
 #ifdef __AVX512F__
 #define LANES 16
 #else
@@ -37,10 +25,9 @@ enum { LEARN, BEST, AVERAGE };
 
 typedef float Lanes __attribute__((vector_size(LANES * sizeof(float))));
 
-/* `child` is the first situation after this one. Where a card comes it is the number of the betting
-   after it: on the flop the turn's, and on the turn `block * LANES + lane` for the river. After an
-   all in, the later bettings are nothing but the showdown. */
-typedef struct { int64_t kind, player, child, count, slot, amount; } Row;
+/* The turn uses SHOWDOWN like CARD_COMES. Where a card comes, `child` of a row is the number of the
+   betting after it: on the flop the turn's, and on the turn `block * LANES + lane` for the river.
+   After an all in, the later bettings are nothing but the showdown. */
 
 /* Must match `_Problem` in flop.py. */
 typedef struct {
@@ -62,6 +49,7 @@ typedef struct {
     const int64_t *river_starts;
     const float *river_amounts; /* LANES per river row */
     int64_t blocks, river_slots;
+    int64_t most_moves, most_rows; /* in any situation, and in any river betting */
     /* The habits of a player, blended into what they learn on the flop and the turn: how much of
        their play follows the habits at each row, and the habits themselves, laid out like the
        sums. These may be missing. */
@@ -78,119 +66,6 @@ typedef struct {
     float **rows;   /* where the row of each lane is */
     Lanes *chance, *values_in_lanes, *total;
 } Space;
-
-/* Turn each column's positive weights into probabilities, or equal ones if there are none. */
-INLINE void to_shares(const float *restrict weights, int64_t moves, int64_t n,
-                      float *restrict out) {
-    float *restrict scale = out + moves * n; /* one spare row */
-    for (int64_t h = 0; h < n; h++) scale[h] = 0;
-    for (int64_t a = 0; a < moves; a++)
-        for (int64_t h = 0; h < n; h++)
-            scale[h] += weights[a * n + h] > 0 ? weights[a * n + h] : 0;
-    for (int64_t h = 0; h < n; h++) scale[h] = scale[h] > 0 ? 1 / scale[h] : 0;
-    const float equal = 1.0f / moves;
-    for (int64_t a = 0; a < moves; a++)
-        for (int64_t h = 0; h < n; h++) {
-            const float w = weights[a * n + h] > 0 ? weights[a * n + h] : 0;
-            out[a * n + h] = scale[h] > 0 ? w * scale[h] : equal;
-        }
-}
-
-/* The betting on one street, walked for player `me`. */
-typedef struct {
-    const Row *rows;
-    int64_t count;
-    int me, mode;
-    float *reach, *values, *regrets, *sums, *shares;
-    int64_t *where;
-    const int64_t *locks;
-    const float *locked;
-    const float *habit_shares, *habits;
-} Street;
-
-/* How much of the play at row `i` follows habits. The sums already include them. */
-INLINE float habit_share(const Street *s, int64_t i) {
-    return s->mode == LEARN && s->habits ? s->habit_shares[i] : 0;
-}
-
-INLINE const float *shares_at(const Street *s, int64_t i, int64_t n) {
-    if (s->locks && s->locks[i] >= 0) return s->locked + s->locks[i] * n;
-    to_shares((s->mode == LEARN ? s->regrets : s->sums) + s->rows[i].slot * n, s->rows[i].count, n,
-              s->shares);
-    return s->shares;
-}
-
-/* How likely the other player is to get to each situation. `reach` starts with one row, and
-   `where` says which row belongs to each situation. */
-INLINE void go_down(const Street *s, int64_t n) {
-    int64_t used = 1;
-    s->where[0] = 0;
-    for (int64_t i = 0; i < s->count; i++) {
-        const Row *row = s->rows + i;
-        if (row->kind != ACTS) continue;
-        if (row->player == s->me) {
-            for (int64_t a = 0; a < row->count; a++) s->where[row->child + a] = s->where[i];
-            continue;
-        }
-        const float *restrict shares = shares_at(s, i, n);
-        const float *restrict before = s->reach + s->where[i] * n;
-        const float habit = habit_share(s, i);
-        const float *restrict habits = habit > 0 ? s->habits + row->slot * n : shares;
-        for (int64_t a = 0; a < row->count; a++) {
-            float *restrict after = s->reach + used * n;
-            for (int64_t h = 0; h < n; h++)
-                after[h] = before[h] * ((1 - habit) * shares[a * n + h] + habit * habits[a * n + h]);
-            if (s->mode == LEARN && s->sums) {
-                float *restrict sum = s->sums + (row->slot + a) * n;
-                for (int64_t h = 0; h < n; h++) sum[h] += after[h];
-            }
-            s->where[row->child + a] = used++;
-        }
-    }
-}
-
-/* The walking player's values, learning from them if asked to. The rows of `values` where the
-   betting ends must already be filled in. */
-INLINE void go_up(const Street *s, int64_t n) {
-    for (int64_t i = s->count - 1; i >= 0; i--) {
-        const Row *row = s->rows + i;
-        if (row->kind != ACTS) continue;
-        float *restrict out = s->values + i * n;
-        const float *restrict below = s->values + row->child * n;
-        const int locked = s->locks && s->locks[i] >= 0;
-        if (row->player != s->me || (s->mode == BEST && !locked)) {
-            memcpy(out, below, n * sizeof(float));
-            for (int64_t a = 1; a < row->count; a++) {
-                const float *restrict next = below + a * n;
-                if (row->player != s->me)
-                    for (int64_t h = 0; h < n; h++) out[h] += next[h];
-                else
-                    for (int64_t h = 0; h < n; h++) out[h] = out[h] > next[h] ? out[h] : next[h];
-            }
-            continue;
-        }
-        const float *restrict shares = shares_at(s, i, n);
-        for (int64_t h = 0; h < n; h++) out[h] = 0;
-        for (int64_t a = 0; a < row->count; a++)
-            for (int64_t h = 0; h < n; h++) out[h] += shares[a * n + h] * below[a * n + h];
-        if (s->mode != LEARN || locked) continue;
-        /* The free part of the player learns as if it were all of them. */
-        float *restrict regrets = s->regrets + row->slot * n;
-        for (int64_t a = 0; a < row->count; a++)
-            for (int64_t h = 0; h < n; h++) regrets[a * n + h] += below[a * n + h] - out[h];
-        const float habit = habit_share(s, i);
-        if (habit <= 0) continue;
-        const float *restrict habits = s->habits + row->slot * n;
-        for (int64_t h = 0; h < n; h++) out[h] *= 1 - habit;
-        for (int64_t a = 0; a < row->count; a++)
-            for (int64_t h = 0; h < n; h++)
-                out[h] += habit * habits[a * n + h] * below[a * n + h];
-    }
-}
-
-INLINE float fold_amount(const Row *row, int me) {
-    return (float)(row->player == me ? -row->amount : row->amount);
-}
 
 /* For each hand, the chance that the other player gets here with a hand that shares no card with
    it. `share` asks for that as a share of the chance over all hands, corrected for the river:
@@ -342,17 +217,6 @@ static void visit_turn(const Problem *p, const Space *s, int me, int mode, int64
 #undef TURN
 }
 
-/* Let early rounds, which were played badly, count for less. */
-static void discount(float *restrict regrets, float *restrict sums, int64_t size, int64_t visit) {
-    if (!visit) return;
-    const double power = pow((double)visit, 1.5);
-    const float gain = (float)(power / (power + 1));
-    const float share = (float)pow((double)visit / (visit + 1), 2);
-    for (int64_t i = 0; i < size; i++) regrets[i] *= regrets[i] > 0 ? gain : 0.5f;
-    if (sums)
-        for (int64_t i = 0; i < size; i++) sums[i] *= share;
-}
-
 /* Threads. Each round of learning has a piece of work for each of its turn cards. Whoever is free
    takes the next piece. Every piece writes to its own place, so the result does not depend on who
    does what. */
@@ -406,25 +270,6 @@ static void work(Crew *c, const Space *space) {
         pthread_mutex_lock(&c->lock);
         if (--c->open == 0) pthread_cond_signal(&c->finish);
     }
-}
-
-/* Numbers too small to matter are slow to work with, so treat them as zero in here. */
-static unsigned start_flushing(void) {
-#ifdef CAN_FLUSH
-    const unsigned before = _mm_getcsr();
-    _mm_setcsr(before | 0x8040);
-    return before;
-#else
-    return 0;
-#endif
-}
-
-static void stop_flushing(unsigned before) {
-#ifdef CAN_FLUSH
-    _mm_setcsr(before);
-#else
-    (void)before;
-#endif
 }
 
 static void *help(void *argument) {
@@ -508,17 +353,8 @@ static void *grab(int64_t size) {
 static int run(const Problem *p, int64_t rounds, int64_t turn_count, int64_t river_count,
                const int64_t *turn_order, const int64_t *river_order, int me, int best, float *out) {
     const int64_t n = p->hands, rows = p->turn_starts[p->turns], row = n * sizeof(float);
-    int64_t folds = 0, most_moves = 1, most_rivers = 1;
+    int64_t folds = 0;
     for (int64_t i = 0; i < rows; i++) folds += p->turn[i].kind == FOLDED;
-    for (int64_t i = 0; i < p->flop_rows; i++)
-        if (p->flop[i].count > most_moves) most_moves = p->flop[i].count;
-    for (int64_t i = 0; i < rows; i++)
-        if (p->turn[i].count > most_moves) most_moves = p->turn[i].count;
-    for (int64_t i = 0; i < p->river_starts[p->blocks]; i++)
-        if (p->river[i].count > most_moves) most_moves = p->river[i].count;
-    for (int64_t b = 0; b < p->blocks; b++)
-        if (p->river_starts[b + 1] - p->river_starts[b] > most_rivers)
-            most_rivers = p->river_starts[b + 1] - p->river_starts[b];
     const int64_t lanes_row = n * sizeof(Lanes), river_row = WIDE * sizeof(float);
     const int64_t blocks = p->blocks + (folds + LANES - 1) / LANES;
     Crew c = {.p = p, .turn_count = turn_count, .river_count = river_count};
@@ -540,10 +376,10 @@ static int run(const Problem *p, int64_t rounds, int64_t turn_count, int64_t riv
         const int64_t widest = row > WIDE * 4 ? row : WIDE * 4;
         c.spaces[k] = (Space){
             .where = grab(rows * sizeof(int64_t)), .reach = grab((rows + p->turns) * row),
-            .values = grab(rows * row), .river_where = grab(most_rivers * sizeof(int64_t)),
-            .river_reach = grab(most_rivers * river_row),
-            .river_values = grab(most_rivers * river_row),
-            .shares = grab((most_moves + 1) * widest), .blocks = blocks,
+            .values = grab(rows * row), .river_where = grab(p->most_rows * sizeof(int64_t)),
+            .river_reach = grab(p->most_rows * river_row),
+            .river_values = grab(p->most_rows * river_row),
+            .shares = grab((p->most_moves + 1) * widest), .blocks = blocks,
             .rows = grab(blocks * LANES * sizeof(float *)), .chance = grab(blocks * lanes_row),
             .values_in_lanes = grab(blocks * lanes_row), .total = grab(p->blocks * lanes_row)};
         const Space *s = c.spaces + k;
@@ -616,11 +452,6 @@ EXPORT int flop_values(const Problem *p, int me, int best, const int64_t *turn_o
     return run(p, 1, LEFT, LEFT - 1, turn_order, river_order, me, best, out);
 }
 
-static int compare_keys(const void *a, const void *b) {
-    const int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
-    return (x > y) - (x < y);
-}
-
 /* What the cards to come do. `left` has the 49 cards not on the flop, and `weights` how much each
    hand counts when the hands are divided into groups of equal weight. */
 EXPORT int flop_prepare(const int64_t *board, const int64_t *left, const int64_t *cards,
@@ -642,7 +473,7 @@ EXPORT int flop_prepare(const int64_t *board, const int64_t *left, const int64_t
             order[count++] = (int64_t)hand_value(seven, 7) << 16 | h;
             all += weights[h];
         }
-        qsort(order, count, sizeof(int64_t), compare_keys);
+        qsort(order, count, sizeof(int64_t), by_size);
         uint8_t *group = groups + runout * hands;
         for (int64_t h = 0; h < hands; h++) group[h] = GROUPS - 1;
         for (int64_t start = 0, end; start < count; start = end) {
@@ -664,9 +495,3 @@ EXPORT int flop_prepare(const int64_t *board, const int64_t *left, const int64_t
 EXPORT int64_t flop_problem_size(void) { return sizeof(Problem); }
 
 EXPORT int64_t flop_lanes(void) { return LANES; }
-
-/* Python only needs this to accept the file as a module. flop.py calls the functions above. */
-static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "_flop", NULL, -1, NULL,
-                                    NULL, NULL, NULL, NULL};
-
-PyMODINIT_FUNC PyInit__flop(void) { return PyModule_Create(&module); }

@@ -5,7 +5,8 @@ import pytest
 
 from pokerbot import pushfold
 from pokerbot.cards import DECK, compare
-from pokerbot.pushfold import CLASS_INDEX, make_table, shortfall, solve
+from pokerbot.pushfold import CLASS_INDEX, make_table, solve
+from pokerbot.table import BIG_BLIND, SMALL_BLIND
 
 
 def chance(rows, name):
@@ -38,6 +39,20 @@ def test_a_small_table_can_be_made_again():
     assert made.shape == kept.shape == (169, 169)
     assert np.abs(made - kept).mean() < 0.02
     assert np.corrcoef(made.ravel(), kept.ravel())[0, 1] > 0.98
+
+
+def shortfall(stack):
+    """How many chips more per hand both players together could win by playing perfectly against the
+    solution."""
+    ways, result = pushfold._tables()
+    push, call = solve(stack)
+    small, big = min(SMALL_BLIND, stack), min(BIG_BLIND, stack)
+    showdown = ways * result * stack
+    button = np.maximum(ways @ (1 - call) * big + showdown @ call, -small * ways.sum(axis=1))
+    blind = showdown @ push
+    if stack > BIG_BLIND:
+        blind = np.maximum(blind, -big * (ways @ push))
+    return (button.sum() + blind.sum() + small * (ways @ (1 - push)).sum()) / ways.sum()
 
 
 @pytest.mark.parametrize("stack", [1, 51, 100, 101, 250, 800, 1500, 2500])

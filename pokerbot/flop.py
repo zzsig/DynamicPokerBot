@@ -16,57 +16,32 @@ Only the flop's strategy is meant to be used. When the turn comes, `solver` work
 """
 
 import ctypes
-import importlib.util
 import multiprocessing
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
 from pokerbot.boards import board_table
-from pokerbot.cards import COMBOS, DECK
+from pokerbot.cards import CARD, COMBOS, DECK
+from pokerbot.native import array, check, find_part, open_library, pointer, whole
 from pokerbot.solver import (
-    ACTS, RIVER_COMES, SHOWDOWN, SMALLEST_SHARE, BotSizes, Node, Sizes, Solution, build,
-    describe_habits)
+    COMBO_CARDS, RIVER_COMES, SHOWDOWN, BotSizes, Node, Sizes, Solution, _Cards, build,
+    describe_habits, in_order, number, possible_hands, rows_of)
 from pokerbot.table import STACK
 
 GROUPS = 64  # the last one is for hands that a card makes impossible
-_NUMBER = {card: number for number, card in enumerate(DECK)}
-_COMBO_CARDS = np.array([[_NUMBER[a], _NUMBER[b]] for a, b in COMBOS], dtype=np.int64)
 
 
 def build_flop(level: int, first: int, flop: Sizes, turn: Sizes, river: Sizes, extra=None,
                stack: int = STACK, bot: BotSizes | None = None) -> Node:
     """The betting from the flop on. The arguments are those of `solver.build`."""
     root = build(level, first, flop, turn, extra, stack, bot)
-    for node in _in_order(root):
+    for node in in_order(root):
         if node.kind == RIVER_COMES:  # here: the turn
             node.river = build(node.put_in[0], first, turn, river, stack=stack,
                                bot=bot and bot.next)
     return root
-
-
-def _in_order(root: Node) -> list[Node]:
-    """All nodes of one street, parents first, with the children of each node side by side."""
-    order = [root]
-    for node in order:
-        order.extend(node.children)
-    return order
-
-
-def _number(root: Node, first_slot: int) -> tuple[list[Node], int]:
-    """Number the nodes of one street, and give each its rows. Returns the next free row too."""
-    nodes = _in_order(root)
-    for number, node in enumerate(nodes):
-        node.number, node.slot = number, first_slot
-        first_slot += len(node.children)
-    return nodes, first_slot
-
-
-def _rows(nodes: list[Node], numbers: dict[int, int]) -> list[tuple[int, ...]]:
-    return [(node.kind, node.player,
-             node.children[0].number if node.children else numbers.get(id(node), 0),
-             len(node.children), node.slot, min(node.put_in)) for node in nodes]
 
 
 @dataclass
@@ -84,12 +59,12 @@ class _Layout:
 
 
 def _lay_out(root: Node, lanes: int) -> _Layout:
-    flop, flop_slots = _number(root, 0)
+    flop, flop_slots = number(root, 0)
     # After an all in, the betting on the later streets is nothing but the showdown.
     turns, turn_slots = [], 0
     for node in flop:
         if node.kind == RIVER_COMES:
-            nodes, turn_slots = _number(node.river, turn_slots)
+            nodes, turn_slots = number(node.river, turn_slots)
             turns.append((node, nodes))
         elif node.kind == SHOWDOWN:
             turns.append((node, [node]))
@@ -98,8 +73,8 @@ def _lay_out(root: Node, lanes: int) -> _Layout:
     for _, nodes in turns:
         for node in nodes:
             if node.kind in (RIVER_COMES, SHOWDOWN):
-                river, _ = _number(node.river, 0) if node.river else ([node], 0)
-                shape = tuple(row[:4] for row in _rows(river, {})) if node.river else ()
+                river, _ = number(node.river, 0) if node.river else ([node], 0)
+                shape = tuple(row[:4] for row in rows_of(river, {})) if node.river else ()
                 shapes.setdefault(shape, []).append((node, river))
     places, rows, starts, amounts, river_slots = {}, [], [0], [], 0
     for endings in shapes.values():
@@ -111,17 +86,16 @@ def _lay_out(root: Node, lanes: int) -> _Layout:
                 rows.append((SHOWDOWN, -1, 0, 0, river_slots, 0))
                 amounts.append([min(node.put_in) for node, _ in block] + [0] * (lanes - len(block)))
             else:
-                _, end = _number(block[0][0].river, river_slots)
-                rows += _rows(block[0][1], {})
-                river_slots = end
+                _, river_slots = number(block[0][0].river, river_slots)
+                rows += rows_of(block[0][1], {})
                 for together in zip(*(river for _, river in block), strict=True):
                     amounts.append([min(node.put_in) for node in together]
                                    + [0] * (lanes - len(block)))
             starts.append(len(rows))
-    numbers = {id(node): number for number, (node, _) in enumerate(turns)}
+    numbers = {id(node): turn for turn, (node, _) in enumerate(turns)}
     flop_rows = [(RIVER_COMES if row[0] == SHOWDOWN else row[0], *row[1:])
-                 for row in _rows(flop, numbers)]
-    turn_rows = [row for _, nodes in turns for row in _rows(nodes, places)]
+                 for row in rows_of(flop, numbers)]
+    turn_rows = [row for _, nodes in turns for row in rows_of(nodes, places)]
 
     def table(rows):
         return np.array(rows, dtype=np.int64).reshape(-1, 6)
@@ -136,61 +110,42 @@ def _lay_out(root: Node, lanes: int) -> _Layout:
 
 # The numeric part is in C.
 
-_pointer, _whole = ctypes.c_void_p, ctypes.c_int64
-
-
 class _Problem(ctypes.Structure):
     """Must match `Problem` in _flop.c."""
 
     _fields_ = [
-        ("hands", _whole), ("threads", _whole), ("cards", _pointer), ("ranges", _pointer),
-        ("alive", _pointer), ("groups", _pointer), ("kinds", _pointer),
-        ("kind_count", _whole), ("flop", _pointer), ("flop_rows", _whole), ("flop_slots", _whole),
-        ("locks", _pointer), ("locked", _pointer), ("turn", _pointer), ("turn_starts", _pointer),
-        ("turns", _whole), ("turn_slots", _whole), ("river", _pointer), ("river_starts", _pointer),
-        ("river_amounts", _pointer), ("blocks", _whole), ("river_slots", _whole),
-        ("habit_shares", _pointer), ("habits", _pointer), ("turn_habit_shares", _pointer),
-        ("turn_habits", _pointer), ("regrets", _pointer), ("sums", _pointer),
-        ("turn_regrets", _pointer),
-        ("turn_sums", _pointer), ("river_regrets", _pointer), ("river_sums", _pointer),
+        ("hands", whole), ("threads", whole), ("cards", pointer), ("ranges", pointer),
+        ("alive", pointer), ("groups", pointer), ("kinds", pointer), ("kind_count", whole),
+        ("flop", pointer), ("flop_rows", whole), ("flop_slots", whole), ("locks", pointer),
+        ("locked", pointer), ("turn", pointer), ("turn_starts", pointer), ("turns", whole),
+        ("turn_slots", whole), ("river", pointer), ("river_starts", pointer),
+        ("river_amounts", pointer), ("blocks", whole), ("river_slots", whole),
+        ("most_moves", whole), ("most_rows", whole), ("habit_shares", pointer),
+        ("habits", pointer), ("turn_habit_shares", pointer), ("turn_habits", pointer),
+        ("regrets", pointer), ("sums", pointer), ("turn_regrets", pointer),
+        ("turn_sums", pointer), ("river_regrets", pointer), ("river_sums", pointer),
     ]
 
 
-def _array(dtype):
-    return np.ctypeslib.ndpointer(dtype, flags="C_CONTIGUOUS")
-
-
 def load_library(path: str | None) -> ctypes.CDLL | None:
-    """The compiled C part, or None if it is missing or its memory layout is not `_Problem`'s."""
-    if path is None:
+    library = open_library(path, "flop_problem_size", _Problem)
+    if library is None:
         return None
-    library = ctypes.CDLL(path)
-    size = getattr(library, "flop_problem_size", None)
-    if size is None:
-        return None
-    size.restype = _whole
-    if size() != ctypes.sizeof(_Problem):
-        return None
-    library.flop_lanes.restype = _whole
-    library.flop_learn.argtypes = [ctypes.POINTER(_Problem), _whole, _whole, _whole,
-                                   _array(np.int64), _array(np.int64)]
-    library.flop_values.argtypes = [ctypes.POINTER(_Problem), ctypes.c_int, ctypes.c_int,
-                                    _array(np.int64), _array(np.int64), _array(np.float32)]
-    library.flop_prepare.argtypes = [
-        _array(np.int64), _array(np.int64), _array(np.int64), _whole, _array(np.float32),
-        _array(np.float32), _array(np.uint8)]
+    problem, numbers, floats = ctypes.POINTER(_Problem), array(np.int64), array(np.float32)
+    library.flop_lanes.restype = whole
+    library.flop_learn.argtypes = [problem, whole, whole, whole, numbers, numbers]
+    library.flop_values.argtypes = [problem, ctypes.c_int, ctypes.c_int, numbers, numbers, floats]
+    library.flop_prepare.argtypes = [numbers, numbers, numbers, whole, floats, floats,
+                                     array(np.uint8)]
     return library
 
 
-_found = importlib.util.find_spec("pokerbot._flop")
-_library = load_library(_found.origin if _found else None)
+_library = load_library(find_part("_flop"))
 
 
 def check_library() -> None:
-    """Raise an error that says what to do if no flop can be solved here."""
-    if _library is None:
-        raise RuntimeError("The flop solver's C part is missing or out of date. Install a C "
-                           "compiler and run `pip install -e .` again.")
+    """Raise an error that says what to do if nothing can be solved here."""
+    check(_library)
 
 
 def usable_threads() -> int:
@@ -213,28 +168,19 @@ class FlopHabits:
     turn_table: np.ndarray
 
 
-@dataclass(frozen=True)
-class _Cards:
-    """What the solver needs to know about one flop."""
-
-    combos: np.ndarray  # which of the 1,326 hands each column of a table stands for
-    cards: np.ndarray  # their two card numbers
-    alive: np.ndarray | None  # for each turn card, 1 for the hands still possible
-    groups: np.ndarray | None  # for each turn and river card, the group of each hand
-
-
-def _prepare(board: tuple[str, ...], weights: np.ndarray) -> _Cards:
-    """`weights` is how much each of `COMBOS` counts when hands are divided into equal groups."""
-    used = [_NUMBER[card] for card in board]
-    combos = np.flatnonzero(~np.isin(_COMBO_CARDS, used).any(axis=1))
-    left = np.array([card for card in range(len(DECK)) if card not in used], dtype=np.int64)
-    count, cards = len(combos), _COMBO_CARDS[combos]
-    alive = np.empty((len(left), count), np.float32)
-    groups = np.full((len(left), len(left), count), GROUPS - 1, np.uint8)
-    if _library.flop_prepare(np.array(used, dtype=np.int64), left, cards, count,
-                             weights[combos].astype(np.float32), alive, groups):
-        raise MemoryError("Not enough memory to solve this flop")
-    return _Cards(combos, cards, alive, groups)
+def _prepare(board: tuple[str, ...], cards: np.ndarray,
+             weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For each turn card, 1 for the hands still possible, and for each turn and river card, the
+    group of each hand. `weights` is how much each hand counts when they are divided into equal
+    groups."""
+    used = np.array([CARD[card] for card in board], dtype=np.int64)
+    left = np.setdiff1d(np.arange(len(DECK)), used)
+    alive = np.empty((len(left), len(cards)), np.float32)
+    groups = np.full((len(left), len(left), len(cards)), GROUPS - 1, np.uint8)
+    if _library.flop_prepare(used, left, cards, len(cards), weights.astype(np.float32), alive,
+                             groups):
+        raise MemoryError("Not enough memory to solve this situation")
+    return alive, groups
 
 
 def _river_kinds(groups: np.ndarray, weights: np.ndarray, count: int) -> np.ndarray:
@@ -287,73 +233,45 @@ class FlopSolution(Solution):
         check_library()
         if len(board) != 3:
             raise ValueError("Only the flop can be solved here")
-        shares = np.asarray(ranges, dtype=np.float64).copy()
-        shares[:, np.isin(_COMBO_CARDS, [_NUMBER[card] for card in board]).any(axis=1)] = 0
-        if not (shares.sum(axis=1) > 0).all():
-            raise ValueError("A player has no possible hand")
-        shares /= shares.sum(axis=1, keepdims=True)
+        combos = possible_hands(board)
+        self._cards = _Cards(combos, COMBO_CARDS[combos])
+        shares = self._weigh(ranges)
         # Hands that nobody is likely to hold still get their part of the groups.
-        cards = _prepare(tuple(board), shares.sum(axis=0) + 2 / len(COMBOS))
-        hands = len(cards.combos)
-        self._cards, self._locks = cards, dict(locks or {})
-        self._ranges = np.ascontiguousarray(
-            np.maximum(shares[:, cards.combos], SMALLEST_SHARE), np.float32)
-        layout = _lay_out(root, _library.flop_lanes())
-        self._nodes = {node.path: node for node in layout.nodes if node.kind == ACTS}
-        lock_rows, locked = np.full(len(layout.flop), -1, dtype=np.int64), []
-        for path, strategy in self._locks.items():
-            node = self._nodes[path]
-            if strategy.shape != (len(COMBOS), len(node.moves)):
-                raise ValueError(f"The fixed strategy at {path} has the wrong shape")
-            lock_rows[node.number] = sum(map(len, locked))
-            locked.append(strategy[cards.combos].T)
-        kinds = _river_kinds(cards.groups, self._ranges.sum(axis=0), river_kinds)
+        alive, groups = _prepare(board, self._cards.cards, shares.sum(axis=0) + 2 / len(COMBOS))
+        kinds = _river_kinds(groups, self._ranges.sum(axis=0), river_kinds)
+        self._board, self._layout = tuple(board), _lay_out(root, _library.flop_lanes())
+        layout, count = self._layout, len(alive)
         slots, turn_slots, river_slots = layout.slots
-        turn_shape = len(cards.alive), turn_slots, hands
-        river_shape = len(cards.alive), river_kinds, river_slots, GROUPS, _library.flop_lanes()
-        self._sums = np.zeros((slots, hands), np.float32)
+        turn_shape = count, turn_slots, len(combos)
+        river_shape = count, river_kinds, river_slots, GROUPS, _library.flop_lanes()
+        self._sums = np.zeros((slots, len(combos)), np.float32)
         if habits and ((len(habits.shares), habits.table.shape, len(habits.turn_shares),
                         habits.turn_table.shape) !=
                        (len(layout.flop), self._sums.shape, len(layout.turn), turn_shape)):
             raise ValueError("The habits belong to another situation")
-        self._board, self._layout = tuple(board), layout
-        self._can_measure = keep_later
-        self._arrays = {  # kept here so that the memory stays valid
-            "cards": cards.cards, "ranges": self._ranges,
-            "alive": cards.alive, "groups": cards.groups, "kinds": kinds, "flop": layout.flop,
-            "locks": lock_rows,
-            "locked": np.ascontiguousarray(np.concatenate(locked), np.float32) if locked else None,
-            "turn": layout.turn, "turn_starts": layout.turn_starts, "river": layout.river,
-            "river_starts": layout.river_starts, "river_amounts": layout.river_amounts,
-            "habit_shares": habits and habits.shares, "habits": habits and habits.table,
-            "turn_habit_shares": habits and habits.turn_shares,
-            "turn_habits": habits and habits.turn_table,
-            "regrets": np.zeros((slots, hands), np.float32), "sums": self._sums,
-            "turn_regrets": np.zeros(turn_shape, np.float32),
-            "turn_sums": np.zeros(turn_shape, np.float32) if keep_later else None,
-            "river_regrets": np.zeros(river_shape, np.float32),
-            "river_sums": np.zeros(river_shape, np.float32) if keep_later else None,
-        }
-        if not all(a is None or a.flags.c_contiguous for a in self._arrays.values()):
-            raise ValueError("The C code needs tables stored row by row")
-        self._problem = _Problem(
-            hands=hands, threads=threads or usable_threads(), kind_count=river_kinds,
+        rng = np.random.default_rng(1)
+        self._orders = rng.permutation(count), np.array(
+            [rng.permutation(np.delete(np.arange(count), turn)) for turn in range(count)])
+        self._learn(
+            _library.flop_learn, (rounds, turn_cards, river_cards, *self._orders), _Problem, {
+                "alive": alive, "groups": groups, "kinds": kinds, "flop": layout.flop,
+                **self._fixed(layout.nodes, locks),
+                "turn": layout.turn, "turn_starts": layout.turn_starts, "river": layout.river,
+                "river_starts": layout.river_starts, "river_amounts": layout.river_amounts,
+                "habit_shares": habits and habits.shares, "habits": habits and habits.table,
+                "turn_habit_shares": habits and habits.turn_shares,
+                "turn_habits": habits and habits.turn_table,
+                "turn_regrets": np.zeros(turn_shape, np.float32),
+                "turn_sums": np.zeros(turn_shape, np.float32) if keep_later else None,
+                "river_regrets": np.zeros(river_shape, np.float32),
+                "river_sums": np.zeros(river_shape, np.float32) if keep_later else None,
+            }, keep_later,
+            threads=threads or usable_threads(), kind_count=river_kinds,
             flop_rows=len(layout.flop), flop_slots=slots, turns=len(layout.turn_starts) - 1,
             turn_slots=turn_slots, blocks=len(layout.river_starts) - 1, river_slots=river_slots,
-            **{name: None if array is None else array.ctypes.data
-               for name, array in self._arrays.items()})
-        rng, count = np.random.default_rng(1), len(cards.alive)
-        self._turn_order = rng.permutation(count)
-        self._river_order = np.array([rng.permutation(np.delete(np.arange(count), turn))
-                                      for turn in range(count)])
-        if _library.flop_learn(self._problem, rounds, turn_cards, river_cards, self._turn_order,
-                               self._river_order):
-            raise MemoryError("Not enough memory to solve this flop")
-        if not np.isfinite(self._sums).all():
-            raise FloatingPointError("The solver's numbers got out of range")
-        if not keep_later:
-            self._problem = self._arrays = None  # frees the large tables
-            self._cards = replace(cards, alive=None, groups=None)
+            most_moves=max(int(rows[:, 3].max(initial=1))
+                           for rows in (layout.flop, layout.turn, layout.river)),
+            most_rows=int(np.diff(layout.river_starts).max(initial=1)))
 
     def habits(self, player: int, ask) -> FlopHabits:
         """Describe how `player` tends to act, as `Solution.habits` does.
@@ -372,16 +290,14 @@ class FlopSolution(Solution):
         left = [card for card in DECK if card not in self._board]
         strength = np.array([board_table((*self._board, card)).strength[combos] for card in left])
         comes = [node for node in layout.nodes if node.kind in (RIVER_COMES, SHOWDOWN)]
-        for number, node in enumerate(comes):
+        for start, node in zip(layout.turn_starts, comes):
             if node.kind == RIVER_COMES:
-                start = layout.turn_starts[number]
-                describe_habits(_in_order(node.river), node.path, player, ask, turn_sums, strength,
+                describe_habits(in_order(node.river), node.path, player, ask, turn_sums, strength,
                                 result.turn_shares[start:], result.turn_table)
         return result
 
     def _hand_values(self, seat: int, best: bool) -> np.ndarray:
         values = np.empty(len(self._cards.cards), np.float32)
-        if _library.flop_values(self._problem, seat, best, self._turn_order, self._river_order,
-                                values):
-            raise MemoryError("Not enough memory to measure this flop")
+        if _library.flop_values(self._problem, seat, best, *self._orders, values):
+            raise MemoryError("Not enough memory to measure this situation")
         return values

@@ -1,16 +1,15 @@
 """Play strategies trained for different stack sizes, each hand with the one that fits best.
 
 Only the smaller of the two stacks can be won or lost, so that is the size that counts. Each
-trained size is a game of its own, trained with slumbot2019 (see pokerbot/trained.py). A hand
-between two sizes uses the nearest one: its bets keep their share of the pot, and all in stays
-all in. With very few chips it goes all in or folds before the flop, as solved exactly in
-pokerbot/pushfold.py.
+trained size is a game of its own (see `pokerbot.trained`). A hand between two sizes uses the
+nearest one: its bets keep their share of the pot, and all in stays all in. With very few chips it
+goes all in or folds before the flop, as solved exactly in `pokerbot.pushfold`.
 
 The folder holds one `groups` folder with the card groups, which every size shares, and a folder
 such as `20bb` per size. Chances are stored in steps of 1/255, a quarter of the trainer's file
 size, and are only read from disk when needed.
 
-`python -m pokerbot.depths FOLDER --add TRAINING` packs a prepared training folder into FOLDER.
+`python -m pokerbot.depths FOLDER --add TRAINING` packs the folder of a training into FOLDER.
 """
 
 import argparse
@@ -24,11 +23,11 @@ import numpy as np
 from pokerbot.baseline import file_sha256
 from pokerbot.cards import preflop_class
 from pokerbot.stacks import AnyStack, PushFoldSpot, Settings
-from pokerbot.strategy import Decision
+from pokerbot.strategy import Decision, Strategy
 from pokerbot.table import BIG_BLIND, View
 from pokerbot.trained import (
     GROUPS, RIVER_GROUPS, TREE, CardGroup, Node, TrainedSpot, TrainedStrategy, open_groups,
-    read_tree, situations, stack_in_play, street_starts, trained_stack)
+    situations, stack_in_play)
 
 PUSH_FOLD = 4 * BIG_BLIND  # the largest stack that only goes all in or folds before the flop
 SHARED = "groups"
@@ -42,21 +41,11 @@ class TrainedSize(TrainedStrategy):
     """The strategy for one stack size, from a packed folder."""
 
     def __init__(self, folder: Path, groups):
-        self.folder = folder
-        self.root, self.widths = read_tree((folder / TREE).read_bytes())
-        self.stack = trained_stack(self.root)
-        self._starts = street_starts(self.root)
-        self._groups, self._river_groups, self._hands = groups
-        self._files = [folder / TREE]
-        self._sums, self._visits = {}, {}
-        for (street, player), width in self.widths.items():
-            path = folder / CHANCES.format(street=street, player=player)
-            chances = np.memmap(path, dtype="u1", mode="r")
-            if len(chances) != width * self._hands[street]:
-                raise ValueError(f"{path} does not match the betting tree and card groups")
-            visits = folder / VISITS.format(street=street, player=player)
-            self._sums[street, player], self._visits[street, player] = chances, np.load(visits)
-            self._files += [path, visits]
+        self._open(folder, groups, "u1", lambda street, player: CHANCES.format(
+            street=street, player=player))
+        visits = {key: folder / VISITS.format(street=key[0], player=key[1]) for key in self.widths}
+        self._visits = {key: np.load(path) for key, path in visits.items()}
+        self._files += visits.values()
 
     def _training(self, node: Node) -> int:
         return int(self._visits[node.street, node.player][node.start])
@@ -67,7 +56,7 @@ def has_sizes(folder: Path | str) -> bool:
     return any(Path(folder).glob("*bb"))
 
 
-class DepthStrategy:
+class DepthStrategy(Strategy):
     """Every trained size in a folder, used like a single strategy."""
 
     def __init__(self, folder: Path | str, push_fold: int = PUSH_FOLD):
@@ -82,10 +71,6 @@ class DepthStrategy:
     def nearest(self, view: View) -> TrainedSize:
         """The size trained for the stack in play, or the one closest to it as a ratio."""
         return self.sizes[nearest_stack(tuple(self.sizes), stack_in_play(view))]
-
-    def decide(self, view: View) -> Decision:
-        """The strategy's action probabilities for the player to act."""
-        return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
 
     def spot(self, view: View) -> TrainedSpot | PushFoldSpot:
         if stack_in_play(view) <= self.push_fold:
@@ -118,7 +103,7 @@ def nearest_stack(stacks: tuple[int, ...], stack: int) -> int:
 
 
 def pack(training: Path, folder: Path) -> Path:
-    """Add a training folder that `pokerbot.trained` has prepared, replacing the same size."""
+    """Add the folder of a training, replacing the same size."""
     source = TrainedStrategy(training)
     shared = folder / SHARED
     shared.mkdir(parents=True, exist_ok=True)

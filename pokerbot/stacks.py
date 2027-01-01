@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from pokerbot import pushfold
 from pokerbot.cards import preflop_class
 from pokerbot.public import walk
-from pokerbot.strategy import Decision
+from pokerbot.strategy import Decision, Strategy
 from pokerbot.table import BIG_BLIND, CALL, FOLD, STACK, Action, BoardDealt, View
 
 
@@ -42,7 +42,7 @@ class FittedSpot:
     places: tuple[int, ...]  # for each action there, its place in `actions`
 
 
-class AnyStack:
+class AnyStack(Strategy):
     """Can be used wherever `base` can, with any stack up to the one that `base` was made for."""
 
     def __init__(self, base, settings: Settings = Settings()):
@@ -54,10 +54,6 @@ class AnyStack:
 
     def checksums(self) -> dict[str, str]:
         return self.base.checksums()
-
-    def decide(self, view: View) -> Decision:
-        """The strategy's action probabilities for the player to act."""
-        return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
 
     def card_group(self, hole, board):
         """What `base` knows about the cards, and before the flop the starting hand as well."""
