@@ -198,7 +198,7 @@ def versions(new: Path, old: Path) -> dict:
             for name in after}
 
 
-def main():
+def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--set", choices=SETS, default="practice")
@@ -220,24 +220,34 @@ def main():
     parser.add_argument("--reachable", type=int, metavar="HANDS",
                         help="show how much could be won from each player instead, with this many "
                              "hands each")
-    args = parser.parse_args()
+    return parser
+
+
+def check(parser: argparse.ArgumentParser, args) -> None:
+    """Refuse options that make no sense together."""
     if args.over and not args.report:
         parser.error("--over needs --report")
     if args.report:
-        print(report(versions(args.report, args.over) if args.over else load(args.report)[0]))
         return
     if args.sessions < 2:
         parser.error("needs at least 2 sessions")
     if args.reachable is not None and args.stack != STACK // BIG_BLIND:
         parser.error("--reachable is only for the full stack")
-    kinds = SETS[args.set]
-    for name in args.player or ():
-        if name not in kinds:
-            parser.error(f"--player must be one of {', '.join(kinds)}")
-    kinds = {name: kinds[name] for name in args.player or kinds}
+    if not set(args.player or ()) <= set(SETS[args.set]):
+        parser.error(f"--player must be one of {', '.join(SETS[args.set])}")
+    if args.reachable is not None and args.reachable < 4:
+        parser.error("--reachable needs at least 4 hands")
+
+
+def main():
+    parser = make_parser()
+    args = parser.parse_args()
+    check(parser, args)
+    if args.report:
+        print(report(versions(args.report, args.over) if args.over else load(args.report)[0]))
+        return
+    kinds = {name: SETS[args.set][name] for name in args.player or SETS[args.set]}
     if args.reachable is not None:
-        if args.reachable < 4:
-            parser.error("--reachable needs at least 4 hands")
         for name, result in reachable(kinds, args.reachable, args.seed, args.workers).items():
             print(f"{name:14}{result}")
         return
@@ -253,6 +263,6 @@ def main():
     print(report(results))
     if args.save:
         save(args.save, results, set=args.set, seed=args.seed, deals=args.deals,
-             sessions=args.sessions, stack=args.stack * BIG_BLIND, strategy_sha256=strategy.checksums(),
-             adapt_settings=asdict(AdaptSettings()),
+             sessions=args.sessions, stack=args.stack * BIG_BLIND,
+             strategy_sha256=strategy.checksums(), adapt_settings=asdict(AdaptSettings()),
              learning_settings=asdict(LearningSettings()), **strategy_details(args))

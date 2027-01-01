@@ -292,7 +292,7 @@ def opponents_strategy(name: str):
     return GtoStrategy() if name == "published" else stored(open_trained(Path(name)))
 
 
-def main():
+def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--set", choices=SETS, default="tuning")
@@ -316,6 +316,24 @@ def main():
     parser.add_argument("--report", type=Path, metavar="FILE", nargs="+",
                         help="print saved results and play nothing; several files must hold "
                              "different players on the same cards")
+    return parser
+
+
+def find_players(parser: argparse.ArgumentParser, args) -> tuple[list[str], tuple | None]:
+    """Who plays, and the settings of the candidate if there is one."""
+    if not args.changes:
+        if "candidate" in args.players:
+            parser.error("the candidate needs --try")
+        return args.players, None
+    try:
+        candidate = changed_settings(args.changes)
+    except ValueError as error:
+        parser.error(f"--try: {error}")
+    return [*dict.fromkeys([*args.players, "candidate"])], candidate
+
+
+def main():
+    parser = make_parser()
     args = parser.parse_args()
     if args.report:
         print(report(load_together(args.report)))
@@ -324,15 +342,7 @@ def main():
         parser.error("--learn-first cannot be negative")
     if args.sessions < 2 or args.hands < 4:
         parser.error("needs at least 2 sessions of 4 hands")
-    players, candidate = args.players, None
-    if args.changes:
-        try:
-            candidate = changed_settings(args.changes)
-        except ValueError as error:
-            parser.error(f"--try: {error}")
-        players = [*dict.fromkeys([*players, "candidate"])]
-    elif "candidate" in players:
-        parser.error("the candidate needs --try")
+    players, candidate = find_players(parser, args)
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)

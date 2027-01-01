@@ -11,10 +11,11 @@ import pytest
 from conftest import StubStrategy
 from pokerbot.adapting.adaptive import AdaptiveBot
 from pokerbot.game.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
-from pokerbot.measuring import slumbot
-from pokerbot.measuring.slumbot import (
-    BOT, PAUSE, SLUMBOT, STACK, WAITS, Busy, NoAnswer, Refused, Table, finished_hands, post,
-    read_actions, read_file, read_hand, replay, report, score_all, write_action,
+from pokerbot.measuring import slumbot, slumbot_site
+from pokerbot.measuring.slumbot import finished_hands, read_file, report, score_all
+from pokerbot.measuring.slumbot_site import (
+    BOT, PAUSE, SLUMBOT, STACK, WAITS, Busy, NoAnswer, Refused, Table, post, read_actions, read_hand,
+    replay, write_action,
 )
 from pokerbot.opponents.scripted import OPPONENTS
 from pokerbot.strategies.bot import GtoBot
@@ -225,7 +226,7 @@ def server(monkeypatch):
     seen, answers = [], []
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     Thread(target=server.serve_forever, daemon=True).start()
-    monkeypatch.setattr(slumbot, "SITE", f"http://127.0.0.1:{server.server_port}/api/")
+    monkeypatch.setattr(slumbot_site, "SITE", f"http://127.0.0.1:{server.server_port}/api/")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     yield seen, answers
     server.shutdown()
@@ -246,7 +247,7 @@ def test_requests_over_a_real_connection(server):
 
 def run(monkeypatch, site, *arguments):
     monkeypatch.setattr(slumbot, "make_strategy", lambda args: StubStrategy())
-    monkeypatch.setattr(slumbot, "PAUSE", 0)
+    monkeypatch.setattr(slumbot_site, "PAUSE", 0)
     monkeypatch.setattr(slumbot, "Table", lambda bot: Table(bot, site, Random(3)))
     monkeypatch.setattr("sys.argv", ["slumbot", *map(str, arguments)])
     slumbot.main()

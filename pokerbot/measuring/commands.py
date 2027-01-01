@@ -185,7 +185,7 @@ def watch(args):
             print(f"  Opponent looks like a player who {likeliest} ({chance:.0%} likely)")
 
 
-def main():
+def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pokerbot", description=__doc__)
     commands = parser.add_subparsers(required=True)
 
@@ -222,8 +222,11 @@ def main():
         sub.add_argument("--workers", type=int, default=os.cpu_count())
         sub.add_argument("--save", type=Path, metavar="FOLDER",
                          help="also save the raw results as JSON")
+    return parser
 
-    args = parser.parse_args()
+
+def check(parser: argparse.ArgumentParser, args) -> None:
+    """Refuse options that make no sense together."""
     smallest = 1 if args.function is watch else 4
     if args.hands < smallest:
         parser.error(f"--hands must be at least {smallest}")
@@ -239,4 +242,10 @@ def main():
                          f"--session hands: here --hands must be at least {4 * args.session}")
         if args.save:
             check_folder(args.save)
+
+
+def main():
+    parser = make_parser()
+    args = parser.parse_args()
+    check(parser, args)
     args.function(args)

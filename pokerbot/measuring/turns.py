@@ -9,13 +9,13 @@
 - adapting-solved: `AdaptiveBot` on top of solving, which is how the play page plays.
 - both: `ExploitingBot`, which solves the turn and river against the opponent's habits.
 - small-bets: the same without its bigger bets.
-- from-flop: `ExploitingBot` that solves the flop in that way too. It only differs with `--street flop`.
+- from-flop: `ExploitingBot` that solves the flop in that way too. It only differs with
+  `--street flop`.
 - small-from-flop: the same without its bigger bets.
 
 Each spot takes a new person, and an adapting bot that has played 0 to 300 hands against them. It
-then plays on until a hand reaches the turn, or the flop with `--street flop`, with chips left to bet. From
-there every player gets
-the same spot, with what was learned so far.
+then plays on until a hand reaches the turn, or the flop with `--street flop`, with chips left to
+bet. From there every player gets the same spot, with what was learned so far.
 
 We know exactly how the person and the bot choose, so nothing is played out by chance. The program
 follows the betting to its end instead, for every hand the person can have and `HOLES` of the hands
@@ -23,10 +23,10 @@ the bot can have, and adds up what is won times its chance. Four things are stil
 that do not change the average: those hands of the bot, the cards to come, one of the person's bet
 sizes each time they bet, and which of the unlikeliest lines are followed.
 
-`--set gto` plays against near-GTO players instead, to see what the bot gives up against them for the
-sake of the others. The opponent "stored" plays the strategy that the bot starts from. "solved" plays by it as well, but
-solves the turn and river as `SearchStrategy` does. The bot knows its own strategy best, so also meet
-strong players who play another one, with `--opponents-from FOLDER`.
+`--set gto` plays against near-GTO players instead, to see what the bot gives up against them for
+the sake of the others. The opponent "stored" plays the strategy that the bot starts from. "solved"
+plays by it as well, but solves the turn and river as `SearchStrategy` does. The bot knows its own
+strategy best, so also meet strong players who play another one, with `--opponents-from FOLDER`.
 
 Results are big blinds per 100 hands dealt, including those that end before that street. All ways to
 play are alike there, so those hands add nothing to the difference.
@@ -143,9 +143,30 @@ class Spot:
     """
 
     def __init__(self, hand: Hand, bot, known: KnownPerson, rng: Random):
-        self.person, board = KnownPlayer(known), hand.board
+        self.person = KnownPlayer(known)
+        ours, theirs = self._chances_so_far(hand, bot)
+        alone = sum(theirs[HOLDS[card]].sum() * HOLDS[card] for card in DECK)
+        met = theirs.sum() - alone + theirs  # the chance of their hands without our two cards
+        chosen = rng.choices(range(len(COMBOS)), ours * met, k=HOLES)
+        self.holes = [COMBOS[i] for i in chosen]
+        self.ours, self.theirs = 1 / (HOLES * met[chosen]), theirs
+        self.apart = np.array([~np.any([HOLDS[card] for card in hole], axis=0)
+                               for hole in self.holes], dtype=float)
+        left = [card for card in DECK if card not in hand.board]
+        runout = (*hand.board, *rng.sample(left, 5 - len(hand.board)))
+        # The same hand with other cards to come. Nobody looks at the players' own cards in it.
+        spare = [card for card in DECK if card not in runout]
+        self.hand = Hand([*spare[:4], *runout], hand.button, hand.stack)
+        for event in hand.history:
+            if isinstance(event, PlayerActed):
+                self.hand.act(event.action)
+        self.name = f"{runout}{rng.random()}"
+        self._showdowns = {}
+
+    def _chances_so_far(self, hand: Hand, bot) -> tuple[np.ndarray, np.ndarray]:
+        """How likely the bot and the person were to play this hand so far with each of COMBOS."""
         possible = np.ones(len(COMBOS))
-        for card in board:
+        for card in hand.board:
             possible[HOLDS[card]] = 0
         ours, theirs = possible.copy(), possible.copy()
         for view, action in views(hand.button, hand.stack, tuple(hand.history)):
@@ -154,22 +175,7 @@ class Spot:
             else:
                 holes = [hole if weight else None for hole, weight in zip(COMBOS, ours)]
                 ours *= chance_table(view, bot.decide, holes)[action]
-        alone = sum(theirs[HOLDS[card]].sum() * HOLDS[card] for card in DECK)
-        met = theirs.sum() - alone + theirs  # the chance of their hands without our two cards
-        chosen = rng.choices(range(len(COMBOS)), ours * met, k=HOLES)
-        self.holes = [COMBOS[i] for i in chosen]
-        self.ours, self.theirs = 1 / (HOLES * met[chosen]), theirs
-        self.apart = np.array([~np.any([HOLDS[card] for card in hole], axis=0)
-                               for hole in self.holes], dtype=float)
-        runout = (*board, *rng.sample([card for card in DECK if card not in board],
-                                      5 - len(board)))
-        spare = [card for card in DECK if card not in runout]
-        self.hand = Hand([*spare[:4], *runout], hand.button, hand.stack)
-        for event in hand.history:
-            if isinstance(event, PlayerActed):
-                self.hand.act(event.action)
-        self.name = f"{runout}{rng.random()}"
-        self._showdowns = {}
+        return ours, theirs
 
     def value(self, decide) -> float:
         """What the bot wins from here in chips, on average, if it plays by `decide`."""
@@ -224,19 +230,10 @@ class Spot:
         return matched * float(ours @ self._showdown(cards) @ theirs)
 
     def _showdown(self, cards: int) -> np.ndarray:
-        """The share of the matched chips that each of `holes` wins from each of `COMBOS`.
-
-        With all chips in on the turn, that is the average over every river, and on the flop over
-        `RUNOUTS` pairs of cards.
-        """
+        """The share of the matched chips that each of `holes` wins from each of `COMBOS`, averaged
+        over the cards that can follow the first `cards` of the board."""
         if cards not in self._showdowns:
-            board = self.hand.runout[:cards]
-            rest = [card for card in DECK if card not in board]
-            if cards == 3:
-                draw = Random(f"{self.name}-runouts")
-                runouts = [draw.sample(rest, 2) for _ in range(RUNOUTS)]
-            else:
-                runouts = [()] if cards == 5 else [(card,) for card in rest]
+            board, runouts = self.hand.runout[:cards], self._runouts(cards)
             total = np.zeros((len(self.holes), len(COMBOS)))
             places = [COMBOS.index(hole) for hole in self.holes]
             for runout in runouts:
@@ -248,6 +245,15 @@ class Spot:
             factor = math.prod(FACTORS[count] for count in range(cards + 1, 6))
             self._showdowns[cards] = total * self.apart * factor / len(runouts)
         return self._showdowns[cards]
+
+    def _runouts(self, cards: int) -> list:
+        """What can follow the first `cards` of the board: on the turn every river, and on the flop
+        `RUNOUTS` pairs of cards."""
+        rest = [card for card in DECK if card not in self.hand.runout[:cards]]
+        if cards == 3:
+            draw = Random(f"{self.name}-runouts")
+            return [draw.sample(rest, 2) for _ in range(RUNOUTS)]
+        return [()] if cards == 5 else [(card,) for card in rest]
 
 
 def play_spot(strategy, prior, person, players, hands: int, name: str,
@@ -271,18 +277,24 @@ def play_spot(strategy, prior, person, players, hands: int, name: str,
         play_hand(hand, (learner, person), (rng, rng))
         learner.hand_over(record_hand(hand, 0))
     bots = make_players(strategy, model, solving)
-    reached = []
-    for number in range(TRIES):
-        hand = Hand.deal(rng, number % 2, stack)
-        while not hand.finished and STREETS.index(hand.street) < STREETS.index(street):
-            hand.act((bots["adapting"], person)[hand.actor].act(hand.view(), rng))
-        if not hand.finished:
-            reached.append(hand)
+    reached = hands_that_reach(street, (bots["adapting"], person), stack, rng)
     if not reached:
         return np.zeros(len(players))
     spot = Spot(rng.choice(reached), bots["adapting"], known, rng)
     return np.array([spot.value(bots[player].decide) for player in players]) * (
         len(reached) / TRIES)
+
+
+def hands_that_reach(street: str, players, stack: int, rng: Random) -> list[Hand]:
+    """Those of `TRIES` hands between these players where the betting gets to `street`."""
+    reached = []
+    for number in range(TRIES):
+        hand = Hand.deal(rng, number % 2, stack)
+        while not hand.finished and STREETS.index(hand.street) < STREETS.index(street):
+            hand.act(players[hand.actor].act(hand.view(), rng))
+        if not hand.finished:
+            reached.append(hand)
+    return reached
 
 
 def _rate(chips: np.ndarray) -> str:
@@ -311,7 +323,7 @@ def report(results: dict[str, dict[str, np.ndarray]], over) -> str:
     return "\n".join([*text, f"average of {len(results)}", *lines(list(results))])
 
 
-def main():
+def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--set", choices=(*SETS, "gto"), default="practice")
@@ -332,7 +344,11 @@ def main():
     add_strategy_options(parser, solve=False)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FILE", help="save every spot as JSON")
-    args = parser.parse_args()
+    return parser
+
+
+def check(parser: argparse.ArgumentParser, args) -> None:
+    """Refuse options that make no sense together."""
     if args.spots < 2 or args.hands < 0:
         parser.error("needs at least 2 spots, and no negative number of hands")
     if not 1 <= args.stack <= STACK // BIG_BLIND:
@@ -343,6 +359,12 @@ def main():
         parser.error("--opponents-from is only for --set gto")
     if args.save:
         check_file(args.save)
+
+
+def main():
+    parser = make_parser()
+    args = parser.parse_args()
+    check(parser, args)
     strategy = make_strategy(args)
     prior = load_prior(strategy, strategy_label(args))
     theirs = stored(open_trained(args.opponents_from)) if args.opponents_from else None

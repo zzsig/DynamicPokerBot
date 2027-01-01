@@ -138,52 +138,79 @@ def as_played_by(other, hand: Hand, played: Score, seat: int = 0) -> tuple[float
 
 
 def _score(hand: Hand, bot, seat: int) -> Score:
-    theirs = hand.holes[1 - seat]
-    weights = np.ones(len(COMBOS))
-    weights[HOLDS[theirs[0]] | HOLDS[theirs[1]]] = 0
-    dealt = weights.sum()
-    results = outcomes(theirs, ())
-    parts = dict.fromkeys(PARTS, 0.0)
-    paid = [min(BIG_BLIND, hand.stack)] * 2
-    paid[hand.button] = min(SMALL_BLIND, hand.stack)
-    # Only for the guess, so the stored strategy will do. Solving again would take much longer.
-    strategy = bot.strategy.base if isinstance(bot.strategy, SearchStrategy) else bot.strategy
-    reach, all_in, board, played = None, 0.0, (), views(hand.button, hand.stack, hand.history)
-
-    def average(weights):
-        return float(weights @ results / weights.sum())
-
+    so_far, played = _SoFar(hand, bot, seat), views(hand.button, hand.stack, hand.history)
     for event in hand.history:
         if isinstance(event, BoardDealt):
-            before, stake = average(weights), min(paid)
-            if stake == hand.stack and reach is None:
-                reach = weights.sum()  # these cards come whatever the bot can have
-            board += event.cards
-            for card in event.cards:
-                weights[HOLDS[card]] = 0
-            results = outcomes(theirs, board)
-            luck = (average(weights) - before) * stake
-            if stake == hand.stack:
-                all_in += luck  # no more choices, so this is exactly what the cards were worth
-            else:
-                parts[f"{event.street} cards"] += luck
+            so_far.cards_come(event)
             continue
         view, action = next(played)
-        if event.seat == seat:
-            options = chances(bot, view, weights)
-            if action not in options:
-                raise ValueError(f"The bot could not {action} here, only {[*map(str, options)]}")
-            if not weights @ options[action]:
-                return Score(hand.winnings()[seat], 0.0, np.zeros(len(PARTS)), 0.0)
-            for option, chance in options.items():
-                taking = weights * chance
-                if taking.sum() > 0:
-                    what, guess = _guess(strategy, view, option, average(taking), theirs)
-                    share = taking.sum() / weights.sum()
-                    parts[f"{event.street} {what}"] += guess * ((option == action) - share)
-            weights = weights * options[action]
-        paid[event.seat] += event.paid
-    chips = hand.winnings()[seat]
-    mine = chips if hand.folded is not None else average(weights) * min(paid) - all_in
-    return Score(chips, mine, np.array([parts[name] for name in PARTS]),
-                 float((weights.sum() if reach is None else reach) / dealt))
+        if event.seat == seat and not so_far.bot_acts(view, action):
+            return Score(hand.winnings()[seat], 0.0, np.zeros(len(PARTS)), 0.0)
+        so_far.paid[event.seat] += event.paid
+    return so_far.score()
+
+
+class _SoFar:
+    """A hand on its way from the deal to its end, with the luck in it so far."""
+
+    def __init__(self, hand: Hand, bot, seat: int):
+        self.hand, self.bot, self.seat = hand, bot, seat
+        self.theirs, self.board = hand.holes[1 - seat], ()
+        # How likely the bot is to have each of COMBOS and play like this, and their average
+        # showdown results.
+        self.weights = np.ones(len(COMBOS))
+        self.weights[HOLDS[self.theirs[0]] | HOLDS[self.theirs[1]]] = 0
+        self.results = outcomes(self.theirs, ())
+        self.dealt = self.weights.sum()
+        self.reach = None  # the sum of the weights before the cards that follow an all in
+        self.parts = dict.fromkeys(PARTS, 0.0)
+        self.all_in = 0.0  # the luck of the cards after an all in
+        self.paid = [min(BIG_BLIND, hand.stack)] * 2
+        self.paid[hand.button] = min(SMALL_BLIND, hand.stack)
+        # Only for the guess, so the stored strategy will do. Solving again would take much longer.
+        solves = isinstance(bot.strategy, SearchStrategy)
+        self.strategy = bot.strategy.base if solves else bot.strategy
+
+    def _average(self, weights: np.ndarray) -> float:
+        return float(weights @ self.results / weights.sum())
+
+    def cards_come(self, event: BoardDealt) -> None:
+        before, stake = self._average(self.weights), min(self.paid)
+        everything = stake == self.hand.stack
+        if everything and self.reach is None:
+            self.reach = self.weights.sum()  # these cards come whatever the bot can have
+        self.board += event.cards
+        for card in event.cards:
+            self.weights[HOLDS[card]] = 0
+        self.results = outcomes(self.theirs, self.board)
+        luck = (self._average(self.weights) - before) * stake
+        if everything:
+            self.all_in += luck  # no more choices, so this is exactly what the cards were worth
+        else:
+            self.parts[f"{event.street} cards"] += luck
+
+    def bot_acts(self, view: View, action) -> bool:
+        """Compare what the bot picked with all that it could have picked. Returns whether it ever
+        plays like this."""
+        weights, options = self.weights, chances(self.bot, view, self.weights)
+        if action not in options:
+            raise ValueError(f"The bot could not {action} here, only {[*map(str, options)]}")
+        if not weights @ options[action]:
+            return False
+        for option, chance in options.items():
+            taking = weights * chance
+            if taking.sum() > 0:
+                what, guess = _guess(self.strategy, view, option, self._average(taking),
+                                     self.theirs)
+                share = taking.sum() / weights.sum()
+                self.parts[f"{view.street} {what}"] += guess * ((option == action) - share)
+        self.weights = weights * options[action]
+        return True
+
+    def score(self) -> Score:
+        mine = chips = self.hand.winnings()[self.seat]
+        if self.hand.folded is None:
+            mine = self._average(self.weights) * min(self.paid) - self.all_in
+        reach = self.weights.sum() if self.reach is None else self.reach
+        return Score(chips, mine, np.array([self.parts[name] for name in PARTS]),
+                     float(reach / self.dealt))

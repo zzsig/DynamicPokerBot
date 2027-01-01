@@ -73,7 +73,7 @@ def summarize(sessions: list[list[Game]]) -> dict:
             "longest": lengths[-1]}
 
 
-def main():
+def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Play whole games against scripted opponents.")
     parser.add_argument("--opponent", choices=[*OPPONENTS, "itself", "all"], default="all")
     parser.add_argument("--stacks", type=int, nargs=2, default=(100, 100),
@@ -86,6 +86,11 @@ def main():
     add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FILE", help="also save the results as JSON")
+    return parser
+
+
+def main():
+    parser = make_parser()
     args = parser.parse_args()
     chips = tuple(size * BIG_BLIND for size in args.stacks)
     if min(chips) <= 0 or sum(chips) > 2 * STACK:
@@ -107,10 +112,9 @@ def main():
     if args.adapt:
         record["adapt_settings"] = asdict(AdaptSettings())
     print(f"An equally good player would win {chips[0] / sum(chips):.0%} of the games.")
-    for name in [*OPPONENTS, "itself"] if args.opponent == "all" else [args.opponent]:
-        def make_opponent():
-            return GtoBot(strategy) if name == "itself" else OPPONENTS[name]()
-
+    opponents = OPPONENTS | {"itself": lambda: GtoBot(strategy)}
+    for name in opponents if args.opponent == "all" else [args.opponent]:
+        make_opponent = opponents[name]
         sessions = run_parallel(
             lambda i: play_session(make_bot, make_opponent, chips, args.games, args.seed, i),
             args.sessions, args.workers)
