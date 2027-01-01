@@ -10,21 +10,17 @@
    For the learner's hands we also need their "values", what they win on average, summed over the
    hands of the opponent in proportion to their reach. */
 
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-#ifdef __x86_64__
+#ifdef __AVX512F__
 #include <immintrin.h>
 #endif
 
+#include "_common.h"
 #include "_hand_value.h"
 
 /* Without wide registers, how functions pass such numbers may differ between compilers. Here they
    only pass them within this file. */
 #pragma GCC diagnostic ignored "-Wpsabi"
 
-#define EXPORT __attribute__((visibility("default")))
-#define INLINE static inline __attribute__((always_inline))
 #define LANES 16
 #define MOST_ACTIONS 8
 #define CLASSES 169        /* hands before the flop that differ by more than suits */
@@ -891,11 +887,6 @@ static void play_board(Work *w, double *won) {
 
 /* Boards. */
 
-static int by_size(const void *a, const void *b) {
-    const uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
-    return (x > y) - (x < y);
-}
-
 /* The number of a hand among those that avoid the first `count` cards of a board. */
 static inline int hand_number(int a, int b, const uint8_t *board, int count) {
     int x = a, y = b;
@@ -906,7 +897,7 @@ static inline int hand_number(int a, int b, const uint8_t *board, int count) {
 /* Sorts the hands that avoid five cards from weak to strong. The last two bytes of each are its
    cards. Neighbours among equal hands seldom share a card, because their sums would have to wait
    for each other. */
-static void sort_hands(const uint8_t *board, uint64_t *order) {
+static void sort_hands(const uint8_t *board, int64_t *order) {
     int64_t cards[7];
     uint64_t used = 0;
     int n = 0;
@@ -916,15 +907,15 @@ static void sort_hands(const uint8_t *board, uint64_t *order) {
             if (used >> low & 1) continue;
             cards[5] = high;
             cards[6] = low;
-            order[n++] = (uint64_t)hand_value(cards, 7) << 24 | (uint64_t)((high - low) & 3) << 22 |
-                         (uint64_t)(high >> 2) << 18 | (uint64_t)(high & 3) << 16 | high << 8 | low;
+            order[n++] = (int64_t)hand_value(cards, 7) << 24 | ((high - low) & 3) << 22 |
+                         (high >> 2) << 18 | (high & 3) << 16 | high << 8 | low;
         }
     qsort(order, n, sizeof *order, by_size);
 }
 
 /* For sorted hands: the opponent's hands that each one beats, minus those that beat it. Also where
    runs of equal hands end, and returns how many runs there are. */
-static int margins(const uint64_t *order, int32_t *ends, int32_t *margin) {
+static int margins(const int64_t *order, int32_t *ends, int32_t *margin) {
     int all[52] = {0}, weaker[52] = {0}, count = 0;
     for (int h = 0; h < HANDS; h++) all[order[h] >> 8 & 255]++, all[order[h] & 255]++;
     for (int start = 0, end; start < HANDS; start = end) {
@@ -971,7 +962,7 @@ static void set_board(Work *w, int flop, int turn, int river) {
     const Job *job = w->job;
     Board *b = &w->board;
     const uint8_t *f = job->flops + 3 * flop, board[5] = {f[0], f[1], f[2], turn, river};
-    uint64_t order[HANDS];
+    int64_t order[HANDS];
     int32_t margin[HANDS];
     int32_t number[FLOP_HANDS]; /* of each hand among those of all flops */
     uint16_t group[FLOP_HANDS];
@@ -1081,11 +1072,7 @@ static Work *set_up(const Job *job, Luck *luck, void *space) {
    thread has its own `luck` and `space`. `won` gets what each player won while learning. */
 EXPORT void all_hands_run(const Job *job, const int32_t *boards, const float *weights,
                           int64_t count, int64_t *next, Luck *luck, void *space, double *won) {
-#ifdef __x86_64__
-    /* Numbers that are almost zero count as zero, because they are slow. */
-    const unsigned int before = _mm_getcsr();
-    _mm_setcsr(before | 0x8040);
-#endif
+    const unsigned before = start_flushing();
     Work *w = set_up(job, luck, space);
     for (int64_t i; (i = __atomic_fetch_add(next, 1, __ATOMIC_RELAXED)) < count;) {
         const int32_t *board = boards + 4 * i;
@@ -1095,14 +1082,12 @@ EXPORT void all_hands_run(const Job *job, const int32_t *boards, const float *we
         memcpy(w->weight, weights + STREETS * i, sizeof w->weight);
         play_board(w, won);
     }
-#ifdef __x86_64__
-    _mm_setcsr(before);
-#endif
+    stop_flushing(before);
 }
 
 /* How often each hand on a flop ends in each step of strength, over all turns and rivers. */
 EXPORT void all_hands_ends(const uint8_t *flop, uint16_t *ends) {
-    uint64_t order[HANDS];
+    int64_t order[HANDS];
     int32_t runs[HANDS], margin[HANDS];
     memset(ends, 0, FLOP_HANDS * BINS * sizeof *ends);
     for (int river = 1; river < 52; river++)
@@ -1162,6 +1147,25 @@ EXPORT void all_hands_copy(const Job *job, int from, int to, float kept) {
             }
         }
     }
+}
+
+/* Number the margins, plus MAX_MARGIN, that come up on these boards, in the order of the hands there.
+   `groups` has a place for each, with -1 so far. Returns how many have a number by now. */
+EXPORT int64_t all_hands_number(const uint8_t *boards, int64_t count, int64_t known,
+                                int32_t *groups) {
+    int64_t order[HANDS];
+    int32_t runs[HANDS], margin[HANDS], by_number[HANDS];
+    for (const uint8_t *board = boards; board < boards + 5 * count; board += 5) {
+        sort_hands(board, order);
+        margins(order, runs, margin);
+        for (int h = 0; h < HANDS; h++)
+            by_number[hand_number(order[h] >> 8 & 255, order[h] & 255, board, 5)] = margin[h];
+        for (int h = 0; h < HANDS; h++) {
+            int32_t *group = &groups[by_number[h] + MAX_MARGIN];
+            if (*group < 0) *group = known++;
+        }
+    }
+    return known;
 }
 
 EXPORT int64_t all_hands_job_size(void) { return sizeof(Job); }

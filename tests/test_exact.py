@@ -1,8 +1,5 @@
 """Exact scoring, checked against playing out every line at the real table with the real bot."""
 
-import ctypes
-import ctypes.util
-import importlib.util
 import json
 import math
 import shutil
@@ -538,28 +535,13 @@ def test_two_folders_can_be_compared(folders, tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("args, message", [
     (["--worst-case", "turn", "--flops", 1], "at least 2"),
-    (["--against", "nowhere"], "pokerbot.trained nowhere"),
+    (["--against", "nowhere"], "nowhere has no trained strategy"),
     ([], "required"),
 ])
 def test_mistakes_are_explained(folders, args, message):
     done = subprocess.run([sys.executable, "-m", "pokerbot.exact", folders[0], *map(str, args)],
                           capture_output=True, text=True)
     assert done.returncode and message in done.stderr and "Traceback" not in done.stderr
-
-
-# The C part.
-
-def test_a_c_part_with_another_layout_is_not_used(monkeypatch):
-    path = importlib.util.find_spec("pokerbot._exact").origin
-    assert exact.load_library(path)
-    assert exact.load_library(None) is None
-    assert exact.load_library(ctypes.util.find_library("c")) is None
-
-    class Changed(ctypes.Structure):
-        _fields_ = [*exact._Job._fields_, ("new", ctypes.c_int64)]
-
-    monkeypatch.setattr(exact, "_Job", Changed)
-    assert exact.load_library(path) is None
 
 
 def test_too_little_memory_is_noticed(small):
@@ -588,9 +570,3 @@ def test_the_command_says_how_long_it_takes(monkeypatch, capsys):
     assert capsys.readouterr().err.splitlines() == [
         "4 of 1,755 flops done, about 8.8 hours left",
         "200 of 1,755 flops done, about 7.8 hours left"]
-
-
-def test_a_missing_c_part_is_explained(small, monkeypatch):
-    monkeypatch.setattr(exact, "_library", None)
-    with pytest.raises(RuntimeError, match="C compiler"):
-        exact.worst_case(small[0], "river")

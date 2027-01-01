@@ -6,15 +6,9 @@
    `reach` is how likely the other player is to have played this way with each hand. `values` is
    what I win with each hand, weighted by that chance and averaged over the cards to come. */
 
-#define PY_SSIZE_T_CLEAN
-#include <Python.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-
+#include "_common.h"
 #include "_hand_value.h"
 
-#define EXPORT __attribute__((visibility("default")))
 #define HANDS 1326
 #define STRIDE 1328     /* room for one number per hand, rounded up to a multiple of LANES */
 #define LANES 16        /* how many finished situations are worked out side by side */
@@ -186,11 +180,6 @@ static void finish(const Cards *c, int64_t kind, Spot *const *spots, const float
 
 /* Cards. */
 
-static int by_value(const void *a, const void *b) {
-    const int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
-    return (x > y) - (x < y);
-}
-
 static void every_hand(Cards *c) {
     c->count = 0;
     for (int high = 1; high < 52; high++)
@@ -213,7 +202,7 @@ static int set_cards(Cards *c, const Cards *before, const int64_t *board, int bo
         cards[board_count] = high, cards[board_count + 1] = low;
         order[count++] = (int64_t)hand_value(cards, board_count + 2) << 16 | h;
     }
-    qsort(order, count, sizeof *order, by_value);
+    qsort(order, count, sizeof *order, by_size);
     c->count = count;
     c->end_count = 0;
     Lanes one[STRIDE] = {{0}}, margin[STRIDE];
@@ -498,8 +487,3 @@ EXPORT int64_t exact_job_size(void) { return sizeof(Job); }
 EXPORT int32_t exact_hand_value(const int64_t *cards, int64_t count) {
     return hand_value(cards, count);
 }
-
-/* Python needs this to find the file, and calls the functions above directly. */
-static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, .m_name = "_exact", .m_size = -1};
-
-PyMODINIT_FUNC PyInit__exact(void) { return PyModule_Create(&module); }
