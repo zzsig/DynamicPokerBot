@@ -13,11 +13,12 @@ from pokerbot.game.boards import board_table
 from pokerbot.game.cards import COMBOS, DECK, EVAL7, compare
 from pokerbot.game.table import CALL, CHECK, STACK, Action, Hand
 from pokerbot.solving import flop
-from pokerbot.solving.flop import GROUPS, FlopSolution, build_flop
-from pokerbot.solving.solver import (
-    ACTS, CALL_MOVE, COMBO_CARDS, FOLDED, FOLD_MOVE, RIVER_COMES, SHOWDOWN, BotSizes, Sizes,
-    in_order, possible_hands,
+from pokerbot.solving.betting import (
+    ACTS, CALL_MOVE, FOLDED, FOLD_MOVE, RIVER_COMES, SHOWDOWN, BotSizes, Sizes, build_flop,
+    in_order,
 )
+from pokerbot.solving.flop import GROUPS, FlopSolution
+from pokerbot.solving.solver import COMBO_CARDS, possible_hands
 from test_solver import always, number, only, some_ranges
 
 FLOP = ("Jc", "Th", "8h")

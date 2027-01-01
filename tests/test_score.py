@@ -9,7 +9,7 @@ import pytest
 from conftest import StubStrategy
 from pokerbot.adapting import calibrate
 from pokerbot.adapting.adaptive import AdaptSettings, AdaptiveBot
-from pokerbot.adapting.opponent_model import LearningSettings
+from pokerbot.adapting.beliefs import LearningSettings
 from pokerbot.measuring import score
 from pokerbot.measuring.score import BLOCK, play, report, versions, windows
 from pokerbot.measuring.sessions import play_session
@@ -17,7 +17,7 @@ from pokerbot.opponents import weak
 from pokerbot.opponents.weak import PRACTICE
 from pokerbot.shared import cli
 from pokerbot.strategies.bot import GtoBot
-from test_opponent_model import make_prior
+from players import make_prior
 
 TWO = {name: PRACTICE[name] for name in ("station", "nit")}
 

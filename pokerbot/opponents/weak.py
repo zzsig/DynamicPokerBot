@@ -22,8 +22,8 @@ from random import Random
 import eval7
 
 from pokerbot.game.cards import EVAL7, RANKS, preflop_class
-from pokerbot.strategies.strategy import Decision
 from pokerbot.game.table import BIG_BLIND, FOLD, STREETS, PlayerActed, View
+from pokerbot.strategies.strategy import Decision
 
 HANDS_OF = {"pair": 6, "s": 4, "o": 12}  # how many ways to deal each sort of starting hand
 # How good a hand feels, from 0 to 1. Bets and calls start at some point on this scale.

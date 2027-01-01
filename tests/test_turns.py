@@ -13,13 +13,14 @@ import pytest
 from conftest import StubStrategy
 from pokerbot.adapting.adaptive import AdaptiveBot
 from pokerbot.adapting.exploit import ExploitingBot
-from pokerbot.adapting.opponent_model import LOOSENESS, OpponentModel, Prior
+from pokerbot.adapting.opponent_model import OpponentModel
+from pokerbot.adapting.rates import LOOSENESS, Prior
 from pokerbot.game.cards import COMBOS, DECK, compare
 from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, Hand, PlayerActed
 from pokerbot.measuring import turns
 from pokerbot.opponents import weak
+from pokerbot.solving.betting import Sizes
 from pokerbot.solving.search import SearchStrategy, Settings
-from pokerbot.solving.solver import Sizes
 from pokerbot.strategies.stacks import AnyStack
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),

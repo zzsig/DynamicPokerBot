@@ -11,7 +11,7 @@ from pokerbot.opponents.practice import LeakyBot
 from pokerbot.solving.search import SearchStrategy, Settings
 from pokerbot.strategies.bot import GtoBot
 from test_adaptive import play_against
-from test_opponent_model import Fixed, make_prior
+from players import Fixed, make_prior
 
 DECK = "7s 2h Ks Kh As Qd 9h Js 3c".split()
 

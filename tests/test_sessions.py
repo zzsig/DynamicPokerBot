@@ -9,7 +9,8 @@ import pytest
 from conftest import StubStrategy
 from pokerbot.adapting import calibrate
 from pokerbot.adapting.adaptive import AdaptSettings, AdaptiveBot
-from pokerbot.adapting.opponent_model import LearningSettings, Prior
+from pokerbot.adapting.beliefs import LearningSettings
+from pokerbot.adapting.rates import Prior
 from pokerbot.game.table import CALL, CHECK, FOLD, STACK, STREETS, Action, Hand
 from pokerbot.measuring import sessions
 from pokerbot.measuring.sessions import (
@@ -25,7 +26,7 @@ from pokerbot.solving.search import SearchStrategy, Settings as SearchSettings
 from pokerbot.strategies.bot import GtoBot
 from pokerbot.strategies.stacks import AnyStack
 from pokerbot.strategies.trained import TrainedStrategy
-from test_opponent_model import make_prior
+from players import make_prior
 
 
 class Folder:

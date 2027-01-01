@@ -15,7 +15,7 @@ from random import Random
 
 import numpy as np
 
-from pokerbot.adapting.opponent_model import LOOSENESS, Prior, legal_mask, style_likelihood
+from pokerbot.adapting.rates import LOOSENESS, Prior, legal_mask, style_likelihood
 from pokerbot.game.public import KIND, HandRecord, walk
 from pokerbot.game.table import BIG_BLIND, STACK, Hand, PlayerActed
 from pokerbot.shared.cli import add_strategy_options, make_strategy, strategy_label
@@ -63,19 +63,23 @@ def self_play(strategy, seed: int, index: int) -> list[HandRecord]:
                        hand.holes[1 - seat] if hand.folded is None else None) for seat in (0, 1)]
 
 
-def measure_prior(strategy, hands: int, seed: int = 1, workers: int = 1) -> Prior:
-    check_sizes(strategy)
-    records = [record for pair in run_parallel(lambda i: self_play(strategy, seed, i), hands,
-                                               workers) for record in pair]
-    counts = defaultdict(lambda: np.zeros(3))
+def measure_rates(records: list[HandRecord]) -> dict[str, np.ndarray]:
+    """How often the other player folds, plays passively and raises in each situation."""
+    counts = defaultdict(lambda: np.ones(3))  # once more than seen, so that nothing legal has no chance
     for record in records:
         for state, event in walk(record.history, record.button):
             if isinstance(event, PlayerActed) and event.seat != record.seat:
                 counts[state.situation(event.seat)][KIND[event.action.kind]] += 1
-    rates = {}
-    for name, row in counts.items():
-        smoothed = (row + 1) * legal_mask(name)
-        rates[name] = smoothed / smoothed.sum()
+    legal = {name: row * legal_mask(name) for name, row in counts.items()}
+    return {name: row / row.sum() for name, row in legal.items()}
+
+
+def measure_prior(strategy, hands: int, seed: int = 1, workers: int = 1) -> Prior:
+    """The habits of `strategy`, from hands that it plays against itself."""
+    check_sizes(strategy)
+    pairs = run_parallel(lambda i: self_play(strategy, seed, i), hands, workers)
+    records = [record for pair in pairs for record in pair]
+    rates = measure_rates(records)
     flat = np.zeros((len(LOOSENESS), len(LOOSENESS)))
     known_rates = Prior(rates, flat)
     showdowns = [record for record in records if record.shown is not None]
@@ -105,21 +109,30 @@ def load_prior(strategy, label: str = "nearest") -> Prior:
     """The habits of `strategy`, or of the stored one below it if it solves while playing."""
     strategy, path = stored(strategy), prior_path(label)
     check_sizes(strategy)
-    ours = isinstance(strategy, (TrainedStrategy, DepthStrategy))
-    if ours and not path.exists():
+    command = _command_for(strategy)
+    if _is_ours(strategy) and not path.exists():
         shipped = strategy.folder / SHIPPED_HABITS
         path = shipped if shipped.exists() else path
-    chosen = (f"--trained {shlex.quote(str(strategy.folder))}" if ours
-              else f"--gaps {strategy.gaps}")
-    command = f"python -m pokerbot.calibrate {chosen}"
-    if sys.platform == "darwin":  # macOS does not reliably support the way workers are started
-        command += " --workers 1"
     if not path.exists():
         raise FileNotFoundError(f"Run `{command}` first")
     prior = Prior.load(path)
     if prior.fingerprint != fingerprint(strategy):
         raise ValueError(f"The baseline has changed. Run `{command}` again")
     return prior
+
+
+def _is_ours(strategy) -> bool:
+    return isinstance(strategy, (TrainedStrategy, DepthStrategy))
+
+
+def _command_for(strategy) -> str:
+    """The command that measures the habits of `strategy`."""
+    chosen = (f"--trained {shlex.quote(str(strategy.folder))}" if _is_ours(strategy)
+              else f"--gaps {strategy.gaps}")
+    command = f"python -m pokerbot.calibrate {chosen}"
+    if sys.platform == "darwin":  # macOS does not reliably support the way workers are started
+        command += " --workers 1"
+    return command
 
 
 def main():

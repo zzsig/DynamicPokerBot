@@ -15,7 +15,7 @@ from pokerbot.game.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
 from pokerbot.game.table import CALL, CHECK, Hand, PlayerActed
 from pokerbot.measuring.match import play_hand
 from pokerbot.opponents.scripted import OPPONENTS
-from test_opponent_model import make_prior, play, raise_to as bet, state_after
+from players import make_prior, play, raise_to as bet, state_after
 
 
 @pytest.fixture(scope="module")

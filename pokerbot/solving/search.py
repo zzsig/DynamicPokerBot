@@ -30,8 +30,9 @@ from pokerbot.game.table import (
     BOARD_SIZE, FOLD, STREETS, Action, BoardDealt, Hand, PlayerActed, View,
 )
 from pokerbot.solving import flop, solver
-from pokerbot.solving.flop import FlopSolution, build_flop
-from pokerbot.solving.solver import CALL_MOVE, FOLD_MOVE, BotSizes, Node, Sizes, Solution, build
+from pokerbot.solving.betting import CALL_MOVE, FOLD_MOVE, BotSizes, Node, Sizes, build, build_flop
+from pokerbot.solving.flop import FlopSolution
+from pokerbot.solving.solver import Solution
 from pokerbot.strategies.strategy import Decision, Strategy
 
 

@@ -36,8 +36,8 @@ from pathlib import Path
 import numpy as np
 
 from pokerbot.adapting.adaptive import AdaptSettings, AdaptiveBot
+from pokerbot.adapting.beliefs import LearningSettings
 from pokerbot.adapting.calibrate import load_prior
-from pokerbot.adapting.opponent_model import LearningSettings
 from pokerbot.game.boards import warm_up
 from pokerbot.game.table import BIG_BLIND, STACK
 from pokerbot.measuring.attack import Attacker, attack_hand

@@ -10,7 +10,7 @@ from pokerbot.game.boards import board_table
 from pokerbot.game.cards import COMBOS
 from pokerbot.game.table import CALL, CHECK, FOLD
 from pokerbot.opponents.practice import LeakyBot
-from test_opponent_model import play, raise_to
+from players import play, raise_to
 
 
 def test_a_picky_leak_only_changes_the_hands_it_picks():

@@ -14,7 +14,7 @@ from pokerbot.shared import cli
 from pokerbot.solving.search import SearchStrategy, Settings
 from pokerbot.strategies.bot import GtoBot
 from test_match import Folder
-from test_opponent_model import make_prior
+from players import make_prior
 
 
 def test_a_game_ends_when_one_player_has_all_the_chips():

@@ -28,9 +28,10 @@ from random import Random
 import numpy as np
 
 from pokerbot.adapting.adaptive import AdaptSettings, AdaptiveBot
+from pokerbot.adapting.beliefs import LearningSettings
 from pokerbot.adapting.calibrate import load_prior, stored
 from pokerbot.adapting.exploit import ExploitingBot
-from pokerbot.adapting.opponent_model import LearningSettings, OpponentModel
+from pokerbot.adapting.opponent_model import OpponentModel
 from pokerbot.game.boards import warm_up
 from pokerbot.game.cards import DECK
 from pokerbot.game.public import record_hand

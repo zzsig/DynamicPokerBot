@@ -13,8 +13,9 @@ from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, BoardDealt, Ha
 from pokerbot.measuring.attack import Attacker, attack_hand
 from pokerbot.measuring.match import play_match
 from pokerbot.opponents.scripted import OPPONENTS
+from pokerbot.solving.betting import CALL_MOVE, FOLD_MOVE, Sizes
 from pokerbot.solving.search import SearchStrategy, Settings, _closest, _split, views
-from pokerbot.solving.solver import CALL_MOVE, FOLD_MOVE, Sizes, Solution
+from pokerbot.solving.solver import Solution
 from pokerbot.strategies.bot import GtoBot
 from pokerbot.strategies.stacks import AnyStack
 

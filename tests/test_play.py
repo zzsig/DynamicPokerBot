@@ -17,14 +17,14 @@ from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, Hand
 from pokerbot.page import play
 from pokerbot.page.play import BOT, YOU, Choice, Game, Refused
 from pokerbot.shared import cli
+from pokerbot.solving.betting import Sizes
 from pokerbot.solving.search import SearchStrategy, Settings
-from pokerbot.solving.solver import Sizes
 from pokerbot.strategies import download
 from pokerbot.strategies.stacks import AnyStack
 from pokerbot.strategies.strategy import Decision
 
 
-from test_opponent_model import make_prior
+from players import make_prior
 
 
 @pytest.fixture

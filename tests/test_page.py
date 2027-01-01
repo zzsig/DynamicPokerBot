@@ -11,7 +11,7 @@ import pytest
 from pokerbot.page import play
 from pokerbot.solving.search import SearchStrategy
 from pokerbot.strategies.stacks import AnyStack
-from test_opponent_model import make_prior
+from players import make_prior
 
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")

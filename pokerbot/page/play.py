@@ -31,7 +31,7 @@ import numpy as np
 from pokerbot.adapting.adaptive import AdaptiveBot
 from pokerbot.adapting.calibrate import load_prior
 from pokerbot.adapting.exploit import ExploitStrategy
-from pokerbot.adapting.opponent_model import group
+from pokerbot.adapting.rates import group
 from pokerbot.game.boards import warm_up
 from pokerbot.game.cards import hand_value
 from pokerbot.game.public import FOLD_, KIND, RAISE_, PublicState, record_hand, walk

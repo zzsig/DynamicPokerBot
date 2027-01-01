@@ -4,7 +4,7 @@ A type says how often such players bet, raise, call and fold in each kind of dec
 strength, and how large they bet with them. People of one type still differ, so a type stands for `SAMPLES`
 different sets of habits in every spot. One further type plays close to the baseline, perhaps with a leak.
 
-`opponent_model.TypeModel` learns which type an opponent is and, within it, which habits they have.
+`type_model.TypeModel` learns which type an opponent is and, within it, which habits they have.
 
 `people.npz` holds the types. They were fitted to 330,328 two-player hands of 3,843 real people in 2009, as
 ADAPTIVE.md describes. Source of the hands: Juho Kim, A Dataset of Poker Hand Histories,
@@ -148,8 +148,22 @@ def _heavy_steps(count: int) -> np.ndarray:
     return (2 * share - 1) / np.sqrt(2 * share * (1 - share))
 
 
+def _blend(known: np.ndarray, at) -> np.ndarray:
+    """How much each `known` place (first axis) counts at the places `at`, with straight lines in between."""
+    return np.array([np.interp(at, known, row) for row in np.eye(len(known))])
+
+
+def _shares(odds: np.ndarray) -> np.ndarray:
+    """Odds along the last axis as chances that add up to 1."""
+    return odds / odds.sum(-1, keepdims=True)
+
+
 class PlayerTypes:
-    """The habits that each type may have. They never change, so all opponents share them."""
+    """The habits that each type may have. They never change, so all opponents share them.
+
+    The file has log odds of each action by knot of strength, in blocks. Each kind of decision has one block, or
+    one for each size of the bet to call. Between two sizes or two knots, both count.
+    """
 
     def __init__(self, prior):
         self.prior = prior
@@ -159,10 +173,10 @@ class PlayerTypes:
         self.common = saved["shares"].astype(float)  # how common each type is
         self.strategies = len(self._near)
         self._knots, self._sizes = saved["knots"], saved["sizes"]
-        self._first = {}
+        self._blocks = {}  # for each kind of decision: the first of its blocks, and how many it has
         place = 0
         for kind, blocks in zip(saved["kinds"].tolist(), saved["blocks"].tolist()):
-            self._first[kind] = place, blocks
+            self._blocks[kind] = place, blocks
             place += blocks
         self.names = [*saved["names"].tolist(), NEAR_BASELINE]
         types = len(self.common)
@@ -185,15 +199,11 @@ class PlayerTypes:
 
     def _usual(self, tables: np.ndarray, kind: str, size: float) -> np.ndarray:
         """Log odds of folding, passive play and the four sizes of raises, by table and strength."""
-        first, blocks = self._first[kind]
-        logits = tables[:, first:first + blocks]
-        if blocks > 1:
-            at = np.array([np.interp(size, self._sizes, row) for row in np.eye(blocks)])
-            logits = np.einsum("b,tbka->tka", at, logits)
-        else:
-            logits = logits[:, 0]
-        between = np.array([np.interp(_MIDDLE, self._knots, row) for row in np.eye(len(self._knots))])
-        return np.einsum("ks,tka->tsa", between, logits)
+        first, blocks = self._blocks[kind]
+        logits = tables[:, first:first + blocks]  # table, block, knot, action
+        logits = (np.einsum("b,tbka->tka", _blend(self._sizes, size), logits) if blocks > 1
+                  else logits[:, 0])
+        return np.einsum("ks,tka->tsa", _blend(self._knots, _MIDDLE), logits)
 
     def rules(self, kind: str, size: float, can_raise: bool = True) -> np.ndarray:
         """The three chances (first axis) for each type, sample and step of strength.
@@ -229,11 +239,14 @@ class PlayerTypes:
         return self._tables[key]
 
     def _table(self, tables, kind, size, can_raise, folds, raises) -> np.ndarray:
-        """`folds` and `raises` say how much higher the log odds of those are than usual."""
+        """The chances of folding, passive play and raising (first axis), by table, sample and step of strength.
+
+        `folds` and `raises` say how much higher the log odds of those are than usual.
+        """
         usual = np.exp(self._usual(tables, kind, size))[:, None]
-        up = usual[..., 2:].sum(-1) * np.exp(raises)
-        fold = np.broadcast_to(usual[..., 0] * np.exp(folds), up.shape)
-        table = np.stack([fold, np.broadcast_to(usual[..., 1], up.shape), up])
+        raising = usual[..., 2:].sum(-1) * np.exp(raises)
+        folding = np.broadcast_to(usual[..., 0] * np.exp(folds), raising.shape)
+        table = np.stack([folding, np.broadcast_to(usual[..., 1], raising.shape), raising])
         table /= table.sum(axis=0)
         if not can_raise:
             table[PASSIVE_] += table[RAISE_]
@@ -249,10 +262,9 @@ class PlayerTypes:
             people, strong = (np.exp(self._usual(tables, kind, size)[..., 2:])
                               for tables in (self._logits, self._near))
             average = np.einsum("t,tsa->sa", self.common, people)
-            sizes = [each / each.sum(-1, keepdims=True) for each in (people, average, strong)]
             # Strong players differ in the sizes that they like, so half of it is what people do.
-            near = (sizes[1] + sizes[2].mean(axis=0)) / 2
-            chances = np.concatenate([sizes[0], near[None]])
+            near = (_shares(average) + _shares(strong).mean(axis=0)) / 2
+            chances = np.concatenate([_shares(people), near[None]])
             self._bets[key] = 0.95 * chances + 0.05 / chances.shape[-1]
         return self._bets[key]
 

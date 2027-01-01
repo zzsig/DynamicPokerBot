@@ -8,143 +8,23 @@ grouped. Only the bet sizes are limited.
 
 On the turn, the betting on every possible river card is part of the solution. To save time,
 each round of learning uses only some of the river cards and works through all of them in turn.
-
-Betting is described by moves: `FOLD_MOVE`, `CALL_MOVE` for a check or call, and otherwise the
-total bet on the street that a raise makes ("raise to").
 """
 
 import ctypes
-import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cached_property, lru_cache
 
 import numpy as np
 
 from pokerbot.game.boards import against, board_table, hand_values
 from pokerbot.game.cards import CARD, COMBOS, DECK
-from pokerbot.game.table import BIG_BLIND, STACK
+from pokerbot.game.table import STACK
 from pokerbot.shared.native import array, check, find_part, open_library, point_to, pointer, whole
-
-FOLD_MOVE, CALL_MOVE = -1, 0
-ACTS, FOLDED, SHOWDOWN, RIVER_COMES = range(4)
+from pokerbot.solving.betting import ACTS, RIVER_COMES, SHOWDOWN, Node, in_order, number, rows_of
 
 COMBO_CARDS = np.array([[CARD[a], CARD[b]] for a, b in COMBOS], dtype=np.int64)
 # No hand is ever ruled out completely, so that the strategy has an answer for all of them.
 SMALLEST_SHARE = 1e-6
-
-
-@dataclass(frozen=True, slots=True)
-class Sizes:
-    """The bets and raises to consider on a street, as shares of the pot, and when to add all in."""
-
-    bets: tuple[float, ...]
-    raises: tuple[float, ...]
-    most_raises: int = 3  # after this many bets and raises on the street, only all in is left
-    # A raise that would use at least this share of the chips a player has left becomes all in.
-    all_in_from: float = 0.67
-    # All in is left out where it is more than this many pots. Such bets are rarely right, and
-    # they make small pots much slower to solve.
-    all_in_until: float = math.inf
-
-
-@dataclass(frozen=True, slots=True)
-class BotSizes:
-    """Sizes for the player in one seat only. `next` holds those for the river during the turn."""
-
-    seat: int
-    sizes: Sizes
-    next: "BotSizes | None" = None
-
-
-@dataclass(eq=False, slots=True)
-class Node:
-    """A betting situation. Seats are numbered as at the table."""
-
-    kind: int
-    player: int  # who acts, or who folded
-    put_in: tuple[int, int]  # in the whole hand
-    path: tuple[int, ...]  # the moves on this street that lead here
-    moves: tuple[int, ...] = ()
-    children: list["Node"] = field(default_factory=list)
-    river: "Node | None" = None  # the betting after the river card
-    number: int = -1
-    slot: int = -1  # where this situation's rows start
-
-
-def build(level: int, first: int, sizes: Sizes, river: Sizes | None = None,
-          extra: dict[tuple[int, ...], tuple[int, ...]] | None = None,
-          stack: int = STACK, bot: BotSizes | None = None) -> Node:
-    """The betting on a street that starts with `level` chips in from each player.
-
-    `river` gives the sizes for the river if this is the turn. `extra` adds raises, by path.
-    `stack` is what both players started the hand with. `bot` gives one player other sizes.
-    """
-    extra = extra or {}
-
-    def add(path, bets, player, step, raises, checked) -> Node:
-        put_in = (level + bets[0], level + bets[1])
-        node = Node(ACTS, player, put_in, path)
-        mine, theirs = bets[player], bets[1 - player]
-        moves = [CALL_MOVE] if mine == theirs else [FOLD_MOVE, CALL_MOVE]
-        limit = stack - level
-        choice = bot.sizes if bot and player == bot.seat else sizes
-        if theirs < limit:
-            lowest = min(limit, theirs + step)
-            pot_after_call = 2 * (level + theirs)
-            amounts = {limit} if limit - theirs <= choice.all_in_until * pot_after_call else set()
-            if raises < choice.most_raises:
-                for share in choice.raises if raises else choice.bets:
-                    amount = max(lowest, theirs + round(share * pot_after_call))
-                    close = amount - mine >= choice.all_in_from * (limit - mine)
-                    amounts.add(limit if close else amount)
-            amounts.update(extra.get(path, ()))
-            moves += sorted(amounts)
-        node.moves = tuple(moves)
-        for move in moves:
-            after = (*path, move)
-            if move == FOLD_MOVE:
-                child = Node(FOLDED, player, put_in, after)
-            elif move == CALL_MOVE:
-                matched = (level + theirs,) * 2
-                if not checked and mine == theirs:
-                    child = add(after, bets, 1 - player, step, raises, True)
-                elif river is not None and matched[0] < stack:
-                    child = Node(RIVER_COMES, -1, matched, after)
-                    child.river = build(matched[0], first, river, stack=stack, bot=bot and bot.next)
-                else:
-                    child = Node(SHOWDOWN, -1, matched, after)
-            else:
-                raised = (move, theirs) if player == 0 else (theirs, move)
-                child = add(after, raised, 1 - player, max(step, move - theirs), raises + 1, True)
-            node.children.append(child)
-        return node
-
-    return add((), (0, 0), first, BIG_BLIND, 0, False)
-
-
-def in_order(root: Node) -> list[Node]:
-    """All nodes of one street, parents first, with the children of each node side by side."""
-    order = [root]
-    for node in order:
-        order.extend(node.children)
-    return order
-
-
-def number(root: Node, first_slot: int) -> tuple[list[Node], int]:
-    """Number the nodes of one street, and give each its rows. Returns the next free row too."""
-    nodes = in_order(root)
-    for place, node in enumerate(nodes):
-        node.number, node.slot = place, first_slot
-        first_slot += len(node.children)
-    return nodes, first_slot
-
-
-def rows_of(nodes: list[Node], after: dict[int, int]) -> list[tuple[int, ...]]:
-    """What the C part needs to know about the nodes of one street. `after` has the number of the
-    betting that follows each node where a card comes."""
-    return [(node.kind, node.player,
-             node.children[0].number if node.children else after.get(id(node), 0),
-             len(node.children), node.slot, min(node.put_in)) for node in nodes]
 
 
 def _lay_out(root: Node) -> tuple[list[Node], np.ndarray, np.ndarray, int, int]:
@@ -333,30 +213,30 @@ class Solution:
         self._weigh(ranges)
         self._root, self._starts = root, starts
         self._sums = np.zeros((slots, len(cards.combos)), np.float32)
-        river_shape = (0, 0, 0)
+        river_shape = (0, 0, 0)  # river cards, slots and hands
         if river_slots:
             river_shape = (len(cards.river_index), river_slots, cards.river_index.shape[1])
         if habits and ((len(habits.shares), habits.table.shape) != (len(table), self._sums.shape) or
                        (river_slots and habits.river.shape != river_shape)):
             raise ValueError("The habits belong to another situation")
+        arrays = {
+            "table": table, "starts": starts, "ends": cards.ends, "equity": cards.equity,
+            **self._fixed(nodes, locks),
+            "habit_shares": habits and habits.shares, "habits": habits and habits.table,
+            "river_habits": habits and habits.river,
+            "river_index": cards.river_index, "river_ends": cards.river_ends,
+            "river_end_counts": cards.river_end_counts,
+            "river_regrets": np.zeros(river_shape, np.float32),
+            "river_sums": np.zeros(river_shape, np.float32) if keep_rivers else None}
+        sizes = {
+            "streets": len(starts) - 1, "slots": slots,
+            "end_count": 0 if cards.ends is None else len(cards.ends),
+            "river_cards": river_shape[0], "river_slots": river_slots, "river_hands": river_shape[2],
+            "river_end_width": 0 if cards.river_ends is None else cards.river_ends.shape[1],
+            "most_rows": int(np.diff(starts).max()), "most_moves": int(table[:, 3].max())}
         order = np.random.default_rng(1).permutation(max(1, river_shape[0]))
-        self._learn(
-            _library.solver_learn, (rounds, min(cards_per_round, river_shape[0]), order),
-            _Problem, {
-                "table": table, "starts": starts, "ends": cards.ends, "equity": cards.equity,
-                **self._fixed(nodes, locks),
-                "habit_shares": habits and habits.shares, "habits": habits and habits.table,
-                "river_habits": habits and habits.river,
-                "river_index": cards.river_index, "river_ends": cards.river_ends,
-                "river_end_counts": cards.river_end_counts,
-                "river_regrets": np.zeros(river_shape, np.float32),
-                "river_sums": np.zeros(river_shape, np.float32) if keep_rivers else None,
-            }, keep_rivers or not river_slots,
-            streets=len(starts) - 1, slots=slots,
-            end_count=0 if cards.ends is None else len(cards.ends),
-            river_cards=river_shape[0], river_slots=river_slots, river_hands=river_shape[2],
-            river_end_width=0 if cards.river_ends is None else cards.river_ends.shape[1],
-            most_rows=int(np.diff(starts).max()), most_moves=int(table[:, 3].max()))
+        self._learn(_library.solver_learn, (rounds, min(cards_per_round, river_shape[0]), order),
+                    _Problem(**sizes), arrays, keep=keep_rivers or not river_slots)
 
     def _weigh(self, ranges) -> np.ndarray:
         """How likely each possible hand is, with a sum of one for each player."""
@@ -381,15 +261,21 @@ class Solution:
         return {"locks": rows, "locked": np.ascontiguousarray(np.concatenate(tables), np.float32)
                 if tables else None}
 
-    def _learn(self, learn, how, problem, arrays: dict, keep: bool, **numbers) -> None:
-        """Let the C function `learn` fill in the sums, and `keep` what measuring needs."""
+    def _learn(self, learn, how, problem: ctypes.Structure, arrays: dict, keep: bool) -> None:
+        """Let the C function `learn` fill in the sums, and `keep` what measuring needs.
+
+        `problem` has the sizes so far. `arrays` are the tables that the C part needs besides the usual ones.
+        """
         self._arrays = {  # kept here so that the memory stays valid
             "ranges": self._ranges, "cards": self._cards.cards, "sums": self._sums,
             "regrets": np.zeros_like(self._sums), **arrays}
         if not all(a is None or a.flags.c_contiguous for a in self._arrays.values()):
             raise ValueError("The C code needs tables stored row by row")
-        self._problem = problem(hands=len(self._cards.cards), **numbers, **point_to(self._arrays))
-        if learn(self._problem, *how):
+        problem.hands = len(self._cards.cards)
+        for name, place in point_to(self._arrays).items():
+            setattr(problem, name, place)
+        self._problem = problem
+        if learn(problem, *how):
             raise MemoryError("Not enough memory to solve this situation")
         if not np.isfinite(self._sums).all():
             raise FloatingPointError("The solver's numbers got out of range")

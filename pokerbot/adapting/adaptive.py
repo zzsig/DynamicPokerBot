@@ -10,9 +10,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from pokerbot.adapting.opponent_model import Beliefs, LearningSettings, OpponentModel, Prior
+from pokerbot.adapting.beliefs import Beliefs, LearningSettings
+from pokerbot.adapting.opponent_model import OpponentModel
+from pokerbot.adapting.rates import Prior
 from pokerbot.game.boards import board_table
-from pokerbot.game.public import FOLD_, PASSIVE_, RAISE_, HandRecord
+from pokerbot.game.public import HandRecord, PublicState
 from pokerbot.game.table import BIG_BLIND, Action, View
 from pokerbot.strategies.bot import GtoBot
 from pokerbot.strategies.strategy import Decision
@@ -50,55 +52,57 @@ class Values:
 
 def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
                   settings: AdaptSettings = AdaptSettings()) -> Values:
-    """What each action earns if `beliefs` are right and both players then check and call.
-
-    After a raise the opponent may fold, call, or raise again. If they raise again the bot is
-    taken to fold or to call a pot-sized raise, whichever is better.
-    """
+    """What each action earns if `beliefs` are right and both players then check and call."""
     seat, other = view.seat, 1 - view.seat
     reader = beliefs.read(view.history, view.button, seat, view.hole, view.stack)
-    past = [before.situation(other) for before, *_ in reader.decisions]
-
-    def played_on(result, total):
-        """An average showdown result, allowing for the betting still to come.
-
-        A hand that is behind loses more than its share: it gets bet at, and often gives up.
-        """
-        if view.street == "river" or total >= view.stack or result >= 0:
-            return result
-        return max(-1.0, result * (1 + settings.behind_costs))
-
+    past = tuple(seen.state.situation(other) for seen in reader.decisions)
     outcomes = board_table(view.board).outcomes(view.hole)
-    ahead = float(reader.weights @ outcomes)
-    mine, theirs = view.contributed[seat], view.contributed[other]
     chips, situations, pots = [], [], []
     for action in actions:
-        consulted, pot = list(past), view.pot + view.to_call
+        consulted, pot = past, view.pot + view.to_call
         if action.kind == "fold":
-            value, consulted = -mine, []
+            value, consulted = -view.contributed[seat], ()
         elif action.kind == "raise":
             after = reader.state.after_raise(seat, action.raise_to)
-            reply = after.situation(other)
-            consulted.append(reply)
-            pot = after.pot(other)
-            answers = reader.answers(after)
-            total = after.paid[seat]
-            called = float(answers[:, PASSIVE_].sum())
-            reraised = float(answers[:, RAISE_].sum())
-            value = float(answers[:, FOLD_].sum()) * theirs
-            if called:
-                result = float(answers[:, PASSIVE_] @ outcomes) / called
-                value += called * played_on(result, total) * total
-            if reraised:
-                bigger = min(view.stack, 3 * total)
-                value += max(-total * reraised, float(answers[:, RAISE_] @ outcomes) * bigger)
+            value = _raise_value(view, after, reader.answers(after), outcomes, settings)
+            consulted, pot = (*past, after.situation(other)), after.pot(other)
         else:
-            total = min(mine + view.to_call, theirs)
-            value = played_on(ahead, total) * total
+            total = min(view.contributed[seat] + view.to_call, view.contributed[other])
+            value = _played_on(view, float(reader.weights @ outcomes), total, settings) * total
         chips.append(value)
-        situations.append(tuple(consulted))
+        situations.append(consulted)
         pots.append(pot)
     return Values(np.array(chips, dtype=float), tuple(situations), tuple(pots))
+
+
+def _raise_value(view: View, after: PublicState, answers: np.ndarray, outcomes: np.ndarray,
+                 settings: AdaptSettings) -> float:
+    """What a raise that leads to `after` earns. `answers` has the chance of each hand with each answer.
+
+    The opponent may fold, call, or raise again. If they raise again the bot is taken to fold or to call
+    a pot-sized raise, whichever is better.
+    """
+    folds, calls, raises = answers.T
+    total = after.paid[view.seat]
+    value = float(folds.sum()) * view.contributed[1 - view.seat]
+    called, reraised = float(calls.sum()), float(raises.sum())
+    if called:
+        result = float(calls @ outcomes) / called
+        value += called * _played_on(view, result, total, settings) * total
+    if reraised:
+        bigger = min(view.stack, 3 * total)
+        value += max(-total * reraised, float(raises @ outcomes) * bigger)
+    return value
+
+
+def _played_on(view: View, result: float, total: int, settings: AdaptSettings) -> float:
+    """An average showdown result, allowing for the betting still to come once each has put in `total`.
+
+    A hand that is behind loses more than its share: it gets bet at, and often gives up.
+    """
+    if view.street == "river" or total >= view.stack or result >= 0:
+        return result
+    return max(-1.0, result * (1 + settings.behind_costs))
 
 
 def shift(baseline: np.ndarray, learned: np.ndarray, usual: np.ndarray, evidence: np.ndarray,
@@ -120,8 +124,9 @@ def shift(baseline: np.ndarray, learned: np.ndarray, usual: np.ndarray, evidence
     gain = min(float(value[best] - baseline @ value), float(learned[best] - baseline @ learned))
     if gain <= 0 or trust[best] <= 0:
         return baseline
-    n = float(evidence[best])
-    move = (settings.cap * trust[best] * n / (n + settings.evidence_needed)
+    # Each of the last two parts is 0 with nothing, half with `evidence_needed` or `worthwhile`, and nears 1.
+    seen = float(evidence[best])
+    move = (settings.cap * trust[best] * seen / (seen + settings.evidence_needed)
             * gain / (gain + settings.worthwhile))
     target = np.zeros(len(baseline))
     target[best] = 1

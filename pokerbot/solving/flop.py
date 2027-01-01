@@ -24,25 +24,13 @@ import numpy as np
 
 from pokerbot.game.boards import board_table
 from pokerbot.game.cards import CARD, COMBOS, DECK
-from pokerbot.game.table import STACK
 from pokerbot.shared.native import array, check, find_part, open_library, pointer, whole
-from pokerbot.solving.solver import (
-    COMBO_CARDS, RIVER_COMES, SHOWDOWN, BotSizes, Node, Sizes, Solution, _Cards, build,
-    describe_habits, in_order, number, possible_hands, rows_of,
+from pokerbot.solving.betting import (
+    RIVER_COMES, SHOWDOWN, Node, in_order, number, rows_of,
 )
+from pokerbot.solving.solver import COMBO_CARDS, Solution, _Cards, describe_habits, possible_hands
 
 GROUPS = 64  # the last one is for hands that a card makes impossible
-
-
-def build_flop(level: int, first: int, flop: Sizes, turn: Sizes, river: Sizes, extra=None,
-               stack: int = STACK, bot: BotSizes | None = None) -> Node:
-    """The betting from the flop on. The arguments are those of `solver.build`."""
-    root = build(level, first, flop, turn, extra, stack, bot)
-    for node in in_order(root):
-        if node.kind == RIVER_COMES:  # here: the turn
-            node.river = build(node.put_in[0], first, turn, river, stack=stack,
-                               bot=bot and bot.next)
-    return root
 
 
 @dataclass
@@ -58,8 +46,19 @@ class _Layout:
     river_amounts: np.ndarray
     slots: tuple[int, int, int]  # how many rows of regrets each street has
 
+    @property
+    def most_moves(self) -> int:
+        """In any situation."""
+        return max(int(rows[:, 3].max(initial=1)) for rows in (self.flop, self.turn, self.river))
+
+    @property
+    def most_rows(self) -> int:
+        """In the river betting of any block."""
+        return int(np.diff(self.river_starts).max(initial=1))
+
 
 def _lay_out(root: Node, lanes: int) -> _Layout:
+    """`lanes` is how many bettings on the river the C part works out side by side."""
     flop, flop_slots = number(root, 0)
     # After an all in, the betting on the later streets is nothing but the showdown.
     turns, turn_slots = [], 0
@@ -69,30 +68,8 @@ def _lay_out(root: Node, lanes: int) -> _Layout:
             turns.append((node, nodes))
         elif node.kind == SHOWDOWN:
             turns.append((node, [node]))
-    # Endings whose river betting has the same shape can share a block.
-    shapes = {}
-    for _, nodes in turns:
-        for node in nodes:
-            if node.kind in (RIVER_COMES, SHOWDOWN):
-                river, _ = number(node.river, 0) if node.river else ([node], 0)
-                shape = tuple(row[:4] for row in rows_of(river, {})) if node.river else ()
-                shapes.setdefault(shape, []).append((node, river))
-    places, rows, starts, amounts, river_slots = {}, [], [0], [], 0
-    for endings in shapes.values():
-        for i in range(0, len(endings), lanes):
-            block = endings[i:i + lanes]
-            for lane, (node, _) in enumerate(block):
-                places[id(node)] = (len(starts) - 1) * lanes + lane
-            if block[0][0].kind == SHOWDOWN:
-                rows.append((SHOWDOWN, -1, 0, 0, river_slots, 0))
-                amounts.append([min(node.put_in) for node, _ in block] + [0] * (lanes - len(block)))
-            else:
-                _, river_slots = number(block[0][0].river, river_slots)
-                rows += rows_of(block[0][1], {})
-                for together in zip(*(river for _, river in block), strict=True):
-                    amounts.append([min(node.put_in) for node in together]
-                                   + [0] * (lanes - len(block)))
-            starts.append(len(rows))
+    endings = [node for _, nodes in turns for node in nodes if node.kind in (RIVER_COMES, SHOWDOWN)]
+    places, river_rows, river_starts, amounts, river_slots = _lay_out_rivers(endings, lanes)
     numbers = {id(node): turn for turn, (node, _) in enumerate(turns)}
     flop_rows = [(RIVER_COMES if row[0] == SHOWDOWN else row[0], *row[1:])
                  for row in rows_of(flop, numbers)]
@@ -104,9 +81,39 @@ def _lay_out(root: Node, lanes: int) -> _Layout:
     return _Layout(
         flop, table(flop_rows), table(turn_rows),
         np.cumsum([0] + [len(nodes) for _, nodes in turns], dtype=np.int64),
-        table(rows), np.array(starts, dtype=np.int64),
+        table(river_rows), np.array(river_starts, dtype=np.int64),
         np.array(amounts, dtype=np.float32).reshape(-1, lanes),
         (flop_slots, turn_slots, river_slots))
+
+
+def _lay_out_rivers(endings: list[Node], lanes: int):
+    """Put the river bettings after these endings of the turn into blocks.
+
+    A block has up to `lanes` bettings of the same shape, which differ only by the amounts. This returns the
+    place of each ending (block times `lanes`, plus lane), the rows of all blocks, the first row of each
+    block, the amounts in each lane by row, and the number of slots.
+    """
+    shapes = {}
+    for node in endings:
+        river, _ = number(node.river, 0) if node.river else ([node], 0)
+        shape = tuple(row[:4] for row in rows_of(river, {})) if node.river else ()
+        shapes.setdefault(shape, []).append((node, river))
+    places, rows, starts, amounts, slots = {}, [], [0], [], 0
+    for alike in shapes.values():
+        for i in range(0, len(alike), lanes):
+            block = alike[i:i + lanes]
+            for lane, (node, _) in enumerate(block):
+                places[id(node)] = (len(starts) - 1) * lanes + lane
+            node, river = block[0]
+            if node.river:
+                _, slots = number(node.river, slots)
+                rows += rows_of(river, {})
+            else:
+                rows.append((SHOWDOWN, -1, 0, 0, slots, 0))
+            for together in zip(*(river for _, river in block), strict=True):
+                amounts.append([min(node.put_in) for node in together] + [0] * (lanes - len(block)))
+            starts.append(len(rows))
+    return places, rows, starts, amounts, slots
 
 
 # The numeric part is in C.
@@ -250,29 +257,28 @@ class FlopSolution(Solution):
                         habits.turn_table.shape) !=
                        (len(layout.flop), self._sums.shape, len(layout.turn), turn_shape)):
             raise ValueError("The habits belong to another situation")
-        rng = np.random.default_rng(1)
-        self._orders = rng.permutation(count), np.array(
-            [rng.permutation(np.delete(np.arange(count), turn)) for turn in range(count)])
-        self._learn(
-            _library.flop_learn, (rounds, turn_cards, river_cards, *self._orders), _Problem, {
-                "alive": alive, "groups": groups, "kinds": kinds, "flop": layout.flop,
-                **self._fixed(layout.nodes, locks),
-                "turn": layout.turn, "turn_starts": layout.turn_starts, "river": layout.river,
-                "river_starts": layout.river_starts, "river_amounts": layout.river_amounts,
-                "habit_shares": habits and habits.shares, "habits": habits and habits.table,
-                "turn_habit_shares": habits and habits.turn_shares,
-                "turn_habits": habits and habits.turn_table,
-                "turn_regrets": np.zeros(turn_shape, np.float32),
-                "turn_sums": np.zeros(turn_shape, np.float32) if keep_later else None,
-                "river_regrets": np.zeros(river_shape, np.float32),
-                "river_sums": np.zeros(river_shape, np.float32) if keep_later else None,
-            }, keep_later,
+        arrays = {
+            "alive": alive, "groups": groups, "kinds": kinds, "flop": layout.flop,
+            **self._fixed(layout.nodes, locks),
+            "turn": layout.turn, "turn_starts": layout.turn_starts, "river": layout.river,
+            "river_starts": layout.river_starts, "river_amounts": layout.river_amounts,
+            "habit_shares": habits and habits.shares, "habits": habits and habits.table,
+            "turn_habit_shares": habits and habits.turn_shares,
+            "turn_habits": habits and habits.turn_table,
+            "turn_regrets": np.zeros(turn_shape, np.float32),
+            "turn_sums": np.zeros(turn_shape, np.float32) if keep_later else None,
+            "river_regrets": np.zeros(river_shape, np.float32),
+            "river_sums": np.zeros(river_shape, np.float32) if keep_later else None}
+        problem = _Problem(
             threads=threads or usable_threads(), kind_count=river_kinds,
             flop_rows=len(layout.flop), flop_slots=slots, turns=len(layout.turn_starts) - 1,
             turn_slots=turn_slots, blocks=len(layout.river_starts) - 1, river_slots=river_slots,
-            most_moves=max(int(rows[:, 3].max(initial=1))
-                           for rows in (layout.flop, layout.turn, layout.river)),
-            most_rows=int(np.diff(layout.river_starts).max(initial=1)))
+            most_moves=layout.most_moves, most_rows=layout.most_rows)
+        rng = np.random.default_rng(1)
+        self._orders = rng.permutation(count), np.array(
+            [rng.permutation(np.delete(np.arange(count), turn)) for turn in range(count)])
+        self._learn(_library.flop_learn, (rounds, turn_cards, river_cards, *self._orders),
+                    problem, arrays, keep=keep_later)
 
     def habits(self, player: int, ask) -> FlopHabits:
         """Describe how `player` tends to act, as `Solution.habits` does.
