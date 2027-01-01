@@ -14,7 +14,7 @@ def chance(rows, name):
 
 
 def test_every_pair_of_hands_is_counted_once():
-    ways, result = pushfold._tables()
+    ways, result = pushfold.tables()
     assert ways.sum() == 1326 * 1225 and (ways == ways.T).all()
     # Aces against aces can be dealt in 6 ways, and against ace-king suited in 6 x 4 less 12.
     assert ways[CLASS_INDEX["AA"], CLASS_INDEX["AA"]] == 6
@@ -30,7 +30,7 @@ def test_the_table_agrees_with_dealing_the_cards(mine, theirs):
     won = np.mean([compare(a, b, tuple(rng.sample(rest, 5))) for _ in range(20_000)])
     i, j = (CLASS_INDEX[pushfold.preflop_class(hand)] for hand in (a, b))
     # The table averages over suits, which moves a result by up to about 0.03.
-    assert pushfold._tables()[1][i, j] == pytest.approx(won, abs=0.05)
+    assert pushfold.tables()[1][i, j] == pytest.approx(won, abs=0.05)
 
 
 def test_a_small_table_can_be_made_again():
@@ -44,7 +44,7 @@ def test_a_small_table_can_be_made_again():
 def shortfall(stack):
     """How many chips more per hand both players together could win by playing perfectly against the
     solution."""
-    ways, result = pushfold._tables()
+    ways, result = pushfold.tables()
     push, call = solve(stack)
     small, big = min(SMALL_BLIND, stack), min(BIG_BLIND, stack)
     showdown = ways * result * stack

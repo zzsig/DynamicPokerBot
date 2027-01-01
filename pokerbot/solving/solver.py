@@ -100,7 +100,7 @@ def _ranked(board: tuple[str, ...]) -> tuple[np.ndarray, np.ndarray]:
 
 
 @dataclass(frozen=True)
-class _Cards:
+class Cards:
     """What the solver needs to know about one board."""
 
     combos: np.ndarray  # which of the 1,326 hands each column of a table stands for
@@ -137,10 +137,10 @@ def _beaten(ends: np.ndarray) -> np.ndarray:
 
 
 @lru_cache(maxsize=4)
-def _prepare(board: tuple[str, ...]) -> _Cards:
+def _prepare(board: tuple[str, ...]) -> Cards:
     if len(board) == 5:
         combos, ends = _ranked(tuple(sorted(board)))
-        return _Cards(combos, COMBO_CARDS[combos], ends)
+        return Cards(combos, COMBO_CARDS[combos], ends)
     combos = possible_hands(board)
     rows = np.full(len(COMBOS), -1)
     rows[combos] = np.arange(len(combos))
@@ -154,7 +154,7 @@ def _prepare(board: tuple[str, ...]) -> _Cards:
     equity = np.empty((len(combos), len(combos)), np.float32)
     _library.solver_equity(cards, len(cards), index, river_ends, counts, *index.shape,
                            river_ends.shape[1], equity)
-    return _Cards(combos, cards, None, equity, index, river_ends, counts)
+    return Cards(combos, cards, None, equity, index, river_ends, counts)
 
 
 @dataclass(frozen=True)

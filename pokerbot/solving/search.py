@@ -279,7 +279,7 @@ class SearchStrategy(Strategy):
     def _base_chances(self, view: View, action: Action, dead) -> tuple[np.ndarray, int]:
         """The chance that the stored strategy takes `action` with each hand, and its options."""
         actions, table = self._base_table(view, dead)
-        taken = _closest(actions, action)
+        taken = closest_action(actions, action)
         if taken is None:
             return np.ones(len(COMBOS)), len(actions)
         return table[actions.index(taken)], len(actions)
@@ -299,7 +299,7 @@ class SearchStrategy(Strategy):
         return spot.actions, table
 
 
-def _closest(actions, action: Action) -> Action | None:
+def closest_action(actions, action: Action) -> Action | None:
     """The strategy's action that is most like the one taken, or None if there is none."""
     if action in actions:
         return action

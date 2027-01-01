@@ -30,7 +30,7 @@ from pokerbot.game.cards import COMBOS, preflop_class
 from pokerbot.game.table import BIG_BLIND, FOLD, SMALL_BLIND, STREETS, BoardDealt, Hand, View
 from pokerbot.measuring.attack import average_outcomes, view_after
 from pokerbot.solving.search import SearchStrategy, views
-from pokerbot.strategies.pushfold import CLASS_INDEX, _tables
+from pokerbot.strategies.pushfold import CLASS_INDEX, tables
 
 # A shift of the bot's play away from its strategy that is too small to matter.
 LEAST_TRUST = 0.001
@@ -71,7 +71,7 @@ def outcomes(theirs, board) -> np.ndarray:
     """
     if not board:
         names = _starting_hands()
-        return _tables()[1][names, names[combo_index(theirs)]]
+        return tables()[1][names, names[combo_index(theirs)]]
     possible = np.ones(len(COMBOS), bool)
     for card in theirs + board:
         possible &= ~HOLDS[card]

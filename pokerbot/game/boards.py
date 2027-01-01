@@ -96,21 +96,24 @@ def margins(board: tuple[str, ...]) -> dict[tuple[int, int], int]:
     shared = [EVAL7[card] for card in board]
     cards = [CARD[card] for card in DECK if card not in board]
     count = len(cards)
-    values = np.zeros((count, count), dtype=np.int64)
+    values = np.zeros((count, count), dtype=np.int64)  # by the places of both cards in `cards`
     for i, j in combinations(range(count), 2):
         values[i, j] = values[j, i] = eval7.evaluate(
             [EVAL7[DECK[cards[i]]], EVAL7[DECK[cards[j]]], *shared])
-    rows, columns = np.triu_indices(count, 1)
-    mine = values[rows, columns]
+    low, high = np.triu_indices(count, 1)
+    mine = values[low, high]
     ranked = np.sort(mine)
-    result = np.searchsorted(ranked, mine) + np.searchsorted(ranked, mine, "right") - len(mine)
-    # An opponent cannot hold either of our cards, so take those hands out again.
+    weaker, not_stronger = (np.searchsorted(ranked, mine, side) for side in ("left", "right"))
+    margin = weaker - (len(mine) - not_stronger)
+    # An opponent cannot hold either of our cards, so take those hands out again. For a hand with
+    # cards i and j, `wins[i, j, k]` compares it with the one that has k in the place of j.
     wins = np.sign(values[:, :, None] - values[:, None, :])
-    wins[:, np.arange(count), np.arange(count)] = 0
-    wins[np.arange(count)[:, None], np.arange(count)[None, :], np.arange(count)[:, None]] = 0
-    with_card = wins.sum(axis=2)
-    result = result - with_card[rows, columns] - with_card[columns, rows]
-    return {(cards[j], cards[i]): int(margin) for i, j, margin in zip(rows, columns, result)}
+    places = np.arange(count)
+    wins[:, places, places] = 0  # the same hand
+    wins[places, :, places] = 0  # k is i, which is no hand
+    with_first = wins.sum(axis=2)
+    margin = margin - with_first[low, high] - with_first[high, low]
+    return {(cards[j], cards[i]): int(value) for i, j, value in zip(low, high, margin)}
 
 
 def hand_values(board, indexes) -> np.ndarray:

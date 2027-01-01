@@ -14,7 +14,7 @@ from pokerbot.measuring.attack import Attacker, attack_hand
 from pokerbot.measuring.match import play_match
 from pokerbot.opponents.scripted import OPPONENTS
 from pokerbot.solving.betting import CALL_MOVE, FOLD_MOVE, Sizes
-from pokerbot.solving.search import SearchStrategy, Settings, _closest, _split, views
+from pokerbot.solving.search import SearchStrategy, Settings, closest_action, _split, views
 from pokerbot.solving.solver import Solution
 from pokerbot.strategies.bot import GtoBot
 from pokerbot.strategies.stacks import AnyStack
@@ -207,10 +207,10 @@ def test_an_unknown_bet_by_the_bot_itself_is_accepted(strategy):
 
 def test_the_closest_known_size_stands_in_before_the_turn():
     actions = (FOLD, CALL, raise_to(300), raise_to(900))
-    assert _closest(actions, CALL) == CALL
-    assert _closest(actions, raise_to(400)) == raise_to(300)
-    assert _closest(actions, raise_to(600)) == raise_to(900)
-    assert _closest((FOLD, CALL), raise_to(600)) is None
+    assert closest_action(actions, CALL) == CALL
+    assert closest_action(actions, raise_to(400)) == raise_to(300)
+    assert closest_action(actions, raise_to(600)) == raise_to(900)
+    assert closest_action((FOLD, CALL), raise_to(600)) is None
 
 
 def test_replaying_shows_each_decision():

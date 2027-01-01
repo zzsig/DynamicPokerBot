@@ -42,7 +42,7 @@ def _apart() -> np.ndarray:
 
 
 @lru_cache(maxsize=1)
-def _tables() -> tuple[np.ndarray, np.ndarray]:
+def tables() -> tuple[np.ndarray, np.ndarray]:
     """(ways to deal each pair of starting hands, the first one's average result from -1 to 1)."""
     member = _membership()
     ways = member.T @ _apart() @ member
@@ -56,30 +56,38 @@ def solve(stack: int) -> tuple[np.ndarray, np.ndarray]:
     `stack` is what each player has, in chips. A big blind of the whole stack is all in already, so
     then the button's all-in is a call and there is nothing left to decide after it.
     """
-    ways, result = _tables()
+    ways, result = tables()
     small, big = min(SMALL_BLIND, stack), min(BIG_BLIND, stack)
-    showdown = ways * result * stack
-    totals = ways.sum(axis=1)
+    showdown = ways * result * stack  # what the first hand wins, over all ways to deal the pair
     push = call = np.ones(len(CLASSES))
-    regrets = np.zeros((2, 2, len(CLASSES)))  # player, action (stay in or fold), hand
+    # By action (stay in or fold) and starting hand, for the button and for the big blind.
+    push_regrets = call_regrets = np.zeros((2, len(CLASSES)))
     sums = np.zeros((2, len(CLASSES)))
     for number in range(1, ROUNDS + 1):
         # Regret matching+, with later rounds counting more in the average.
-        stay = ways @ (1 - call) * big + showdown @ call
-        values = np.stack([stay, -small * totals])
-        regrets[0] = np.maximum(regrets[0] + values - (push * values[0] + (1 - push) * values[1]), 0)
-        push = _match(regrets[0])
+        pushed = ways @ (1 - call) * big + showdown @ call
+        folded = -small * ways.sum(axis=1)
+        push_regrets = _learn(push_regrets, push, pushed, folded)
+        push = _match(push_regrets)
         if stack > BIG_BLIND:
-            values = np.stack([showdown @ push, -big * (ways @ push)])
-            regrets[1] = np.maximum(
-                regrets[1] + values - (call * values[0] + (1 - call) * values[1]), 0)
-            call = _match(regrets[1])
+            called, folded = showdown @ push, -big * (ways @ push)
+            call_regrets = _learn(call_regrets, call, called, folded)
+            call = _match(call_regrets)
         sums += number * np.stack([push, call])
     push, call = sums / (ROUNDS * (ROUNDS + 1) / 2)
     return push, call
 
 
+def _learn(regrets: np.ndarray, stay: np.ndarray, stayed: np.ndarray,
+           folded: np.ndarray) -> np.ndarray:
+    """Add how much more staying in or folding would have won than the mix so far, which stays in
+    with the chance `stay`."""
+    mixed = stay * stayed + (1 - stay) * folded
+    return np.maximum(regrets + np.stack([stayed, folded]) - mixed, 0)
+
+
 def _match(regrets: np.ndarray) -> np.ndarray:
+    """The chance to stay in, in proportion to the regrets."""
     total = regrets.sum(axis=0)
     return np.where(total > 0, regrets[0] / np.where(total > 0, total, 1), 0.5)
 

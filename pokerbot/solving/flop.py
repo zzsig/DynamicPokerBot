@@ -28,7 +28,7 @@ from pokerbot.shared.native import array, check, find_part, open_library, pointe
 from pokerbot.solving.betting import (
     RIVER_COMES, SHOWDOWN, Node, in_order, number, rows_of,
 )
-from pokerbot.solving.solver import COMBO_CARDS, Solution, _Cards, describe_habits, possible_hands
+from pokerbot.solving.solver import COMBO_CARDS, Cards, Solution, describe_habits, possible_hands
 
 GROUPS = 64  # the last one is for hands that a card makes impossible
 
@@ -262,7 +262,7 @@ class FlopSolution(Solution):
         if len(board) != 3:
             raise ValueError("Only the flop can be solved here")
         combos = possible_hands(board)
-        self._cards = _Cards(combos, COMBO_CARDS[combos])
+        self._cards = Cards(combos, COMBO_CARDS[combos])
         shares = self._weigh(ranges)
         # Hands that nobody is likely to hold still get their part of the groups.
         alive, groups = _prepare(board, self._cards.cards, shares.sum(axis=0) + 2 / len(COMBOS))
