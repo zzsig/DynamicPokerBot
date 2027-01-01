@@ -75,7 +75,7 @@ def test_all_types_only_do_what_is_legal(types):
     for state, event in decisions_in_play():
         kind, size = kind_of(state, event.seat)
         met[kind, size, state.can_raise(event.seat)] = state.situation(event.seat)
-    assert {kind for kind, *_ in met} == set(types._first)  # so every kind is played here
+    assert {kind for kind, *_ in met} == set(types._blocks)  # so every kind is played here
     for (kind, size, can_raise), situation in met.items():
         rules = types.rules(kind, size, can_raise)
         assert rules.shape == (3, len(types.common), SAMPLES, STEPS)

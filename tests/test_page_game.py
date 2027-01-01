@@ -10,9 +10,11 @@ from pokerbot.game.table import CALL, STACK, Action, Hand
 from pokerbot.page.game import BOT, YOU, Game, Refused
 from pokerbot.page.saved_hands import read_hands
 from pokerbot.page.screen import page_state
+from pokerbot.solving.search import SearchStrategy
 from pokerbot.strategies.stacks import AnyStack
 from pokerbot.strategies.strategy import Decision
 
+from conftest import QUICK
 from page_games import act, as_dealt, finish_with, give_up, play_hands, play_on, reopen
 from players import make_prior
 
@@ -67,7 +69,7 @@ def test_the_bot_plays_its_adapted_strategy(game, monkeypatch):
         assert choice.adapted != choice.base
 
 
-def test_a_game_with_solving_goes_on_after_a_restart(solving):
+def test_a_game_with_solving_goes_on_after_a_restart(solving, stub_strategy):
     """Chips carry over, so nearly every hand is played for another stack."""
     rng, solved, stacks = Random(4), 0, set()
     for _ in range(25):
@@ -77,8 +79,9 @@ def test_a_game_with_solving_goes_on_after_a_restart(solving):
         solving.next_hand(solving.number)
     assert solved > 10 and len(stacks) > 5
     # The saved hands are read back without solving anything.
-    again = reopen(solving)
-    assert again.results == solving.results and not again.strategy._solutions._items
+    unused = SearchStrategy(AnyStack(stub_strategy), QUICK)
+    again = Game(unused, solving.prior, solving.file, Random(3))
+    assert again.results == solving.results and not unused._solutions._items
     assert again.bot.model.hands == solving.bot.model.hands
 
 
