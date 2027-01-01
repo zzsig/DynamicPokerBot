@@ -366,6 +366,27 @@ def test_every_river_card_has_its_own_habits():
     assert solution.value(0) == pytest.approx(500 * (12 - 32) / 44, abs=15)
 
 
+@pytest.mark.parametrize("followed", ["turn", "river"])
+def test_habits_of_one_street_leave_the_other_free(followed):
+    # Seat 1 folds to every bet on one street. On the other one they never fold their best hands.
+    situation = TURN, build(1000, 0, ONE_BET, ONE_BET), some_ranges(), 40
+    folds = {"turn": [], "river": []}
+
+    def ask(node, before, chances, strength):
+        street = "river" if before else "turn"
+        if node.path in ((2000,), (9000,)) and before in (None, (CALL_MOVE, CALL_MOVE)):
+            folds[street].append(chances[node.moves.index(FOLD_MOVE)])
+        return tends_to(False, float(street == followed))(node, before, chances, strength)
+
+    habits = Solution(*situation, keep_rivers=True).habits(1, ask)
+    folds = {"turn": [], "river": []}
+    Solution(*situation, keep_rivers=True, habits=habits).habits(1, ask)
+    for street, chances in folds.items():
+        assert len(chances) == 2
+        assert [table.min() for table in chances] == pytest.approx(
+            [float(street == followed)] * 2, abs=0.01)
+
+
 def test_no_habits_change_nothing():
     situation = TURN, build(2000, 0, ONE_BET, ONE_BET), some_ranges(), 12
     plain = Solution(*situation, keep_rivers=True)
@@ -431,3 +452,12 @@ def test_what_cannot_be_solved_is_refused():
         Solution(TURN, root, some_ranges(), 1)
     with pytest.raises(ValueError, match="keep_rivers"):
         Solution(TURN, build(1000, 0, ONE_BET, ONE_BET), some_ranges(), 1).gain()
+
+
+@pytest.mark.parametrize("board", [TURN, RIVER])
+def test_numbers_out_of_range_are_not_played(board):
+    ranges = some_ranges()
+    ranges[0, number("QcJc")] = np.inf
+    rivers = ONE_BET if len(board) == 4 else None
+    with np.errstate(invalid="ignore"), pytest.raises(FloatingPointError, match="out of range"):
+        Solution(board, build(1000, 0, ONE_BET, rivers), ranges, 5)
