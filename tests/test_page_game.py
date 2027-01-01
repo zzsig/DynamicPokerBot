@@ -98,10 +98,10 @@ def reach_the_flop(game):
 
 def test_the_switch_is_off_at_every_start(solving):
     assert page_state(solving)["flop_play"] == {"on": False, "now": False, "possible": True,
-                                            "smallest_stack": 1000}
+                                                "smallest_stack": 1000}
     solving.set_flop_play(True)
     assert page_state(solving)["flop_play"] == {"on": True, "now": True, "possible": True,
-                                            "smallest_stack": 1000}
+                                                "smallest_stack": 1000}
     assert not page_state(reopen(solving))["flop_play"]["on"]
 
 
@@ -174,7 +174,7 @@ def test_a_hand_with_a_flop_goes_on_as_it_began(solving, on):
     solving.set_flop_play(on)
     assert solving.solver is solver
     assert page_state(solving)["flop_play"] == {"on": on, "now": not on, "possible": True,
-                                            "smallest_stack": 1000}
+                                                "smallest_stack": 1000}
     play_on(solving, Random(4), (0, 1, 0))
     assert {choice.base is None for choice in solving.choices
             if choice.view.street != "preflop"} == {not on}

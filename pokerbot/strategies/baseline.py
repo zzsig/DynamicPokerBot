@@ -8,7 +8,7 @@ Gaillard). Nothing from it is copied into this repository. `python -m pokerbot.b
 downloads it into the data folder, checks every file against the hashes below and converts it.
 
 The project's poker engine, `pokers`, has no confirmed licence. It is not downloaded or used
-here: only modules that do not import it are loaded, and `pokerbot.table` runs the hands.
+here: only modules that do not import it are loaded, and `game/table.py` runs the hands.
 """
 
 import argparse

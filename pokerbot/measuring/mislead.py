@@ -1,7 +1,7 @@
 """Measure what an attacker gains by misleading the adapting bot on purpose.
 
 The misleader first plays for a while with a big, false habit, so that the bot learns to exploit it.
-Then it becomes the attacker of `pokerbot.attack`, which knows exactly how the bot plays by now,
+Then it becomes the attacker of `attack`, which knows exactly how the bot plays by now,
 what it has learned included. The bot keeps learning all the while. The same attack on the baseline,
 with the same cards, shows what adapting itself costs.
 """

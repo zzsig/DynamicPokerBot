@@ -65,8 +65,8 @@ def main():
         server = Server(game, args.port)
     except OSError as error:
         parser.exit(1, f"Cannot use port {args.port} ({error.strerror}). If the bot is already "
-                       "running, use that one: two at once would mix up your saved hands. "
-                       "Otherwise try --port 8001\n")
+                    "running, use that one: two at once would mix up your saved hands. "
+                    "Otherwise try --port 8001\n")
     address = f"http://127.0.0.1:{server.server_port}"
     print(f"Play at {address} (press Ctrl+C here to stop)", flush=True)
     if not args.no_browser:

@@ -104,8 +104,8 @@ def value_flop(tree, board: Board, me: int, best_from: int, tables, reach) -> np
     """
     arrays = {"rows": tree.rows, "starts": tree.starts, **board.arrays}
     job = Job(me=me, best_from=best_from, raise_from=RAISE_STRENGTH,
-               row_count=len(tree.rows), start_count=len(tree.starts), **board.counts,
-               **point_to(arrays))
+              row_count=len(tree.rows), start_count=len(tree.starts), **board.counts,
+              **point_to(arrays))
     for player in range(2):
         for street, table in tables[player].items():
             job.shares[player][street] = table.ctypes.data

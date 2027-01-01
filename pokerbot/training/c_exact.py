@@ -11,9 +11,8 @@ from pokerbot.shared.native import array, check, find_part, open_library, pointe
 
 ACTS, FOLDED, SHOWDOWN = range(3)
 TOO_SMALL, NO_GROUP = -1, 0  # how `exact_flop` can end without a result
-ROW = np.dtype([(name, "<i8") for name in (
-    "kind", "street", "player", "child", "count", "slot", "amount", "raise")]
-    + [("call_from", "<f8")])
+_WHOLE = ("kind", "street", "player", "child", "count", "slot", "amount", "raise")
+ROW = np.dtype([*((name, "<i8") for name in _WHOLE), ("call_from", "<f8")])
 
 
 class Job(ctypes.Structure):

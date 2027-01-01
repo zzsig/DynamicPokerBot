@@ -182,6 +182,13 @@ def test_a_failed_download_says_what_to_do(monkeypatch, tmp_path, capsys, error,
     assert re.search(advice, message) and "Traceback" not in message
 
 
+def test_the_data_folder_is_next_to_the_package_unless_told_otherwise(monkeypatch, tmp_path):
+    monkeypatch.delenv("POKERBOT_DATA", raising=False)
+    assert baseline.data_dir() == Path(pokerbot.__file__).resolve().parent.parent / "data"
+    monkeypatch.setenv("POKERBOT_DATA", str(tmp_path))
+    assert baseline.data_dir() == tmp_path
+
+
 def test_progress_is_printed_at_every_step(capsys):
     progress = baseline._Progress()
     for _ in range(12):

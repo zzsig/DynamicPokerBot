@@ -310,9 +310,10 @@ def test_each_action_counts_for_the_pot_with_the_bet_to_call():
         fresh = OpponentModel(make_prior())
         decisions = _scores(fresh.models[name], record)[1]
         assert [state.pot(1) for state, *_ in decisions] == [600, 600, 600, 600, 1800]
-        gains = [math.log(chance / (weights @ fresh.strong_play.chances(
-            state, 1, weights)[:, action]))
-            for state, weights, action, chance in decisions]
+        gains = []
+        for state, weights, action, chance in decisions:
+            strong = fresh.strong_play.chances(state, 1, weights)[:, action]
+            gains.append(math.log(chance / (weights @ strong)))
         found = dict.fromkeys(range(len(POTS) + 1), 0.0)
         found[POTS.index(700)] = sum(gain * keep ** (4 - n) for n, gain in enumerate(gains[:4]))
         found[POTS.index(2000)] = gains[4]

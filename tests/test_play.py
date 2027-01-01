@@ -85,6 +85,14 @@ def test_bad_requests(ask, game, body):
     assert not game.hand.history
 
 
+def test_a_request_of_a_wrong_length_is_refused(ask, game):
+    fold = json.dumps({"hand": 1, "step": 0, "kind": "fold", "raise_to": 0})
+    assert ask("POST", "/api/act", fold + " " * MAX_REQUEST)[0] == 400
+    assert ask("POST", "/api/act", fold, **{"Content-Length": "-1"})[0] == 400
+    assert not game.hand.history
+    assert ask("POST", "/api/act", fold.ljust(MAX_REQUEST))[0] == 200
+
+
 def test_other_websites_cannot_play(ask, game):
     fold = {"hand": 1, "step": 0, "kind": "fold", "raise_to": 0}
     assert ask("POST", "/api/act", fold, **{"Content-Type": "text/plain"})[0] == 415

@@ -32,7 +32,7 @@ EARLY = np.dtype([("player", "<i4"), ("count", "<i4"), ("first", "<i4"), ("child
 
 class Street(ctypes.Structure):
     _fields_ = [(name, pointer) for name in ("spots", "acts", "batches", "links", "act_links",
-                                              "regrets", "played")]
+                                             "regrets", "played")]
     _fields_ += [(name, whole) for name in ("width", "groups", "spot_count", "batch_count")]
 
 

@@ -179,8 +179,8 @@ class Training:
         def work(number: int) -> None:
             space = self._space[number].ctypes.data
             c_functions().all_hands_run(ctypes.byref(self.job), boards, weights, count,
-                                   ctypes.byref(done), self.luck[number].ctypes.data,
-                                   space + -space % 64, np.zeros(2))
+                                        ctypes.byref(done), self.luck[number].ctypes.data,
+                                        space + -space % 64, np.zeros(2))
 
         with ThreadPoolExecutor(self.workers) as pool:
             try:

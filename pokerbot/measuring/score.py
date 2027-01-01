@@ -8,10 +8,10 @@ To compare two versions of the bot, save each with `--save`, using the same seed
 `python -m pokerbot.score --report NEW.json --over OLD.json`.
 
 `--set casual` plays the usual casual player, who makes no mistake much more than others do. Few
-  people are like the practice kinds, so this says more about whom the bot will mostly meet.
+people are like the practice kinds, so this says more about whom the bot will mostly meet.
 
 `--set extreme` plays eight real people whose habits are unusual in many ways, and not in one as
-  those of the practice kinds are. They are for practice too: see `weak_extreme`.
+those of the practice kinds are. They are for practice too: see `weak_extreme`.
 
 `--set final` plays the kinds in `weak_final` instead. They are for one last test of a finished
 change: the bot must never be tuned on them, so they are only called final-49, final-50 and so on.
@@ -97,8 +97,8 @@ def report(results: dict) -> str:
         # All players of a session share its cards, so a session stays the unit.
         results = results | {f"average of {len(names)}": average(results, names)}
     count = len(windows(results[names[0]][bots[0]]))
-    lines = [f"{'bb/100 in the first':24}" + "".join(f"{hands:>8} hands  " for hands in
-                                                    WINDOWS[:count])]
+    lines = [f"{'bb/100 in the first':24}"
+             + "".join(f"{hands:>8} hands  " for hands in WINDOWS[:count])]
     gain = f"{bots[-1]} over {bots[0]}"
     for name, played in results.items():
         rows = dict(played)

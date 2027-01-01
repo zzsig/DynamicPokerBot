@@ -167,6 +167,18 @@ def test_habits_are_counted_from_your_actions_only(game):
     assert (row["usual_fold"], row["usual_raise"]) == pytest.approx((0.4, 0.2))
 
 
+def test_habits_are_averages_over_all_decisions_of_a_kind(game):
+    for _ in range(3):
+        act(game, "fold")  # as the button, who is asked first
+        game.next_hand(game.number)
+        play_on(game, Random(1), (0, 1, 0))
+        game.next_hand(game.number)
+    row = page_state(game)["habits"][0]
+    assert (row["street"], row["facing"], row["count"]) == ("preflop", True, 3)
+    assert (row["fold"], row["raise"]) == (1, 0)
+    assert (row["usual_fold"], row["usual_raise"]) == pytest.approx((0.4, 0.2))
+
+
 def test_the_rate_needs_some_hands():
     assert screen.rate([100] * 29) is None
     result = screen.rate([100, -50] * 50)
