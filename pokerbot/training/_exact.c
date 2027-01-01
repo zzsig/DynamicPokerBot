@@ -262,12 +262,108 @@ static void play(const Job *job, const Row *row, int64_t action, const Cards *c,
                 out[h] = rule(job, row, c->strength[h]) == action ? in[h] : 0;
 }
 
-static int walk(Work *w, const Cards *c, int64_t street, int64_t t, int64_t start, int64_t count);
-
 static int nobody(const float *reach, int count) {
     for (int h = 0; h < count; h++)
         if (reach[h] > 0) return 0;
     return 1;
+}
+
+/* Whether the betting goes on here on this street. Otherwise the hand ends here or the next street
+   begins. */
+static int goes_on(const Row *row, int64_t street) {
+    return row->kind == ACTS && row->street == street;
+}
+
+/* Down the betting of one street: add the spots that follow those from `start` to `end`, and work
+   out every `reach`. Returns the new end, or TOO_SMALL. */
+static int64_t go_down(Work *w, const Cards *c, int64_t street, int64_t start, int64_t end) {
+    const Job *job = w->job;
+    for (int64_t i = start; i < end; i++) {
+        Spot *spot = &w->spots[i];
+        const Row *row = &job->rows[spot->row];
+        if (!goes_on(row, street)) continue;
+        if (!fits(w, end, row->count)) return TOO_SMALL;
+        spot->child = end;
+        for (int64_t a = 0; a < row->count; a++) {
+            float *reach = spot->reach;
+            if (row->player != job->me && row->count > 1) {
+                reach = take(w);
+                play(job, row, a, c, spot->reach, reach);
+            }
+            w->spots[end++] = (Spot){.row = row->child + a, .reach = reach, .values = take(w)};
+        }
+    }
+    return end;
+}
+
+/* Value the finished hands among the spots, LANES of one kind at a time. */
+static void finish_hands(Work *w, const Cards *c, int64_t start, int64_t end) {
+    const Job *job = w->job;
+    for (int64_t kind = FOLDED; kind <= SHOWDOWN; kind++) {
+        Spot *together[LANES];
+        float amounts[LANES];
+        int waiting = 0;
+        for (int64_t i = start; i < end; i++) {
+            const Row *row = &job->rows[w->spots[i].row];
+            if (row->kind == kind) {
+                const int i_folded = kind == FOLDED && row->player == job->me;
+                amounts[waiting] = i_folded ? -row->amount : row->amount;
+                together[waiting++] = &w->spots[i];
+            }
+            if (waiting == LANES || (waiting && i + 1 == end)) {
+                finish(c, kind, together, amounts, waiting);
+                waiting = 0;
+            }
+        }
+    }
+}
+
+/* Back up the betting of one street: what each hand wins at a spot, from what follows it. */
+static void go_up(Work *w, const Cards *c, int64_t street, int64_t start, int64_t end) {
+    const Job *job = w->job;
+    const int perfect = street >= job->best_from;
+    for (int64_t i = end; i-- > start;) {
+        const Spot *spot = &w->spots[i];
+        const Row *row = &job->rows[spot->row];
+        if (!goes_on(row, street)) continue;
+        float *restrict values = spot->values;
+        const int i_choose = row->player == job->me && row->count > 1;
+        for (int64_t a = 0; a < row->count; a++) {
+            const float *restrict one = w->spots[spot->child + a].values;
+            float mine[HANDS];
+            if (i_choose && !perfect) {
+                play(job, row, a, c, one, mine);
+                one = mine;
+            }
+            if (!a) {
+                memcpy(values, one, c->count * sizeof(float));
+            } else if (i_choose && perfect) {
+                for (int h = 0; h < c->count; h++)
+                    values[h] = values[h] > one[h] ? values[h] : one[h];
+            } else {
+                for (int h = 0; h < c->count; h++) values[h] += one[h];
+            }
+        }
+    }
+}
+
+static int deal(Work *w, const Cards *before, int64_t street, int64_t t, int64_t start,
+                int64_t end);
+
+/* Value `count` spots that begin a street on one board, together. On the river, `t` is the number
+   of the turn card. */
+static int walk(Work *w, const Cards *c, int64_t street, int64_t t, int64_t start, int64_t count) {
+    const int64_t used = w->used;
+    const int64_t end = go_down(w, c, street, start, start + count);
+    if (end < 0) return TOO_SMALL;
+    finish_hands(w, c, start, end);
+    if (street < RIVER) {
+        const int result = deal(w, c, street + 1, t, start, end);
+        if (result != DONE) return result;
+    }
+    go_up(w, c, street, start, end);
+    w->used = used;
+    return DONE;
 }
 
 /* Deal turn card `t`, and get the river cards that can follow it ready. */
@@ -284,123 +380,72 @@ static int set_turn(Work *w, int64_t t) {
     return DONE;
 }
 
+/* Play the `count` spots that start at `first` after one card, and add what each hand wins to the
+   spots they come from. `c` is the board with that card. */
+static int play_card(Work *w, const Cards *c, int64_t street, int64_t t, float weight,
+                     int64_t first, int64_t count) {
+    Spot *const next = w->spots + first;
+    for (int64_t j = 0; j < count; j++)
+        for (int h = 0; h < c->count; h++)
+            next[j].reach[h] = w->spots[next[j].from].reach[c->before[h]];
+    const int result = walk(w, c, street, t, first, count);
+    if (result != DONE) return result;
+    for (int64_t j = 0; j < count; j++)
+        for (int h = 0; h < c->count; h++)
+            w->spots[next[j].from].values[c->before[h]] += weight * next[j].values[h];
+    return DONE;
+}
+
+/* Play the spots after every turn card, or after every river card that can follow turn card `t`. */
+static int play_cards(Work *w, int64_t street, int64_t t, int64_t first, int64_t count) {
+    const Job *job = w->job;
+    int result = DONE;
+    if (street == TURN) {
+        for (int64_t k = 0; k < job->turn_count && result == DONE; k++) {
+            result = set_turn(w, k);
+            if (result == DONE)
+                result = play_card(w, &w->turn, TURN, k, job->turn_weights[k], first, count);
+        }
+    } else {
+        const int64_t from = job->river_starts[t], to = job->river_starts[t + 1];
+        for (int64_t k = from; k < to && result == DONE; k++)
+            result = play_card(w, &w->rivers[k - from], RIVER, t, job->river_weights[k], first,
+                               count);
+    }
+    return result;
+}
+
 /* Value the spots that begin the turn, or the river after turn card `t`, over all cards that can
    come. Those spots are among the ones from `start` to `end`, which are on board `before`. */
 static int deal(Work *w, const Cards *before, int64_t street, int64_t t, int64_t start,
                 int64_t end) {
     const Job *job = w->job;
     const int turn = street == TURN;
-    const int64_t first = turn ? 0 : job->river_starts[t];
-    const int64_t last = turn ? job->turn_count : job->river_starts[t + 1];
     const int64_t most = turn ? end - start : RIVER_BATCH;
+    const int64_t suits_from = turn ? 0 : job->turn_suit_starts[t];
+    const int64_t suit_count = turn ? job->flop_suit_count
+                                    : job->turn_suit_starts[t + 1] - suits_from;
+    const int64_t *suits = turn ? job->flop_suits : job->turn_suits + 4 * suits_from;
+    Spot *const next = w->spots + end;
     for (int64_t i = start; i < end;) {
         const int64_t used = w->used;
-        Spot *const next = w->spots + end;
         int64_t count = 0;
         for (; i < end && count < most; i++) {
             const Spot *spot = &w->spots[i];
-            const Row *row = &job->rows[spot->row];
-            if (row->kind != ACTS || row->street != street) continue;
+            if (!goes_on(&job->rows[spot->row], street)) continue;
             memset(spot->values, 0, before->count * sizeof(float));
             if (nobody(spot->reach, before->count)) continue;
             if (!fits(w, end + count, 1)) return TOO_SMALL;
             next[count++] =
                 (Spot){.row = spot->row, .from = i, .reach = take(w), .values = take(w)};
         }
-        for (int64_t k = first; count && k < last; k++) {
-            if (turn && set_turn(w, k) != DONE) return NO_GROUP;
-            const Cards *c = turn ? &w->turn : &w->rivers[k - first];
-            const float weight = turn ? job->turn_weights[k] : job->river_weights[k];
-            for (int64_t j = 0; j < count; j++)
-                for (int h = 0; h < c->count; h++)
-                    next[j].reach[h] = w->spots[next[j].from].reach[c->before[h]];
-            const int result = walk(w, c, street, turn ? k : t, end, count);
-            if (result != DONE) return result;
-            for (int64_t j = 0; j < count; j++)
-                for (int h = 0; h < c->count; h++)
-                    w->spots[next[j].from].values[c->before[h]] += weight * next[j].values[h];
-        }
-        for (int64_t j = 0; j < count; j++) {
-            float *values = w->spots[next[j].from].values;
-            if (turn) {
-                average_suits(job->flop_suits, job->flop_suit_count, before, values);
-            } else {
-                const int64_t s = job->turn_suit_starts[t];
-                average_suits(job->turn_suits + 4 * s, job->turn_suit_starts[t + 1] - s, before,
-                              values);
-            }
-        }
+        if (!count) continue;
+        const int result = play_cards(w, street, t, end, count);
+        if (result != DONE) return result;
+        for (int64_t j = 0; j < count; j++)
+            average_suits(suits, suit_count, before, w->spots[next[j].from].values);
         w->used = used;
     }
-    return DONE;
-}
-
-/* Value `count` spots that begin a street on one board, together: first down the betting to work
-   out every `reach`, then the finished hands and later streets, then back up. */
-static int walk(Work *w, const Cards *c, int64_t street, int64_t t, int64_t start, int64_t count) {
-    const Job *job = w->job;
-    const int64_t used = w->used;
-    int64_t end = start + count;
-    for (int64_t i = start; i < end; i++) {
-        Spot *spot = &w->spots[i];
-        const Row *row = &job->rows[spot->row];
-        if (row->kind != ACTS || row->street != street) continue;
-        if (!fits(w, end, row->count)) return TOO_SMALL;
-        spot->child = end;
-        for (int64_t a = 0; a < row->count; a++) {
-            float *reach = spot->reach;
-            if (row->player != job->me && row->count > 1) {
-                reach = take(w);
-                play(job, row, a, c, spot->reach, reach);
-            }
-            w->spots[end++] = (Spot){.row = row->child + a, .reach = reach, .values = take(w)};
-        }
-    }
-    for (int64_t kind = FOLDED; kind <= SHOWDOWN; kind++) {
-        Spot *together[LANES];
-        float amounts[LANES];
-        int waiting = 0;
-        for (int64_t i = start; i < end; i++) {
-            const Row *row = &job->rows[w->spots[i].row];
-            if (row->kind == kind) {
-                amounts[waiting] = kind == FOLDED && row->player == job->me ? -row->amount
-                                                                            : row->amount;
-                together[waiting++] = &w->spots[i];
-            }
-            if (waiting == LANES || (waiting && i + 1 == end)) {
-                finish(c, kind, together, amounts, waiting);
-                waiting = 0;
-            }
-        }
-    }
-    if (street < RIVER) {
-        const int result = deal(w, c, street + 1, t, start, end);
-        if (result != DONE) return result;
-    }
-    for (int64_t i = end; i-- > start;) {
-        const Spot *spot = &w->spots[i];
-        const Row *row = &job->rows[spot->row];
-        if (row->kind != ACTS || row->street != street) continue;
-        float *restrict values = spot->values;
-        const int choose = row->player == job->me && row->count > 1;
-        for (int64_t a = 0; a < row->count; a++) {
-            const float *restrict one = w->spots[spot->child + a].values;
-            float mine[HANDS];
-            if (choose && street < job->best_from) {
-                play(job, row, a, c, one, mine);
-                one = mine;
-            }
-            if (!a) {
-                memcpy(values, one, c->count * sizeof(float));
-            } else if (choose && street >= job->best_from) {
-                for (int h = 0; h < c->count; h++)
-                    values[h] = values[h] > one[h] ? values[h] : one[h];
-            } else {
-                for (int h = 0; h < c->count; h++) values[h] += one[h];
-            }
-        }
-    }
-    w->used = used;
     return DONE;
 }
 

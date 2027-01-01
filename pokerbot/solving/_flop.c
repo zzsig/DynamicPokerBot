@@ -137,6 +137,52 @@ static void play_river(const Problem *p, const Space *s, int me, int mode, int64
     go_up(&river, WIDE);
 }
 
+/* Turn betting number `t` of the work on one turn card. The numbers of all turn bettings lie one
+   after the other, and in `reach` each has one row more than it has situations. */
+static Street turn_betting(const Problem *p, const Space *s, int me, int mode, int64_t card,
+                           int64_t t) {
+    const int64_t n = p->hands, first = p->turn_starts[t], offset = card * p->turn_slots * n;
+    return (Street){p->turn + first, p->turn_starts[t + 1] - first, me, mode,
+                    s->reach + (first + t) * n, s->values + first * n, p->turn_regrets + offset,
+                    p->turn_sums ? p->turn_sums + offset : NULL, s->shares, s->where + first,
+                    NULL, NULL, p->turn_habits ? p->turn_habit_shares + first : NULL,
+                    p->turn_habits ? p->turn_habits + offset : NULL};
+}
+
+/* Point `s->rows` at the row of each ending of the turn, in `reach` or in `values`: first the lanes
+   of the river blocks, then the folds as they come. `folds` is the place for the next fold. */
+static int64_t find_endings(const Space *s, const Street *turn, int64_t n, int values,
+                            int64_t folds) {
+    for (int64_t i = 0; i < turn->count; i++) {
+        const Row *row = turn->rows + i;
+        if (row->kind == ACTS) continue;
+        s->rows[row->kind == FOLDED ? folds++ : row->child] =
+            values ? turn->values + i * n : turn->reach + turn->where[i] * n;
+    }
+    return folds;
+}
+
+/* Play out all river bettings after one turn and river card, and add what each hand wins to
+   `s->total`. */
+static void play_rivers(const Problem *p, const Space *s, int me, int mode, int64_t card,
+                        int64_t river) {
+    const int64_t n = p->hands, runout = card * LEFT + river;
+    const uint8_t *restrict group = p->groups + runout * n;
+    const int64_t offset = (card * p->kind_count + p->kinds[runout]) * p->river_slots * WIDE;
+    for (int64_t b = 0; b < p->blocks; b++) {
+        Lanes *restrict in = (Lanes *)s->river_reach, *restrict out = (Lanes *)s->river_values;
+        const Lanes *restrict chance = s->chance + b * n;
+        Lanes *restrict total = s->total + b * n;
+        memset(in, 0, GROUPS * sizeof(Lanes));
+        for (int64_t h = 0; h < n; h++) in[group[h]] += chance[h];
+        memset(in + GROUPS - 1, 0, sizeof(Lanes)); /* the hands that are impossible now */
+        play_river(p, s, me, mode, b, p->river_regrets + offset,
+                   p->river_sums ? p->river_sums + offset : NULL);
+        memset(out + GROUPS - 1, 0, sizeof(Lanes));
+        for (int64_t h = 0; h < n; h++) total[h] += out[group[h]];
+    }
+}
+
 /* Everything after the flop for one turn card and some river cards. `before` has the other
    player's chances at the start of each turn betting, and `after` gets the values there. */
 static void visit_turn(const Problem *p, const Space *s, int me, int mode, int64_t card,
@@ -144,67 +190,39 @@ static void visit_turn(const Problem *p, const Space *s, int me, int mode, int64
                        float *after) {
     const int64_t n = p->hands;
     const float *restrict alive = p->alive + card * n;
-    float *regrets = p->turn_regrets + card * p->turn_slots * n;
-    float *sums = p->turn_sums ? p->turn_sums + card * p->turn_slots * n : NULL;
-    const float *habits = p->turn_habits ? p->turn_habits + card * p->turn_slots * n : NULL;
-#define TURN(t)                                                                                    \
-    {p->turn + p->turn_starts[t], p->turn_starts[(t) + 1] - p->turn_starts[t], me, mode,           \
-     s->reach + (p->turn_starts[t] + (t)) * n, s->values + p->turn_starts[t] * n, regrets, sums,   \
-     s->shares, s->where + p->turn_starts[t], NULL, NULL,                                          \
-     habits ? p->turn_habit_shares + p->turn_starts[t] : NULL, habits}
-    /* Places for the endings: first the blocks of rivers, then the folds as they come. */
+    /* Down the turn, and the chances at its endings into lanes. */
     int64_t folds = p->blocks * LANES;
     memset(s->rows, 0, s->blocks * LANES * sizeof(float *));
     for (int64_t t = 0; t < p->turns; t++) {
-        const Street turn = TURN(t);
+        const Street turn = turn_betting(p, s, me, mode, card, t);
         for (int64_t h = 0; h < n; h++) turn.reach[h] = before[t * n + h] * alive[h];
         go_down(&turn, n);
-        for (int64_t i = 0; i < turn.count; i++)
-            if (turn.rows[i].kind != ACTS)
-                s->rows[turn.rows[i].kind == FOLDED ? folds++ : turn.rows[i].child] =
-                    turn.reach + turn.where[i] * n;
+        folds = find_endings(s, &turn, n, 0, folds);
     }
     memset(s->chance, 0, s->blocks * n * sizeof(Lanes));
     for (int64_t b = 0; b < s->blocks; b++)
         copy_lanes(s->rows + b * LANES, s->chance + b * n, n, 1);
+    /* The values there: of folds right away, and of the rest from the rivers. */
     for (int64_t b = 0; b < s->blocks; b++)
         fitting(p, s->chance + b * n, b < p->blocks, s->values_in_lanes + b * n);
     memset(s->total, 0, p->blocks * n * sizeof(Lanes));
-    for (int64_t k = 0; k < river_count; k++) {
-        const int64_t runout = card * LEFT + rivers[k];
-        const uint8_t *restrict group = p->groups + runout * n;
-        const int64_t offset = (card * p->kind_count + p->kinds[runout]) * p->river_slots * WIDE;
-        for (int64_t b = 0; b < p->blocks; b++) {
-            Lanes *restrict in = (Lanes *)s->river_reach, *restrict out = (Lanes *)s->river_values;
-            const Lanes *restrict chance = s->chance + b * n;
-            Lanes *restrict total = s->total + b * n;
-            memset(in, 0, GROUPS * sizeof(Lanes));
-            for (int64_t h = 0; h < n; h++) in[group[h]] += chance[h];
-            memset(in + GROUPS - 1, 0, sizeof(Lanes));
-            play_river(p, s, me, mode, b, p->river_regrets + offset,
-                       p->river_sums ? p->river_sums + offset : NULL);
-            memset(out + GROUPS - 1, 0, sizeof(Lanes));
-            for (int64_t h = 0; h < n; h++) total[h] += out[group[h]];
-        }
-    }
+    for (int64_t k = 0; k < river_count; k++) play_rivers(p, s, me, mode, card, rivers[k]);
     const float scale = (float)(LEFT - 1) / river_count / 44;
     for (int64_t b = 0; b < p->blocks; b++) {
         Lanes *restrict value = s->values_in_lanes + b * n;
         const Lanes *restrict total = s->total + b * n;
         for (int64_t h = 0; h < n; h++) value[h] *= scale * total[h];
     }
+    /* Out of the lanes again, and up the turn. */
     folds = p->blocks * LANES;
     for (int64_t t = 0; t < p->turns; t++) {
-        const Street turn = TURN(t);
-        for (int64_t i = 0; i < turn.count; i++)
-            if (turn.rows[i].kind != ACTS)
-                s->rows[turn.rows[i].kind == FOLDED ? folds++ : turn.rows[i].child] =
-                    turn.values + i * n;
+        const Street turn = turn_betting(p, s, me, mode, card, t);
+        folds = find_endings(s, &turn, n, 1, folds);
     }
     for (int64_t b = 0; b < s->blocks; b++)
         copy_lanes(s->rows + b * LANES, s->values_in_lanes + b * n, n, 0);
     for (int64_t t = 0; t < p->turns; t++) {
-        const Street turn = TURN(t);
+        const Street turn = turn_betting(p, s, me, mode, card, t);
         for (int64_t i = 0; i < turn.count; i++) {
             if (turn.rows[i].kind != FOLDED) continue;
             const float amount = fold_amount(turn.rows + i, me);
@@ -214,31 +232,36 @@ static void visit_turn(const Problem *p, const Space *s, int me, int mode, int64
         go_up(&turn, n);
         for (int64_t h = 0; h < n; h++) after[t * n + h] = turn.values[h] * alive[h];
     }
-#undef TURN
 }
 
 /* Threads. Each round of learning has a piece of work for each of its turn cards. Whoever is free
    takes the next piece. Every piece writes to its own place, so the result does not depend on who
    does what. */
-typedef struct {
+typedef struct Crew Crew;
+typedef struct { Crew *crew; Space *space; } Member;
+struct Crew {
     const Problem *p;
     Space *spaces;
-    int64_t *turn_visits, *kind_visits;
+    int64_t *turn_visits, *kind_visits; /* how often each was learned from */
+    /* The flop: a row for each situation. */
+    float *reach, *values;
+    int64_t *where;
     /* The work to do now. */
     int me, mode;
-    const int64_t *turn_cards, *rivers;
+    int64_t *turn_cards, *rivers;
     int64_t turn_count, river_count;
-    const float *before; /* chances at the start of each turn betting */
-    float *after;        /* values there, for each turn card */
+    float *before; /* chances at the start of each turn betting */
+    float *after;  /* values there, for each turn card */
     /* Who works. */
     pthread_t *threads;
+    Member *members;
+    int64_t started;
     pthread_mutex_t lock;
     pthread_cond_t start, finish;
     int64_t next, open, round;
-} Crew;
+};
 
-typedef struct { Crew *crew; Space *space; } Member;
-
+/* Lower what is known about a turn card and these rivers, before learning from them again. */
 static void age_turn(const Crew *c, int64_t card, const int64_t *rivers) {
     const Problem *p = c->p;
     const int64_t size = p->turn_slots * p->hands, river_size = p->river_slots * WIDE;
@@ -272,6 +295,7 @@ static void work(Crew *c, const Space *space) {
     }
 }
 
+/* What a thread does: a share of each round, until `round` is negative. */
 static void *help(void *argument) {
     const Member member = *(Member *)argument;
     Crew *c = member.crew;
@@ -290,6 +314,7 @@ static void *help(void *argument) {
     return NULL;
 }
 
+/* Get all pieces of one round done. */
 static void work_together(Crew *c) {
     pthread_mutex_lock(&c->lock);
     c->next = 0;
@@ -301,29 +326,26 @@ static void work_together(Crew *c) {
     pthread_mutex_unlock(&c->lock);
 }
 
-/* One round for player `me`. `reach`, `values` and `where` have a row for each flop situation, and
-   the first row of `values` ends up with the value of each hand. */
-static void one_side(Crew *c, int me, int mode, float *reach, float *values, float *before,
-                     int64_t *where) {
+/* One round for player `me`. The first row of `c->values` ends up with the value of each hand. */
+static void one_side(Crew *c, int me, int mode) {
     const Problem *p = c->p;
     const Space *s = c->spaces;
     const int64_t n = p->hands;
-    const Street flop = {p->flop, p->flop_rows, me, mode, reach, values, p->regrets, p->sums,
-                         s->shares, where, p->locks, p->locked, p->habit_shares,
-                         p->habits};
-    memcpy(reach, p->ranges + (1 - me) * n, n * sizeof(float));
+    const Street flop = {p->flop, p->flop_rows, me, mode, c->reach, c->values, p->regrets, p->sums,
+                         s->shares, c->where, p->locks, p->locked, p->habit_shares, p->habits};
+    memcpy(flop.reach, p->ranges + (1 - me) * n, n * sizeof(float));
     go_down(&flop, n);
     for (int64_t i = 0; i < flop.count; i++)
         if (flop.rows[i].kind == CARD_COMES)
-            memcpy(before + flop.rows[i].child * n, reach + where[i] * n, n * sizeof(float));
+            memcpy(c->before + flop.rows[i].child * n, flop.reach + flop.where[i] * n,
+                   n * sizeof(float));
     c->me = me;
     c->mode = mode;
-    c->before = before;
     work_together(c);
     const float scale = (float)LEFT / c->turn_count / 45; /* a pair of hands allows 45 turn cards */
     for (int64_t i = 0; i < flop.count; i++) {
         const Row *row = flop.rows + i;
-        float *restrict out = values + i * n;
+        float *restrict out = flop.values + i * n;
         if (row->kind == CARD_COMES) {
             memset(out, 0, n * sizeof(float));
             for (int64_t k = 0; k < c->turn_count; k++) {
@@ -331,7 +353,7 @@ static void one_side(Crew *c, int me, int mode, float *reach, float *values, flo
                 for (int64_t h = 0; h < n; h++) out[h] += scale * from[h];
             }
         } else if (row->kind == FOLDED) {
-            float *lane[LANES] = {reach + where[i] * n};
+            float *lane[LANES] = {flop.reach + flop.where[i] * n};
             memset(s->chance, 0, n * sizeof(Lanes));
             copy_lanes(lane, s->chance, n, 1);
             fitting(p, s->chance, 0, s->total);
@@ -342,9 +364,112 @@ static void one_side(Crew *c, int me, int mode, float *reach, float *values, flo
     go_up(&flop, n);
 }
 
-static void *grab(int64_t size) {
+/* Memory that begins where the widest registers read it fastest. */
+static void *room(int64_t size) {
     void *memory = NULL;
     return posix_memalign(&memory, 64, size + 64) ? NULL : memory;
+}
+
+/* Get the memory for one thread. Returns 0 if there is not enough. */
+static int make_space(const Problem *p, Space *s) {
+    const int64_t rows = p->turn_starts[p->turns], row = p->hands * sizeof(float);
+    const int64_t lanes_row = p->hands * sizeof(Lanes), river_row = WIDE * sizeof(float);
+    int64_t folds = 0;
+    for (int64_t i = 0; i < rows; i++) folds += p->turn[i].kind == FOLDED;
+    const int64_t blocks = p->blocks + (folds + LANES - 1) / LANES;
+    *s = (Space){
+        .where = room(rows * sizeof(int64_t)),
+        .reach = room((rows + p->turns) * row),
+        .values = room(rows * row),
+        .river_where = room(p->most_rows * sizeof(int64_t)),
+        .river_reach = room(p->most_rows * river_row),
+        .river_values = room(p->most_rows * river_row),
+        .shares = room((p->most_moves + 1) * (row > river_row ? row : river_row)),
+        .blocks = blocks,
+        .rows = room(blocks * LANES * sizeof(float *)),
+        .chance = room(blocks * lanes_row),
+        .values_in_lanes = room(blocks * lanes_row),
+        .total = room(p->blocks * lanes_row)};
+    return s->where && s->reach && s->values && s->river_where && s->river_reach &&
+           s->river_values && s->shares && s->rows && s->chance && s->values_in_lanes && s->total;
+}
+
+static void free_space(Space *s) {
+    free(s->where); free(s->reach); free(s->values); free(s->river_where); free(s->river_reach);
+    free(s->river_values); free(s->shares); free(s->rows); free(s->chance);
+    free(s->values_in_lanes); free(s->total);
+}
+
+/* Get the memory for all work. Returns 0 if there is not enough. `free_crew` has to follow. */
+static int make_crew(Crew *c) {
+    const Problem *p = c->p;
+    const int64_t row = p->hands * sizeof(float);
+    c->reach = room((p->flop_rows + 1) * row);
+    c->values = room(p->flop_rows * row);
+    c->before = room(p->turns * row);
+    c->where = room(p->flop_rows * sizeof(int64_t));
+    c->turn_cards = room(c->turn_count * sizeof(int64_t));
+    c->rivers = room(c->turn_count * c->river_count * sizeof(int64_t));
+    c->after = room(c->turn_count * p->turns * row);
+    c->turn_visits = calloc(LEFT, sizeof(int64_t));
+    c->kind_visits = calloc(LEFT * p->kind_count, sizeof(int64_t));
+    c->spaces = calloc(p->threads, sizeof(Space));
+    c->threads = calloc(p->threads, sizeof(pthread_t));
+    c->members = calloc(p->threads, sizeof(Member));
+    int ready = c->reach && c->values && c->before && c->where && c->turn_cards && c->rivers &&
+                c->after && c->turn_visits && c->kind_visits && c->spaces && c->threads &&
+                c->members;
+    for (int64_t k = 0; ready && k < p->threads; k++) ready = make_space(p, c->spaces + k);
+    return ready;
+}
+
+static void free_crew(Crew *c) {
+    for (int64_t k = 0; c->spaces && k < c->p->threads; k++) free_space(c->spaces + k);
+    free(c->reach); free(c->values); free(c->before); free(c->where); free(c->turn_cards);
+    free(c->rivers); free(c->after); free(c->turn_visits); free(c->kind_visits); free(c->spaces);
+    free(c->threads); free(c->members);
+}
+
+static void start_threads(Crew *c) {
+    pthread_mutex_init(&c->lock, NULL);
+    pthread_cond_init(&c->start, NULL);
+    pthread_cond_init(&c->finish, NULL);
+    /* The thread that calls this is the first one. If others can't start, the rest do the work. */
+    for (c->started = 1; c->started < c->p->threads; c->started++) {
+        Member *member = c->members + c->started;
+        *member = (Member){c, c->spaces + c->started};
+        if (pthread_create(c->threads + c->started, NULL, help, member)) break;
+    }
+}
+
+static void stop_threads(Crew *c) {
+    pthread_mutex_lock(&c->lock);
+    c->round = -1;
+    pthread_cond_broadcast(&c->start);
+    pthread_mutex_unlock(&c->lock);
+    for (int64_t k = 1; k < c->started; k++) pthread_join(c->threads[k], NULL);
+    pthread_mutex_destroy(&c->lock);
+    pthread_cond_destroy(&c->start);
+    pthread_cond_destroy(&c->finish);
+}
+
+/* The orders in which the cards come, and how far we are in them. */
+typedef struct {
+    const int64_t *turns, *rivers; /* each turn card has an order of rivers */
+    int64_t turn, river[LEFT];
+} Deck;
+
+/* Deal the turn and river cards for the next round. */
+static void deal(Crew *c, Deck *deck) {
+    for (int64_t k = 0; k < c->turn_count; k++) {
+        const int64_t card = c->turn_cards[k] = deck->turns[deck->turn];
+        deck->turn = (deck->turn + 1) % LEFT;
+        for (int64_t r = 0; r < c->river_count; r++) {
+            c->rivers[k * c->river_count + r] =
+                deck->rivers[card * (LEFT - 1) + deck->river[card]];
+            deck->river[card] = (deck->river[card] + 1) % (LEFT - 1);
+        }
+    }
 }
 
 /* Learn for `rounds` rounds, or work out values if `out` is given. Each round uses `turn_count` turn
@@ -352,91 +477,26 @@ static void *grab(int64_t size) {
    there was not enough memory. */
 static int run(const Problem *p, int64_t rounds, int64_t turn_count, int64_t river_count,
                const int64_t *turn_order, const int64_t *river_order, int me, int best, float *out) {
-    const int64_t n = p->hands, rows = p->turn_starts[p->turns], row = n * sizeof(float);
-    int64_t folds = 0;
-    for (int64_t i = 0; i < rows; i++) folds += p->turn[i].kind == FOLDED;
-    const int64_t lanes_row = n * sizeof(Lanes), river_row = WIDE * sizeof(float);
-    const int64_t blocks = p->blocks + (folds + LANES - 1) / LANES;
     Crew c = {.p = p, .turn_count = turn_count, .river_count = river_count};
-    float *reach = grab((p->flop_rows + 1) * row), *values = grab(p->flop_rows * row);
-    float *before = grab(p->turns * row);
-    int64_t *where = grab(p->flop_rows * sizeof(int64_t));
-    int64_t *cards = grab(turn_count * sizeof(int64_t));
-    int64_t *rivers = grab(turn_count * river_count * sizeof(int64_t));
-    int64_t started = 1, position = 0, river_position[LEFT] = {0};
-    c.after = grab(turn_count * p->turns * row);
-    c.turn_visits = calloc(LEFT, sizeof(int64_t));
-    c.kind_visits = calloc(LEFT * p->kind_count, sizeof(int64_t));
-    c.spaces = calloc(p->threads, sizeof(Space));
-    c.threads = calloc(p->threads, sizeof(pthread_t));
-    Member *members = calloc(p->threads, sizeof(Member));
-    int ready = reach && values && before && where && cards && rivers && c.after &&
-                c.turn_visits && c.kind_visits && c.spaces && c.threads && members;
-    for (int64_t k = 0; ready && k < p->threads; k++) {
-        const int64_t widest = row > WIDE * 4 ? row : WIDE * 4;
-        c.spaces[k] = (Space){
-            .where = grab(rows * sizeof(int64_t)), .reach = grab((rows + p->turns) * row),
-            .values = grab(rows * row), .river_where = grab(p->most_rows * sizeof(int64_t)),
-            .river_reach = grab(p->most_rows * river_row),
-            .river_values = grab(p->most_rows * river_row),
-            .shares = grab((p->most_moves + 1) * widest), .blocks = blocks,
-            .rows = grab(blocks * LANES * sizeof(float *)), .chance = grab(blocks * lanes_row),
-            .values_in_lanes = grab(blocks * lanes_row), .total = grab(p->blocks * lanes_row)};
-        const Space *s = c.spaces + k;
-        ready = s->where && s->reach && s->values && s->river_where && s->river_reach &&
-                s->river_values && s->shares && s->rows && s->chance && s->values_in_lanes &&
-                s->total;
-    }
+    Deck deck = {.turns = turn_order, .rivers = river_order};
+    const int ready = make_crew(&c);
     if (ready) {
-        pthread_mutex_init(&c.lock, NULL);
-        pthread_cond_init(&c.start, NULL);
-        pthread_cond_init(&c.finish, NULL);
-        /* With fewer threads than asked for, the others do the work. */
-        for (; started < p->threads; started++) {
-            members[started] = (Member){&c, c.spaces + started};
-            if (pthread_create(c.threads + started, NULL, help, members + started)) break;
-        }
+        start_threads(&c);
         const unsigned flushing = start_flushing();
-        c.turn_cards = cards;
-        c.rivers = rivers;
         for (int64_t round = 0; round < rounds; round++) {
-            for (int64_t k = 0; k < turn_count; k++) {
-                const int64_t card = cards[k] = turn_order[position];
-                position = (position + 1) % LEFT;
-                for (int64_t r = 0; r < river_count; r++) {
-                    rivers[k * river_count + r] =
-                        river_order[card * (LEFT - 1) + river_position[card]];
-                    river_position[card] = (river_position[card] + 1) % (LEFT - 1);
-                }
-            }
+            deal(&c, &deck);
             if (out) {
-                one_side(&c, me, best ? BEST : AVERAGE, reach, values, before, where);
-                memcpy(out, values, row);
+                one_side(&c, me, best ? BEST : AVERAGE);
+                memcpy(out, c.values, p->hands * sizeof(float));
             } else {
-                discount(p->regrets, p->sums, p->flop_slots * n, round);
-                for (int side = 0; side < 2; side++)
-                    one_side(&c, side, LEARN, reach, values, before, where);
+                discount(p->regrets, p->sums, p->flop_slots * p->hands, round);
+                for (int side = 0; side < 2; side++) one_side(&c, side, LEARN);
             }
         }
         stop_flushing(flushing);
-        pthread_mutex_lock(&c.lock);
-        c.round = -1;
-        pthread_cond_broadcast(&c.start);
-        pthread_mutex_unlock(&c.lock);
-        for (int64_t k = 1; k < started; k++) pthread_join(c.threads[k], NULL);
-        pthread_mutex_destroy(&c.lock);
-        pthread_cond_destroy(&c.start);
-        pthread_cond_destroy(&c.finish);
+        stop_threads(&c);
     }
-    for (int64_t k = 0; c.spaces && k < p->threads; k++) {
-        Space *s = c.spaces + k;
-        free(s->where); free(s->reach); free(s->values); free(s->river_where); free(s->river_reach);
-        free(s->river_values); free(s->shares); free(s->rows); free(s->chance);
-        free(s->values_in_lanes); free(s->total);
-    }
-    free(reach); free(values); free(before); free(where); free(cards); free(rivers);
-    free(c.after); free(c.turn_visits); free(c.kind_visits); free(c.spaces);
-    free(c.threads); free(members);
+    free_crew(&c);
     return ready ? 0 : -1;
 }
 
@@ -452,6 +512,22 @@ EXPORT int flop_values(const Problem *p, int me, int best, const int64_t *turn_o
     return run(p, 1, LEFT, LEFT - 1, turn_order, river_order, me, best, out);
 }
 
+/* Put the hands in `order`, from weak to strong, into groups of about equal weight. Each entry of
+   `order` has the value of a hand, and its number in the last 16 bits. */
+static void make_groups(const int64_t *order, int64_t count, const float *weights, double all,
+                        uint8_t *group) {
+    double below = 0;
+    for (int64_t start = 0, end; start < count; start = end) {
+        double weight = 0; /* of the hands that are equal to this one */
+        for (end = start; end < count && order[end] >> 16 == order[start] >> 16; end++)
+            weight += weights[order[end] & 0xffff];
+        const int64_t place = (int64_t)((below + weight / 2) / all * (GROUPS - 1));
+        below += weight;
+        for (int64_t k = start; k < end; k++)
+            group[order[k] & 0xffff] = (uint8_t)(place < GROUPS - 1 ? place : GROUPS - 2);
+    }
+}
+
 /* What the cards to come do. `left` has the 49 cards not on the flop, and `weights` how much each
    hand counts when the hands are divided into groups of equal weight. */
 EXPORT int flop_prepare(const int64_t *board, const int64_t *left, const int64_t *cards,
@@ -461,32 +537,24 @@ EXPORT int flop_prepare(const int64_t *board, const int64_t *left, const int64_t
     for (int64_t t = 0; t < LEFT; t++)
         for (int64_t h = 0; h < hands; h++)
             alive[t * hands + h] = cards[2 * h] != left[t] && cards[2 * h + 1] != left[t];
-    for (int64_t runout = 0; runout < LEFT * LEFT; runout++) {
-        const int64_t t = runout / LEFT, r = runout % LEFT;
-        if (r <= t) continue;
-        int64_t seven[7] = {board[0], board[1], board[2], left[t], left[r]}, count = 0;
-        double all = 0, below = 0;
-        for (int64_t h = 0; h < hands; h++) {
-            if (!alive[t * hands + h] || !alive[r * hands + h]) continue;
-            seven[5] = cards[2 * h];
-            seven[6] = cards[2 * h + 1];
-            order[count++] = (int64_t)hand_value(seven, 7) << 16 | h;
-            all += weights[h];
+    for (int64_t t = 0; t < LEFT; t++)
+        for (int64_t r = t + 1; r < LEFT; r++) {
+            int64_t seven[7] = {board[0], board[1], board[2], left[t], left[r]}, count = 0;
+            double all = 0;
+            for (int64_t h = 0; h < hands; h++) {
+                if (!alive[t * hands + h] || !alive[r * hands + h]) continue;
+                seven[5] = cards[2 * h];
+                seven[6] = cards[2 * h + 1];
+                order[count++] = (int64_t)hand_value(seven, 7) << 16 | h;
+                all += weights[h];
+            }
+            qsort(order, count, sizeof(int64_t), by_size);
+            uint8_t *group = groups + (t * LEFT + r) * hands;
+            for (int64_t h = 0; h < hands; h++) group[h] = GROUPS - 1;
+            make_groups(order, count, weights, all, group);
+            /* It makes no difference which card comes first. */
+            memcpy(groups + (r * LEFT + t) * hands, group, hands);
         }
-        qsort(order, count, sizeof(int64_t), by_size);
-        uint8_t *group = groups + runout * hands;
-        for (int64_t h = 0; h < hands; h++) group[h] = GROUPS - 1;
-        for (int64_t start = 0, end; start < count; start = end) {
-            double weight = 0;
-            for (end = start; end < count && order[end] >> 16 == order[start] >> 16; end++)
-                weight += weights[order[end] & 0xffff];
-            const int64_t place = (int64_t)((below + weight / 2) / all * (GROUPS - 1));
-            below += weight;
-            for (int64_t k = start; k < end; k++)
-                group[order[k] & 0xffff] = (uint8_t)(place < GROUPS - 1 ? place : GROUPS - 2);
-        }
-        memcpy(groups + (r * LEFT + t) * hands, group, hands);
-    }
     free(order);
     return 0;
 }

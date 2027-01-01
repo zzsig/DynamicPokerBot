@@ -47,53 +47,63 @@ typedef struct {
 /* GCC and Clang turn these into whichever wide registers the processor has. */
 typedef float Lanes __attribute__((vector_size(LANES * sizeof(float))));
 
-/* Values of up to LANES finished situations. Players cannot hold the same card, so hands that
-   share one are left out by keeping sums for each card. */
-static void end_values(const Cards *c, int compare, const float *const *reach,
+/* On the turn: every hand against every other one, by the table of average results. */
+static void average_showdown(const Cards *c, const Lanes *restrict chance, Lanes *restrict result) {
+    const int64_t n = c->hands;
+    for (int64_t h = 0; h < n; h++) {
+        const float *row = c->equity + h * n;
+        Lanes total = {0};
+        for (int64_t other = 0; other < n; other++) total += row[other] * chance[other];
+        result[h] = total;
+    }
+}
+
+/* A fold, or a showdown with all cards on the table. Players cannot hold the same card, so hands
+   that share one are left out by keeping sums for each card. */
+static void fold_or_showdown(const Cards *c, int showdown, const Lanes *restrict chance,
+                             Lanes *restrict result) {
+    const int64_t n = c->hands, *cards = c->cards;
+    Lanes all = {0}, by_card[52] = {{0}};
+    for (int64_t h = 0; h < n; h++) {
+        all += chance[h];
+        by_card[cards[2 * h]] += chance[h];
+        by_card[cards[2 * h + 1]] += chance[h];
+    }
+    for (int64_t h = 0; h < n; h++)
+        result[h] = all - by_card[cards[2 * h]] - by_card[cards[2 * h + 1]];
+    if (!showdown) { /* the hand itself was taken out twice */
+        for (int64_t h = 0; h < n; h++) result[h] += chance[h];
+        return;
+    }
+    /* Hands below, plus hands below or equal, minus all hands. */
+    Lanes below = {0}, below_by_card[52] = {{0}};
+    int64_t start = 0;
+    for (int64_t e = 0; e < c->end_count; e++) {
+        const int64_t end = c->ends[e];
+        for (int64_t h = start; h < end; h++)
+            result[h] = below - below_by_card[cards[2 * h]] - below_by_card[cards[2 * h + 1]] -
+                        result[h];
+        for (int64_t h = start; h < end; h++) {
+            below += chance[h];
+            below_by_card[cards[2 * h]] += chance[h];
+            below_by_card[cards[2 * h + 1]] += chance[h];
+        }
+        for (int64_t h = start; h < end; h++)
+            result[h] += below - below_by_card[cards[2 * h]] - below_by_card[cards[2 * h + 1]];
+        start = end;
+    }
+}
+
+/* Values of up to LANES finished situations of one kind. */
+static void end_values(const Cards *c, int showdown, const float *const *reach,
                        const float *amounts, float *const *out, int count, Lanes *restrict chance,
                        Lanes *restrict result) {
     const int64_t n = c->hands;
     memset(chance, 0, n * sizeof(Lanes));
     for (int k = 0; k < count; k++)
         for (int64_t h = 0; h < n; h++) chance[h][k] = reach[k][h];
-    if (compare && c->equity) {
-        for (int64_t h = 0; h < n; h++) {
-            const float *row = c->equity + h * n;
-            Lanes total = {0};
-            for (int64_t other = 0; other < n; other++) total += row[other] * chance[other];
-            result[h] = total;
-        }
-    } else {
-        Lanes all = {0}, by_card[52] = {{0}};
-        for (int64_t h = 0; h < n; h++) {
-            all += chance[h];
-            by_card[c->cards[2 * h]] += chance[h];
-            by_card[c->cards[2 * h + 1]] += chance[h];
-        }
-        for (int64_t h = 0; h < n; h++)
-            result[h] = all - by_card[c->cards[2 * h]] - by_card[c->cards[2 * h + 1]];
-        if (!compare) {
-            for (int64_t h = 0; h < n; h++) result[h] += chance[h];
-        } else { /* hands below, plus hands below or equal, minus all hands */
-            Lanes below = {0}, below_by_card[52] = {{0}};
-            int64_t start = 0;
-            for (int64_t e = 0; e < c->end_count; e++) {
-                const int64_t end = c->ends[e];
-                for (int64_t h = start; h < end; h++)
-                    result[h] = below - below_by_card[c->cards[2 * h]] -
-                                below_by_card[c->cards[2 * h + 1]] - result[h];
-                for (int64_t h = start; h < end; h++) {
-                    below += chance[h];
-                    below_by_card[c->cards[2 * h]] += chance[h];
-                    below_by_card[c->cards[2 * h + 1]] += chance[h];
-                }
-                for (int64_t h = start; h < end; h++)
-                    result[h] += below - below_by_card[c->cards[2 * h]] -
-                                 below_by_card[c->cards[2 * h + 1]];
-                start = end;
-            }
-        }
-    }
+    if (showdown && c->equity) average_showdown(c, chance, result);
+    else fold_or_showdown(c, showdown, chance, result);
     for (int k = 0; k < count; k++)
         for (int64_t h = 0; h < n; h++) out[k][h] = amounts[k] * result[h][k];
 }
@@ -124,10 +134,31 @@ static void finish_street(const Street *s, const Cards *cards, Lanes *space) {
     go_up(s, cards->hands);
 }
 
+/* Play out the river betting on street `number` after one river card, and add `scale` times what
+   each hand of the turn wins to `out`. `before` has the other player's chances on the turn. */
+static void play_river(const Problem *p, int me, int mode, int64_t card, int64_t number,
+                       const float *before, float scale, float *out, Lanes *space) {
+    const int64_t m = p->river_hands, offset = card * p->river_slots * m;
+    const int64_t first = p->starts[number], count = p->starts[number + 1] - first;
+    const int64_t *index = p->river_index + card * m;
+    const Cards cards = {m, p->river_hand_cards + 2 * card * m,
+                         p->river_ends + card * p->river_end_width, p->river_end_counts[card],
+                         NULL};
+    const Street river = {p->table + first, count, me, mode, p->river_reach, p->river_values,
+                          p->river_regrets + offset,
+                          p->river_sums ? p->river_sums + offset : NULL, p->shares,
+                          p->where + p->starts[1], NULL, NULL, p->habit_shares + first,
+                          p->river_habits ? p->river_habits + offset : NULL};
+    for (int64_t h = 0; h < m; h++) p->river_reach[h] = before[index[h]];
+    go_down(&river, m);
+    finish_street(&river, &cards, space);
+    for (int64_t h = 0; h < m; h++) out[index[h]] += scale * p->river_values[h];
+}
+
 /* The value of each hand of player `me` in the whole situation, over the `picked` river cards. */
 static void one_side(const Problem *p, int me, int mode, const int64_t *picked,
                      int64_t picked_count, Lanes *space) {
-    const int64_t n = p->hands, m = p->river_hands;
+    const int64_t n = p->hands;
     const Cards cards = {n, p->cards, p->ends, p->end_count, p->equity};
     const Street now = {p->table, p->starts[1], me, mode, p->reach, p->values, p->regrets, p->sums,
                         p->shares, p->where, p->locks, p->locked, p->habit_shares, p->habits};
@@ -137,27 +168,11 @@ static void one_side(const Problem *p, int me, int mode, const int64_t *picked,
     const float scale = p->streets > 1 ? (float)p->river_cards / picked_count / 44 : 0;
     for (int64_t i = 0; i < now.count; i++) {
         if (now.rows[i].kind != CARD_COMES) continue;
-        const float *before = p->reach + p->where[i] * n;
         float *out = p->values + i * n;
-        const int64_t first = p->starts[now.rows[i].child];
-        const int64_t count = p->starts[now.rows[i].child + 1] - first;
         memset(out, 0, n * sizeof(float));
-        for (int64_t k = 0; k < picked_count; k++) {
-            const int64_t card = picked[k], offset = card * p->river_slots * m;
-            const int64_t *index = p->river_index + card * m;
-            const Cards river_cards = {m, p->river_hand_cards + 2 * card * m,
-                                       p->river_ends + card * p->river_end_width,
-                                       p->river_end_counts[card], NULL};
-            const Street river = {p->table + first, count, me, mode, p->river_reach,
-                                  p->river_values, p->river_regrets + offset,
-                                  p->river_sums ? p->river_sums + offset : NULL, p->shares,
-                                  p->where + now.count, NULL, NULL, p->habit_shares + first,
-                                  p->river_habits ? p->river_habits + offset : NULL};
-            for (int64_t h = 0; h < m; h++) p->river_reach[h] = before[index[h]];
-            go_down(&river, m);
-            finish_street(&river, &river_cards, space);
-            for (int64_t h = 0; h < m; h++) out[index[h]] += scale * p->river_values[h];
-        }
+        for (int64_t k = 0; k < picked_count; k++)
+            play_river(p, me, mode, picked[k], now.rows[i].child, p->reach + p->where[i] * n,
+                       scale, out, space);
     }
     finish_street(&now, &cards, space);
 }
@@ -260,6 +275,7 @@ EXPORT void solver_equity(const int64_t *cards, int64_t hands, const int64_t *ri
             start = end;
         }
     }
+    /* Both players can't hold the same card. */
     for (int64_t i = 0; i < hands; i++)
         for (int64_t j = 0; j < hands; j++) {
             const int64_t *a = cards + 2 * i, *b = cards + 2 * j;
