@@ -51,13 +51,12 @@ from pokerbot.cli import (
     add_strategy_options, check_file, commit, make_strategy, open_trained, strategy_details,
     strategy_label)
 from pokerbot.exploit import ExploitingBot
-from pokerbot.late import KnownStrategy, _rate
 from pokerbot.match import play_hand, run_parallel
 from pokerbot.opponent_model import OpponentModel
 from pokerbot.opponents import GtoBot
 from pokerbot.score import SETS
 from pokerbot.search import SearchStrategy, Settings, views
-from pokerbot.sessions import record_hand
+from pokerbot.sessions import record_hand, summary
 from pokerbot.table import BIG_BLIND, STACK, STREETS, Hand, PlayerActed
 from pokerbot.weak import KnownPerson
 
@@ -260,8 +259,7 @@ def play_spot(strategy, prior, person, players, hands: int, name: str,
     learner = AdaptiveBot(strategy, model)
     if person in NEAR_GTO:
         theirs = theirs or strategy
-        solved = SearchStrategy(theirs, solving)
-        known = KnownStrategy(GtoBot(solved if person == "solved" else theirs))
+        known = SearchStrategy(theirs, solving) if person == "solved" else theirs
         person = GtoBot(theirs)  # both play like this until `street` comes
     else:
         known = KnownPerson(person)
@@ -282,6 +280,11 @@ def play_spot(strategy, prior, person, players, hands: int, name: str,
     spot = Spot(rng.choice(reached), bots["adapting"], known, rng)
     return np.array([spot.value(bots[player].decide) for player in players]) * (
         len(reached) / TRIES)
+
+
+def _rate(chips: np.ndarray) -> str:
+    result = summary(chips)
+    return f"{result.rate:+.1f} ± {result.margin:.1f} bb/100"
 
 
 def report(results: dict[str, dict[str, np.ndarray]], over) -> str:

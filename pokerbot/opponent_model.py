@@ -11,9 +11,8 @@ Three models learn side by side:
   carries what it learns from one situation to all others.
 
 The last two know nothing about types of player, so they start slower, but no player is too odd for
-them. `OpponentModel` keeps score of how well each model predicts the opponent, compared with the
-prior, and uses the best one, with a head start for `TypeModel`. Old evidence fades, so the model can
-follow a change of style.
+them. `OpponentModel` uses the one that predicts the opponent best, with a head start for `TypeModel`.
+Old evidence fades, so the model can follow a change of style.
 """
 
 import itertools
@@ -24,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pokerbot.boards import HOLDS, BoardTable, board_table, combo_index
+from pokerbot.boards import HOLDS, board_table, combo_index
 from pokerbot.cards import COMBOS
 from pokerbot.player_types import (BLIND, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types,
                                    size_bin, spot_of, steps_of, taste_chances)
@@ -38,10 +37,9 @@ SMALLEST_RATE = 0.005
 PLENTY = 1e6  # so many decisions that `evidence` holds nothing back
 # A habit holds in every pot, or only in pots of up to one of these sizes (in chips, with the bet to call).
 POTS = (500, 700, 1000, 1400, 2000, 2800, 4000, 5600)
-# The starting chance that it holds in every pot, for each model. The sizes share the rest equally. Real people who
-# are read by the types keep their habits in big pots: 1 fits them best, and less than 0.88 does not fit (see "All
-# in against someone who calls too much in small pots" in ADAPTIVE.md). For a leak that is not clear, and someone
-# who otherwise plays well may well play better, or stop pretending, when it gets expensive.
+# The starting chance that it holds in every pot, for each model. The sizes share the rest equally. Real people of
+# the types keep their habits in big pots (see "Settings" in ADAPTIVE.md). Someone who otherwise plays well
+# may play better, or stop pretending, when it gets expensive.
 EVERY_POT = {"types": 0.98, "leaks": 0.5, "strength": 0.5}
 BINS = 20  # hand strengths, from 0 to 1, are rounded to this many steps by `StrengthModel`
 
@@ -77,8 +75,7 @@ def normalize(rates: np.ndarray, mask: np.ndarray) -> np.ndarray:
 class Beliefs:
     """Something that can say how likely a player is to act in each way with each hand."""
 
-    def chances(self, state: PublicState, seat: int, weights: np.ndarray,
-                table: BoardTable) -> np.ndarray:
+    def chances(self, state: PublicState, seat: int, weights: np.ndarray) -> np.ndarray:
         """The chance of folding, passive play and raising: one row per hand in COMBOS.
 
         `weights` says how likely each hand is before this decision, and adds up to 1.
@@ -89,12 +86,16 @@ class Beliefs:
         """Follow a hand up to the end of `history` as `seat`, whose cards are `hole`."""
         return HandReader(self, button, seat, hole, stack).read(history)
 
+    def read_record(self, record: HandRecord) -> "HandReader":
+        return self.read(record.history, record.button, record.seat, record.hole, record.stack)
+
 
 class HandReader:
     """Follows one hand as `seat`, whose cards are `hole`, while it goes on.
 
-    `weights` is the chance of each hand the opponent could hold now. `decisions` lists (state,
-    weights before, action, chance of the action) for each of the opponent's decisions so far.
+    `state` is the betting so far, and `weights` the chance of each hand the opponent could hold now.
+    `decisions` lists (state, weights before, action, chance of the action) for each of the opponent's
+    decisions so far.
     """
 
     def __init__(self, beliefs: Beliefs, button: int, seat: int, hole, stack: int = STACK):
@@ -102,7 +103,7 @@ class HandReader:
         self.hand = button, seat, tuple(hole), stack
         self.history = ()
         self.decisions = []
-        self._state = PublicState(button, stack)
+        self.state = PublicState(button, stack)
         self._joint = self._start()
         self._remove(hole)
 
@@ -113,14 +114,13 @@ class HandReader:
                 self._remove(event.cards)
             elif event.seat != self.hand[1]:
                 self._opponent_acted(event.action)
-            self._state.apply(event)
+            self.state.apply(event)
         self.history = tuple(history)
         return self
 
-    def answers(self, state: PublicState, table: BoardTable) -> np.ndarray:
+    def answers(self, state: PublicState) -> np.ndarray:
         """The chance of each hand together with each action, if the opponent now faced `state`."""
-        return self.weights[:, None] * self.beliefs.chances(state, 1 - self.hand[1], self.weights,
-                                                            table)
+        return self.weights[:, None] * self.beliefs.chances(state, 1 - self.hand[1], self.weights)
 
     def _remove(self, cards) -> None:
         joint = self._joint
@@ -136,7 +136,7 @@ class HandReader:
             # A fold when checking is free is legal but senseless, so no belief expects it.
             # It ends the hand and says nothing about the cards.
             return
-        self.decisions.append((self._state.copy(), self.weights, action, chance))
+        self.decisions.append((self.state.copy(), self.weights, action, chance))
         self._keep(joint, chance)
 
     def _keep(self, joint: np.ndarray, total: float) -> None:
@@ -149,20 +149,13 @@ class HandReader:
         return np.ones(len(COMBOS))
 
     def _chances(self, action: int) -> np.ndarray:
-        return self.beliefs.chances(self._state, 1 - self.hand[1], self.weights,
-                                    board_table(self._state.board))[:, action]
+        return self.beliefs.chances(self.state, 1 - self.hand[1], self.weights)[:, action]
 
     def _by_hand(self, joint: np.ndarray) -> np.ndarray:
         return joint
 
     def _total(self, joint: np.ndarray) -> float:
         return float(joint.sum())
-
-
-def follow(beliefs: Beliefs, history, button: int, seat: int, hole, stack: int = STACK):
-    """The `weights` and `decisions` of a `HandReader` at the end of `history`."""
-    reader = beliefs.read(history, button, seat, hole, stack)
-    return reader.weights, reader.decisions
 
 
 def shown_chance(weights: np.ndarray, shown):
@@ -208,9 +201,9 @@ class RateBeliefs(Beliefs):
     def rates(self, situation: str) -> np.ndarray:
         raise NotImplementedError
 
-    def chances(self, state, seat, weights, table):
-        return habit_chances(weights, table.order, self.rates(state.situation(seat)),
-                             self.bluff, self.loose)
+    def chances(self, state, seat, weights):
+        return habit_chances(weights, board_table(state.board).order,
+                             self.rates(state.situation(seat)), self.bluff, self.loose)
 
 
 class Prior(RateBeliefs):
@@ -262,9 +255,7 @@ class _Style(RateBeliefs):
 def style_likelihood(beliefs: RateBeliefs, record: HandRecord) -> np.ndarray:
     """The log chance of the shown cards for each (bluff, loose) pair."""
     return np.array([[
-        math.log(shown_chance(follow(_Style(beliefs, bluff, loose), record.history,
-                                     record.button, record.seat, record.hole, record.stack)[0],
-                              record.shown))
+        math.log(shown_chance(_Style(beliefs, bluff, loose).read_record(record).weights, record.shown))
         for loose in LOOSENESS] for bluff in LOOSENESS])
 
 
@@ -325,10 +316,6 @@ class LeakModel(Beliefs):
         self._logs = {spot: np.zeros((self.types.strategies, len(leaks))) for spot in SPOTS}
         self._cache = {}
 
-    def evidence(self, situation: str) -> float:
-        # Leaks are taken to be small or absent until they show, so nothing else speaks for holding back.
-        return PLENTY
-
     def leak(self, state: PublicState, seat: int) -> np.ndarray:
         """What the opponent's leaks probably make of a strong player's actions, in the form of `leaking`."""
         spot, change, _ = self._here(state, seat)
@@ -349,7 +336,7 @@ class LeakModel(Beliefs):
                                 np.einsum("k,akx->xa", shares.sum(axis=1), strong))
         return self._cache[key]
 
-    def chances(self, state, seat, weights, table):
+    def chances(self, state, seat, weights):
         return self.by_step(state, seat)[hand_steps(state.board)]
 
     def learn(self, record: HandRecord, decisions) -> None:
@@ -433,9 +420,9 @@ class StrengthModel(Beliefs):
 
     def _by_strength(self, situation: str, cost: float) -> np.ndarray:
         """The three chances for each step of strength, averaged over the rules."""
-        key = legal_mask(situation).tobytes(), cost
+        free, can_raise = " free" in situation, "all-in" not in situation
+        key = free, can_raise, cost
         if key not in self._cache:
-            free, can_raise = " free" in situation, "all-in" not in situation
             rules = _softmax(self._free if free else self._facing)
             raise_rules = rules if free else rules.sum(axis=1)
             up = raise_rules @ self._raising if can_raise else np.zeros(BINS)
@@ -449,8 +436,8 @@ class StrengthModel(Beliefs):
             self._cache[key] = np.stack([fold, 1 - fold - up, up], axis=1)
         return self._cache[key]
 
-    def chances(self, state, seat, weights, table):
-        return self.by_strength(state, seat, table.strength)
+    def chances(self, state, seat, weights):
+        return self.by_strength(state, seat, board_table(state.board).strength)
 
     def by_strength(self, state, seat, strength: np.ndarray) -> np.ndarray:
         """The three chances, along a new last axis, for hands of any strengths."""
@@ -544,21 +531,11 @@ class TypeModel(Beliefs):
         chances = dict(zip(self.types.names, self.shares.tolist()))
         return dict(sorted(chances.items(), key=lambda item: -item[1]))
 
-    def evidence(self, situation: str) -> float:
-        # Before a habit is seen, the types say how people usually act, which was counted. So nothing
-        # speaks for holding back, apart from the chance that the opponent is near the baseline. That
-        # is in `OpponentModel.trust`.
-        return PLENTY
-
     def read(self, history, button, seat, hole, stack=STACK):
         return TypeReader(self, button, seat, hole, stack).read(history)
 
-    def by_type(self, state: PublicState, seat: int, weights: np.ndarray,
-                table: BoardTable) -> np.ndarray:
-        """The three chances (last axis) for each type and hand.
-
-        `weights` says how likely each type (row) is to hold each hand.
-        """
+    def by_type(self, state: PublicState, seat: int) -> np.ndarray:
+        """The three chances (last axis) for each type and hand."""
         return self._expected(state, seat)[0][:, hand_steps(state.board)]
 
     def by_strength(self, state: PublicState, seat: int, strength: np.ndarray) -> np.ndarray:
@@ -600,12 +577,11 @@ class TypeModel(Beliefs):
             self._cache[key] = np.einsum("tk,tksz->tsz", tastes, self.types.sizes_by_taste(kind, size))
         return self._cache[key]
 
-    def chances(self, state, seat, weights, table):
-        everyone = np.tile(weights, (len(self._logs), 1))
-        return np.einsum("t,tha->ha", self.shares, self.by_type(state, seat, everyone, table))
+    def chances(self, state, seat, weights):
+        return np.einsum("t,tha->ha", self.shares, self.by_type(state, seat))
 
     def learn(self, record: HandRecord, decisions) -> None:
-        reader = self.read(record.history, record.button, record.seat, record.hole, record.stack)
+        reader = self.read_record(record)
         self._logs = self._logs + np.log(reader.explained(record.shown))
         # Any strong player is a little different from the known ones, and the types of weak player,
         # with their many habits, slowly learn to imitate that. So being weak has to keep showing.
@@ -643,7 +619,7 @@ class StrongPlay(Beliefs):
     def __init__(self, model: LeakModel):
         self.model = model
 
-    def chances(self, state, seat, weights, table):
+    def chances(self, state, seat, weights):
         return self.model.by_step(state, seat, leaks=False)[hand_steps(state.board)]
 
 
@@ -666,8 +642,8 @@ class TypeReader(HandReader):
         rows = self._joint.sum(axis=1)
         return rows if shown is None else rows * shown_chance(self._rows(), shown)
 
-    def answers(self, state, table):
-        chances = self.beliefs.by_type(state, 1 - self.hand[1], self._rows(), table)
+    def answers(self, state):
+        chances = self.beliefs.by_type(state, 1 - self.hand[1])
         return np.einsum("t,th,tha->ha", self._shares, self._joint, chances)
 
     def _rows(self) -> np.ndarray:
@@ -681,7 +657,7 @@ class TypeReader(HandReader):
         super()._opponent_acted(action)
         if len(self.decisions) > count:
             self.by_type.append(before)
-            if action.kind == "raise" and self._state.street != "preflop":
+            if action.kind == "raise" and self.state.street != "preflop":
                 self._saw_size(action.raise_to)
 
     def _saw_size(self, raise_to: int) -> None:
@@ -690,7 +666,7 @@ class TypeReader(HandReader):
         This is not part of the chance in `decisions`, as the other models don't foresee sizes. Someone who
         goes all in might have bet more with more chips, so that stands for its own size and all larger ones.
         """
-        state, seat = self._state, 1 - self.hand[1]
+        state, seat = self.state, 1 - self.hand[1]
         size = size_bin(state, seat, raise_to)
         all_in = raise_to - state.bets[seat] == state.stack - state.paid[seat]
         sizes = slice(size, None if all_in else size + 1)
@@ -700,8 +676,7 @@ class TypeReader(HandReader):
         self._keep(joint, self._total(joint))
 
     def _chances(self, action):
-        return self.beliefs.by_type(self._state, 1 - self.hand[1], self._rows(),
-                                    board_table(self._state.board))[:, :, action]
+        return self.beliefs.by_type(self.state, 1 - self.hand[1])[:, :, action]
 
     def _by_hand(self, joint):
         return self._shares @ joint
@@ -783,14 +758,19 @@ class OpponentModel(Beliefs):
         leak = (self.over_strong[name] - settings.strong_margin) / settings.trust_needed
         return min(1.0, max(0.0, shown), 1 - strong * (1 - min(1.0, max(0.0, leak))))
 
-    def chances(self, state, seat, weights, table):
-        return self.models[self.best].chances(state, seat, weights, table)
+    def chances(self, state, seat, weights):
+        return self.models[self.best].chances(state, seat, weights)
 
     def read(self, history, button, seat, hole, stack=STACK):
         return self.models[self.best].read(history, button, seat, hole, stack)
 
     def evidence(self, situation: str) -> float:
-        return self.models[self.best].evidence(situation)
+        """How many decisions of this kind the best model goes by.
+
+        The others start from how people usually act, or from strong play. So nothing speaks for holding
+        them back but the doubt that is in `trust`.
+        """
+        return self.models["strength"].evidence(situation) if self.best == "strength" else PLENTY
 
     def learn(self, record: HandRecord) -> None:
         """Take in one finished hand."""
@@ -817,8 +797,7 @@ class OpponentModel(Beliefs):
         """
         known = self.by_pot[name]
         for state, weights, action, chance in decisions:
-            strong = weights @ self.strong_play.chances(state, seat, weights,
-                                                        board_table(state.board))[:, action]
+            strong = weights @ self.strong_play.chances(state, seat, weights)[:, action]
             known *= math.exp(-1 / self.settings.strong_memory)
             known[np.searchsorted(POTS, state.pot(seat))] += math.log(chance / strong)
 
@@ -843,12 +822,11 @@ def _add_up(total: float, gains: np.ndarray, memory: float) -> float:
 
 def _scores(beliefs: Beliefs, record: HandRecord):
     """The log chance of each of the opponent's actions and of any shown cards."""
-    weights, decisions = follow(beliefs, record.history, record.button, record.seat, record.hole,
-                                record.stack)
-    chances = [chance for *_, chance in decisions]
+    reader = beliefs.read_record(record)
+    chances = [chance for *_, chance in reader.decisions]
     if record.shown is not None:
-        chances.append(shown_chance(weights, record.shown))
-    return np.log(chances), decisions
+        chances.append(shown_chance(reader.weights, record.shown))
+    return np.log(chances), reader.decisions
 
 
 def _softmax(values: np.ndarray) -> np.ndarray:
