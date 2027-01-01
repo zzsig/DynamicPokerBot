@@ -14,7 +14,7 @@ if platform.machine() in ("x86_64", "AMD64"):
 PARTS = ("solving/_flop", "solving/_solver", "training/_all_hands", "training/_exact")
 
 setup(ext_modules=[Extension(f"pokerbot.{part.replace('/', '.')}", [f"pokerbot/{part}.c"],
-                             depends=glob("pokerbot/*/_*.h"),
+                             depends=glob("pokerbot/**/*.h", recursive=True),
                              extra_compile_args=FLAGS,
                              optional=True)  # without a compiler, the rest still works
                    for part in PARTS])
