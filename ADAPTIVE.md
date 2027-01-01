@@ -2749,5 +2749,6 @@ larger part of the loss is older: before this change too, the bot still trusted 
 repaired.
 
 **What run S does not show.** Neither bot solves here, while the bot that played Slumbot solves the turn and the river, as the play page's does. So the run shows that the bot now reads strong players
-with one size as strong and that its stored play loses less to them. It does not show how much less it would lose to Slumbot; that takes a second match. In the first 75 deals adapting still costs 6.9
+with one size as strong and that its stored play loses less to them. It does not show how much less it would lose to Slumbot; that takes a second match (played since then, see
+[MEASUREMENTS.md](MEASUREMENTS.md), "Against Slumbot"). In the first 75 deals adapting still costs 6.9
 ± 5.1 against a strong player whose strategy is really different.

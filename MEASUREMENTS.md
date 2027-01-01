@@ -42,42 +42,71 @@ not win at 20, 50, 75 or 100 big blinds ([SOLVING.md](SOLVING.md)). Mistakes on 
 
 ## Against Slumbot, next to GTO Wizard
 
-27 December 2026. GTO Wizard's public test closed on 18 December, so the bot could not play it. Both have played
+GTO Wizard's public test closed on 18 December 2026, so the bot could not play it. Both have played
 [Slumbot](https://slumbot.com), a strong bot and the 2018 champion of the yearly computer poker competition. The
-bot played 10,000 hands there, with 200 big blinds and stacks that start over in every hand. That number was
-fixed before the first hand.
+bot played two matches of 10,000 hands there, with 200 big blinds and stacks that start over in every hand. Both
+lengths were fixed before the first hand. Between the matches came pull requests 39 (trust by the size of the pot) and
+40 (strong players who like one size of bets). The second one repairs what the first match had shown.
 
-| Against Slumbot | bb/100 | Hands |
+| Against Slumbot, bb/100 | First match, 27 December 2026 | Second match, 31 December 2026 |
 | --- | --- | --- |
-| **This bot**, as on the page for playing (turn and river solved, adapting) | **-13.9 ± 10.9** | 10,000 |
-| This bot, if it had not adapted (from the same hands) | -2.7 ± 9.6 | |
-| What the adapting changed | -11.3 ± 8.7 | |
-| GTO Wizard's AI in 2022 ([paper](https://arxiv.org/abs/2603.23660)) | +19.4, standard deviation 4.1 | 150,000 |
+| **This bot**, as on the page for playing (turn and river solved, adapting) | -13.9 ± 10.9 | **-1.0 ± 10.0** |
+| This bot, if it had not adapted (from the same hands) | -2.7 ± 9.6 | +1.0 ± 9.3 |
+| What the adapting changed | -11.3 ± 8.7 | -2.0 ± 4.2 |
+| Chips alone | -20.0 ± 32.5 | -14.2 ± 33.4 |
 
-The first three rows have most of the luck taken out (`pokerbot/aivat.py`), and their ranges are 95%. In chips alone
-the bot lost 20.0 ± 32.5.
+GTO Wizard's AI won 19.4 from Slumbot in 2022, with a standard deviation of 4.1, over 150,000 hands
+([paper](https://arxiv.org/abs/2603.23660)). The first three rows have most of the luck taken out (`pokerbot/aivat.py`),
+and all ranges are 95%.
 
-**The bot loses to Slumbot, and adapting makes it clearly worse.** It accounts for about 11 of the 14, and by its range
-for 3 to 20. After about 30 hands the bot takes Slumbot for a weak player who "raises often, but folds to raises",
-and still does at the end. The reason is the size of Slumbot's bets, which is mostly half the pot on the flop:
-when it raised last before the flop and then bets on it, it bets about half the pot in 98% of the cases. The bot
-expects strong players to choose that size in about 40%, and this type of weak player in 76 to 90%. This
-gives more than half of what the bet sizes say against a strong player, and its next bets on later streets give most
-of the rest. Everything apart from bet sizes, taken together, speaks for a strong player. Without adapting, no clear
-winner would be seen. Pull request 39, which protects against habits that are faked in small pots, does not repair
-this read.
+**The second match has no clear winner, but a loss of up to 11 is still possible, and it is not proven that the
+repair did it.** The plan had two marks, and neither is decided:
 
-**What this does not say.** The distance to GTO Wizard is about 33 bb/100 here, but results against the same opponent
-don't add up exactly, so this is not what the bot would lose against GTO Wizard. Slumbot may also have changed since
-2022. And the strategy for 200 big blinds was trained for this match (400,000 boards). It is not part of the default
-download, which ends at 100.
+1. *Adapting costs less than 5.* It cost 2.0, but its range goes down to 6.1.
+2. *The repair helps against Slumbot.* This compares both bots on the same hands of the first match, each hand counted
+   by how much more or less often the new bot would have bet that way. The new bot would have won 8.0 ± 8.0 more. The
+   range starts at -0.02, and all of it had to be above 0. The fault was also found on those hands, so they are not
+   independent. The plain difference of the matches is +13.0 ± 14.8.
+
+The old bot on the hands of the *second* match would have won 12.6 ± 6.3 less than the new one. That does not count for
+the mark. The old bot sometimes goes all in into a tiny pot and the new one hardly ever does, so such hands are missing
+there. That probably favours the new bot a little: in the first match, the 187 hands with a bet above eight times the
+pot added 1.8 ± 4.1 bb/100 to the old bot's result.
+
+The second mark was changed for this reason on the reviewer's advice, after 284 hands and before any score of the second
+match had been looked at. But the reviewer had already seen how the new bot does on 658 hands of the first match, +24 ±
+32 over the old one, when proposing it.
+
+**What the bot takes Slumbot for.** In the first match it was a weak player who "raises often, but folds to raises",
+from about hand 30 to the end. The reason was the size of Slumbot's bets: when it raised last before the flop and then
+bets on it, it bets about half the pot in 98% of the cases. The bot expected strong players to choose that size in about
+40%, and this type of weak player in 76 to 90%. In the second match it still starts with that mistake, but after about
+400 hands it sees a strong player, and keeps to that. It then adapts to single habits in which Slumbot differs from the
+bot's own strategy, and they are real: Slumbot folds 20% of its hands to a raise before the flop, not 29%, and it raises
+90% when it acts first before the flop, not 69%. In the first 100 hands adapting cost 124 ± 87, and in the last 9,000 it
+cost 1.6 ± 3.0. These two were looked at afterwards, and the first is a single start.
+
+**What this does not say.** The distance to GTO Wizard is about 20 bb/100 now, after 33, but results against the same
+opponent don't add up exactly, so this is not what the bot would lose against GTO Wizard. Slumbot may also have changed
+since 2022. And the strategy for 200 big blinds was trained for these matches (400,000 boards). It is not part of the
+default download, which ends at 100.
 
 "If it had not adapted" counts each hand by how much more or less often plain play would have bet that way. These counts
-are 0.999 ± 0.005 on average and have to be 1. This way of looking at the hands was added after the first 97 of them.
-One more hand was cut off when the machine restarted. In blocks of 1,000 hands the score was
-+1, -40, +10, -17, +3, -28, -8, -4, -39 and -18, and adapting changed it by -1, -15, 0, -24, -2, +7, -31, -7, -24 and
--17. The hands were played by commits 9e1f527 (the first 93) and 19c36cb, with the bot of main 32555ac, and scored
-by c155a18. They are kept with the project's files, in `slumbot-match`, with the plan written before the match.
+have to be 1 on average. They are 0.999 ± 0.005 in the first match and 1.000 ± 0.002 in the second, 1.000 ± 0.004 for
+the new bot on the first match's hands, and 0.998 ± 0.008 for the old bot on the second's. In the first match this way
+of looking at the hands was added after 97 of them.
+
+In blocks of 1,000 hands:
+
+| | Score | What the adapting changed |
+| --- | --- | --- |
+| First match | +1, -40, +10, -17, +3, -28, -8, -4, -39, -18 | -1, -15, 0, -24, -2, +7, -31, -7, -24, -17 |
+| Second match | -2, +5, +4, -14, 0, +7, -14, +16, -5, -6 | -5, +1, +3, 0, -6, -1, -16, +1, +3, +2 |
+
+The first match was played by commits 9e1f527 (93 hands) and 19c36cb, with the bot of main 32555ac, and scored by
+c155a18. One more hand was cut off when the machine restarted. The second was played and scored by 334fcaa, and no hand
+was cut off. The hands, scores and both plans, written before each match, are kept with the project's files in
+`slumbot-match`.
 
 ## Our long-trained strategy for 100 big blinds
 
