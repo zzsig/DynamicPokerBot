@@ -236,7 +236,8 @@ class Solution:
         sizes = {
             "streets": len(starts) - 1, "slots": slots,
             "end_count": 0 if cards.ends is None else len(cards.ends),
-            "river_cards": river_shape[0], "river_slots": river_slots, "river_hands": river_shape[2],
+            "river_cards": river_shape[0], "river_slots": river_slots,
+            "river_hands": river_shape[2],
             "river_end_width": 0 if cards.river_ends is None else cards.river_ends.shape[1],
             "most_rows": int(np.diff(starts).max()), "most_moves": int(table[:, 3].max())}
         order = np.random.default_rng(1).permutation(max(1, river_shape[0]))

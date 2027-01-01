@@ -1,7 +1,7 @@
 """Boards that differ only by the names of their suits, which the trained strategies treat as one.
 
-The cards here are numbers, as in `cards.CARD`. The order of the boards, the suits and the hands is the one of the
-strategies' files.
+The cards here are numbers, as in `cards.CARD`. The order of the boards, the suits and the hands is
+the one of the strategies' files.
 """
 
 from functools import lru_cache

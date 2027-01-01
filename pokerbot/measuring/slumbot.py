@@ -3,8 +3,8 @@
     python -m pokerbot.slumbot results/slumbot.jsonl --hands 1000 --solve --adapt --trained FOLDER
 
 Slumbot is Eric Jackson's work. It plays with 200 big blinds, which both players get back before
-every hand, so FOLDER needs a strategy for that size (see `pokerbot/strategies/depths.py`). Without one the bot
-plays its largest size, which is too careful with so many chips.
+every hand, so FOLDER needs a strategy for that size (see `pokerbot/strategies/depths.py`). Without
+one the bot plays its largest size, which is too careful with so many chips.
 
 Finished hands are added to the file. Starting again with the same file goes on where it stopped,
 and the adapting bot first learns from the hands in it. One hand is played at a time, with a pause
@@ -12,8 +12,8 @@ between requests, because the site is free and shared by everyone.
 
 The site is told nothing but the bot's actions. If it does not answer, nobody knows whether an
 action has arrived, so it is not sent again: the bot starts another hand. Every hand is noted in the
-file when it begins, and one that was not finished with the chips that the bot had put in. Such hands
-are long ones more often than not, so many of them would make the result unfair.
+file when it begins, and one that was not finished with the chips that the bot had put in. Such
+hands are long ones more often than not, so many of them would make the result unfair.
 
 The same command with `--score` plays nothing and works out the result without most of the luck (see
 `aivat`), from the hands in the file. That takes longer than playing them, so it can run next to the
@@ -64,8 +64,8 @@ def report(lines: list[dict], scores: list[dict] = ()) -> str:
     unfinished = sum("begun" in line for line in lines) - len(hands) - never_dealt
     if unfinished:
         chips = sum(line.get("paid", 0) for line in lines if "lost" in line)
-        text.append(f"{unfinished} more hands were not finished. The bot had put at least {chips:,} "
-                    "chips in them.")
+        text.append(f"{unfinished} more hands were not finished. The bot had put at least "
+                    f"{chips:,} chips in them.")
     if len(scores) < 2:
         return "\n".join(text)
     chips = [hand["winnings"] for hand in hands[:len(scores)]]
@@ -128,7 +128,8 @@ def score_all(make_bot, hands: list[dict], path: Path, setup: dict, workers: int
         raise SystemExit("Slumbot's cards are missing in some hands, so the luck cannot be removed")
     version = commit()
     if not version:
-        raise SystemExit("The scores note the version of the code, which needs a copy made with git")
+        raise SystemExit("The scores note the version of the code, which needs a copy made "
+                         "with git")
     setup = setup | {"commit": version}
     first, *scores = read_file(path) or [setup]
     if first != setup:

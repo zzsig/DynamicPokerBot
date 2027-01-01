@@ -21,7 +21,8 @@ def add_strategy_options(parser: argparse.ArgumentParser, solve: bool = True) ->
     choice.add_argument("--trained", type=Path, metavar="FOLDER",
                         help="play another strategy we trained ourselves, not the one that "
                              "`python -m pokerbot.download` fetches: one for 100 big blinds "
-                             "(pokerbot/trained.py) or several sizes (pokerbot/depths.py)")
+                             "(pokerbot/strategies/trained.py) or several sizes "
+                             "(pokerbot/strategies/depths.py)")
     choice.add_argument("--published", dest="gaps", action="store_const", const="nearest",
                         help="play the published strategy that `python -m pokerbot.baseline` "
                              "fetches")

@@ -1,8 +1,8 @@
 """Take most of the luck out of hands that the bot has finished, so that fewer of them are needed.
 
-`luck.py` takes out the luck of the board cards. This removes much more, because it also uses how the
-bot plays. It is a form of AIVAT (Burch and others, 2018, https://arxiv.org/abs/1612.06915), the method
-that the well-known matches between poker programs were scored with. Three kinds of luck go:
+`luck.py` takes out the luck of the board cards. This removes much more, because it also uses how
+the bot plays. It is a form of AIVAT (Burch and others, 2018, https://arxiv.org/abs/1612.06915), the
+method that the well-known matches between poker programs were scored with. Three kinds of luck go:
 
 - Which hand the bot had. The other player never knew it, so the same betting could have happened
   with every hand that the bot plays this way. A showdown counts as the average over all of them,
@@ -13,9 +13,9 @@ that the well-known matches between poker programs were scored with. Three kinds
 
 For the last two, a rough guess says what a situation is worth. Each time chance decides, the guess
 after it is compared with the average guess over everything that could have happened. That average
-difference is exactly zero, whatever the guess, so a bad guess removes less luck but does not make the
-result unfair. The other player's cards must be known in every hand, also after a fold. What stays in
-is the luck of the cards they were dealt and of their choices.
+difference is exactly zero, whatever the guess, so a bad guess removes less luck but does not make
+the result unfair. The other player's cards must be known in every hand, also after a fold. What
+stays in is the luck of the cards they were dealt and of their choices.
 """
 
 from dataclasses import dataclass, replace
@@ -36,7 +36,8 @@ from pokerbot.strategies.pushfold import CLASS_INDEX, tables
 LEAST_TRUST = 0.001
 
 # The bot's choices are named by what it did.
-PARTS = tuple(f"{street} {what}" for street in STREETS for what in ("cards", "fold", "stay", "raise")
+PARTS = tuple(f"{street} {what}"
+              for street in STREETS for what in ("cards", "fold", "stay", "raise")
               if (street, what) != ("preflop", "cards"))
 # How much each part of the guess counts. Any numbers are fair. These removed the most luck when the
 # strategy for 200 big blinds played itself (fitted by this file's version in be588dd).
@@ -79,7 +80,8 @@ def outcomes(theirs, board) -> np.ndarray:
 
 
 def chances(bot, view: View, hands: np.ndarray) -> dict:
-    """The bot's chance of each action with each of COMBOS, worked out where `hands` is above zero."""
+    """The bot's chance of each action with each of COMBOS, worked out where `hands` is above
+    zero."""
     strategy = bot.strategy
     shifts = isinstance(bot, AdaptiveBot) and bot.model.trust > LEAST_TRUST
     spot, decisions = strategy.spot(view), {}

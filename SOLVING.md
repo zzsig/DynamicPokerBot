@@ -5,7 +5,7 @@ and bets. `--solve` does this on the turn and river, and `--solve flop` on the f
 solves the turn and river by default (`--no-solve` turns it off). The commands for measuring only solve when
 asked to. It works on every stored strategy and with any stack.
 
-`pokerbot/search.py` describes the method, and `pokerbot/solver.py` and `pokerbot/flop.py` the two solvers.
+The code is in `pokerbot/solving`: `search.py` describes the method, and `solver.py` and `flop.py` the two solvers.
 
 All results are in big blinds per 100 hands with 95% ranges. "Published" is the strategy of CFR-NLHE-6max,
 "trial" the first one that we trained (2.7 billion deals), "long-trained" the longer run after it (11.7
@@ -60,8 +60,8 @@ Its winnings are a lower bound on what the bot can lose, so a better attacker ma
 | Default | 50 | 2,000 | +53.8 ± 49.0 | -50.0 ± 42.6 | **-103.7 ± 50.6** |
 | Default | 20 | 2,000 | +2.4 ± 23.6 | -35.3 ± 23.3 | **-37.7 ± 22.1** |
 
-Below 100 big blinds, the long-trained strategy is fitted to the stack ([stacks.py](pokerbot/stacks.py)), and the
-default one uses the nearest size ([depths.py](pokerbot/depths.py)).
+Below 100 big blinds, the long-trained strategy is fitted to the stack ([stacks.py](pokerbot/strategies/stacks.py)), and the
+default one uses the nearest size ([depths.py](pokerbot/strategies/depths.py)).
 
 Other attackers, at 100 big blinds. "Shared sizes" are 0.33, 0.5, 0.75, 1, 1.5 and 2.5 pots and all in, most of
 which the solver does not consider:

@@ -18,12 +18,13 @@ from pokerbot.game.table import STACK
 class TypeModel(Beliefs):
     """Which type of `player_types` the opponent is and, within each type, which habits they have.
 
-    What a type expects in one spot follows from its habits there, weighed by how well they explain what
-    was seen. How well its expectations come true decides how likely the type is. So a few hands in some
-    spots are enough to expect something in all others.
+    What a type expects in one spot follows from its habits there, weighed by how well they explain
+    what was seen. How well its expectations come true decides how likely the type is. So a few
+    hands in some spots are enough to expect something in all others.
 
-    In the sums written with `einsum`, t stands for a type, h for a set of habits (or for the baseline type, a
-    leak), a for an action, x and s for a step of strength, k for a taste in bet sizes and z for a size.
+    In the sums written with `einsum`, t stands for a type, h for a set of habits (or for the
+    baseline type, a leak), a for an action, x and s for a step of strength, k for a taste in bet
+    sizes and z for a size.
     """
 
     def __init__(self, prior: Prior, settings: LearningSettings = LearningSettings()):
@@ -36,7 +37,8 @@ class TypeModel(Beliefs):
         # Log weights of the habits in each spot, one row for each type.
         self._habits = {spot: np.zeros((len(common), SAMPLES)) for spot in SPOTS}
         self._leaks = {spot: np.zeros(self.types.strategies * LEAKS) for spot in SPOTS}
-        # The same for the sizes that they like to bet (`TASTES`). Here the baseline type has a row too.
+        # The same for the sizes that they like to bet (`TASTES`). Here the baseline type has a row
+        # too.
         with np.errstate(divide="ignore"):  # some tastes are only for the baseline type
             self._taste_start = np.log(taste_chances(len(common)))
         self._tastes = {spot: np.zeros(self._taste_start.shape) for spot in SPOTS}
@@ -63,9 +65,9 @@ class TypeModel(Beliefs):
     def by_strength(self, state: PublicState, seat: int, strength: np.ndarray) -> np.ndarray:
         """The three chances, along a new last axis, for hands of any strengths.
 
-        This is for spots after the flop, because before it people don't rank hands by strength. It is for
-        an opponent who is of one of the types. If they are close to the baseline instead, they act about at
-        `near_rates`. The last of `shares` is the chance of that.
+        This is for spots after the flop, because before it people don't rank hands by strength. It
+        is for an opponent who is of one of the types. If they are close to the baseline instead,
+        they act about at `near_rates`. The last of `shares` is the chance of that.
         """
         rules = self._expected(state, seat)[0][:-1]
         # Not taken from `shares`, which can all be 0 for the weak types after a long session.
@@ -76,7 +78,8 @@ class TypeModel(Beliefs):
         return self._expected(state, seat)[1]
 
     def _expected(self, state, seat):
-        """What each type does by step of strength, and how often the baseline type acts each way."""
+        """What each type does by step of strength, and how often the baseline type acts each
+        way."""
         kind, size = kind_of(state, seat)
         situation, can_raise = state.situation(seat), state.can_raise(seat)
         key = kind, size, can_raise, situation
@@ -91,12 +94,15 @@ class TypeModel(Beliefs):
         return self._cache[key]
 
     def bet_sizes(self, state: PublicState, seat: int) -> np.ndarray:
-        """How likely a bet or raise has each size, by type and strength, as far as their taste is known."""
+        """How likely a bet or raise has each size, by type and strength, as far as their taste is
+        known."""
         kind, size = kind_of(state, seat)
         key = "sizes", kind, size
         if key not in self._cache:
-            tastes = np.array([softmax(row) for row in self._tastes[spot_of(kind)] + self._taste_start])
-            self._cache[key] = np.einsum("tk,tksz->tsz", tastes, self.types.sizes_by_taste(kind, size))
+            scores = self._tastes[spot_of(kind)] + self._taste_start
+            tastes = np.array([softmax(row) for row in scores])
+            self._cache[key] = np.einsum("tk,tksz->tsz", tastes,
+                                         self.types.sizes_by_taste(kind, size))
         return self._cache[key]
 
     def chances(self, state, seat, weights):
@@ -117,8 +123,10 @@ class TypeModel(Beliefs):
         self.seen += len(reader.decisions)
         self._cache = {}
 
-    def _learn_habits(self, state: PublicState, seat: int, action: int, strengths: np.ndarray) -> None:
-        """Weigh each type's habits, and the leaks of the baseline type, by how likely they made `action`."""
+    def _learn_habits(self, state: PublicState, seat: int, action: int,
+                      strengths: np.ndarray) -> None:
+        """Weigh each type's habits, and the leaks of the baseline type, by how likely they made
+        `action`."""
         kind, size = kind_of(state, seat)
         spot, can_raise = spot_of(kind), state.can_raise(seat)
         rules = self.types.rules(kind, size, can_raise)[action]
@@ -126,7 +134,8 @@ class TypeModel(Beliefs):
         near = self.types.near_rules(kind, size, can_raise)[action]
         self._leaks[spot] += np.log(near @ strengths[-1])
 
-    def _learn_tastes(self, state: PublicState, seat: int, sizes: slice, strengths: np.ndarray) -> None:
+    def _learn_tastes(self, state: PublicState, seat: int, sizes: slice,
+                      strengths: np.ndarray) -> None:
         """Weigh each type's tastes by how likely they made a bet of one of these sizes."""
         kind, size = kind_of(state, seat)
         chances = self.types.sizes_by_taste(kind, size)[..., sizes].sum(axis=-1)
@@ -141,7 +150,8 @@ class TypeModel(Beliefs):
 
 
 def _strengths(state: PublicState, weights: np.ndarray, shown) -> np.ndarray:
-    """The chance of each step of strength for each type, whose hands have the chances in a row of `weights`."""
+    """The chance of each step of strength for each type, whose hands have the chances in a row of
+    `weights`."""
     steps = hand_steps(state.board)
     return np.array([step_chances(steps, row, shown, STEPS) for row in weights])
 
@@ -156,7 +166,8 @@ class TypeReader(HandReader):
     def __init__(self, beliefs: TypeModel, *hand):
         self._shares = beliefs.shares
         self.by_type = []
-        # For each bet or raise after the flop: the state, the sizes it stands for, and each type's hands then.
+        # For each bet or raise after the flop: the state, the sizes it stands for, and each type's
+        # hands then.
         self.sizes = []
         super().__init__(beliefs, *hand)
 
@@ -186,8 +197,9 @@ class TypeReader(HandReader):
     def _saw_size(self, raise_to: int) -> None:
         """Take in what the size of a bet or raise says about the hand and the type.
 
-        This is not part of the chance in `decisions`, as the other models don't foresee sizes. Someone who
-        goes all in might have bet more with more chips, so that stands for its own size and all larger ones.
+        This is not part of the chance in `decisions`, as the other models don't foresee sizes.
+        Someone who goes all in might have bet more with more chips, so that stands for its own size
+        and all larger ones.
         """
         state, seat = self.state, self.opponent
         size = size_bin(state, seat, raise_to)

@@ -21,9 +21,10 @@ from random import Random
 
 import eval7
 
+# In this order, so that `score.people_version` still gives this code the version of older results.
 from pokerbot.game.cards import EVAL7, RANKS, preflop_class
-from pokerbot.game.table import BIG_BLIND, FOLD, STREETS, PlayerActed, View
 from pokerbot.strategies.strategy import Decision
+from pokerbot.game.table import BIG_BLIND, FOLD, STREETS, PlayerActed, View
 
 HANDS_OF = {"pair": 6, "s": 4, "o": 12}  # how many ways to deal each sort of starting hand
 # How good a hand feels, from 0 to 1. Bets and calls start at some point on this scale.

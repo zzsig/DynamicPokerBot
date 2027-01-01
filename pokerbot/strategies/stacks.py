@@ -5,9 +5,9 @@
 - 100 big blinds: the strategy itself, unchanged.
 - All in before the flop: up to `Settings.push_fold` the button goes all in or folds, and with any
   stack the big blind answers the button's all-in, both as solved in `pushfold`.
-- Anything else: what the strategy would do with the same cards and betting at 100 big blinds, fitted
-  to the real stack. A bet that would put in most of the stack becomes all in, and a raise that is
-  no longer possible becomes a call.
+- Anything else: what the strategy would do with the same cards and betting at 100 big blinds,
+  fitted to the real stack. A bet that would put in most of the stack becomes all in, and a raise
+  that is no longer possible becomes a call.
 
 The last one is a stopgap. The strategy does not know that the stacks are short, so it overrates
 hands that need later bets to pay off. MEASUREMENTS.md says how much that costs.

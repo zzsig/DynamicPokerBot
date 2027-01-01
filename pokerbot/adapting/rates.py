@@ -15,14 +15,15 @@ from pokerbot.game.cards import COMBOS
 from pokerbot.game.public import FOLD_, PASSIVE_, RAISE_, HandRecord
 
 GROUPS = ("free", "facing a bet")
-# The candidates for `bluff` and for `loose`, the shares of raises and of other decisions that are made without
-# regard to the cards.
+# The candidates for `bluff` and for `loose`, the shares of raises and of other decisions that are
+# made without regard to the cards.
 LOOSENESS = (0.1, 0.35, 0.65, 0.95)
 SMALLEST_RATE = 0.005
 
 
 def legal_mask(situation: str) -> np.ndarray:
-    """1 for each of folding, passive play and raising that makes sense there, and 0 for the others."""
+    """1 for each of folding, passive play and raising that makes sense there, and 0 for the
+    others."""
     return np.array([" free" not in situation, True, "all-in" not in situation], dtype=float)
 
 
@@ -32,7 +33,8 @@ def group(situation: str) -> str:
 
 
 def normalize(rates: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Rates that add up to 1, with none for what `mask` rules out and a little for everything else."""
+    """Rates that add up to 1, with none for what `mask` rules out and a little for everything
+    else."""
     rates = np.maximum(rates, SMALLEST_RATE) * mask
     return rates / rates.sum()
 
@@ -48,7 +50,8 @@ def habit_chances(weights, order, rates, bluff: float, loose: float) -> np.ndarr
     # From here to the end of the function, hands go from weak to strong.
     chance = weights[order]
     chance = chance / chance.sum()
-    # The strongest hands that make up `raise_rate` of all: 1 for each hand inside, a part for the one on the edge.
+    # The strongest hands that make up `raise_rate` of all: 1 for each hand inside, a part for the
+    # one on the edge.
     strongest = (np.clip(np.cumsum(chance) - (1 - raise_rate), 0, chance)
                  / np.where(chance > 0, chance, 1.0))
     raising = (1 - bluff) * strongest + bluff * raise_rate
@@ -126,6 +129,8 @@ class OtherStyle(RateBeliefs):
 
 def style_likelihood(beliefs: RateBeliefs, record: HandRecord) -> np.ndarray:
     """The log chance of the shown cards for each (bluff, loose) pair."""
-    return np.array([[
-        math.log(shown_chance(OtherStyle(beliefs, bluff, loose).read_record(record).weights, record.shown))
-        for loose in LOOSENESS] for bluff in LOOSENESS])
+    def chance(bluff: float, loose: float) -> float:
+        reader = OtherStyle(beliefs, bluff, loose).read_record(record)
+        return math.log(shown_chance(reader.weights, record.shown))
+
+    return np.array([[chance(bluff, loose) for loose in LOOSENESS] for bluff in LOOSENESS])

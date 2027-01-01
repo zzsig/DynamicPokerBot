@@ -65,7 +65,8 @@ def self_play(strategy, seed: int, index: int) -> list[HandRecord]:
 
 def measure_rates(records: list[HandRecord]) -> dict[str, np.ndarray]:
     """How often the other player folds, plays passively and raises in each situation."""
-    counts = defaultdict(lambda: np.ones(3))  # once more than seen, so that nothing legal has no chance
+    # Everything counts once more than it was seen, so that nothing legal has no chance.
+    counts = defaultdict(lambda: np.ones(3))
     for record in records:
         for state, event in walk(record.history, record.button):
             if isinstance(event, PlayerActed) and event.seat != record.seat:

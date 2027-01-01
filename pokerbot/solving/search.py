@@ -1,7 +1,7 @@
 """Work out the later streets while playing, instead of looking them up.
 
-Before the turn, or before the flop with `Settings.first_street`, the bot follows a stored
-strategy. From then on, `SearchStrategy` solves the hand it is in, with the real board, pot and bets:
+Before the turn, or before the flop with `Settings.first_street`, the bot follows a stored strategy.
+From then on, `SearchStrategy` solves the hand it is in, with the real board, pot and bets:
 
 1. It works out how likely each player is to hold every hand, from what the stored strategy does
    with that hand in the betting so far.
@@ -217,7 +217,8 @@ class SearchStrategy(Strategy):
         return self._solutions.get((seat, button, stack, start, extra), make)
 
     def _bot_sizes(self, seat: int, stack: int, street: str, pot: int) -> BotSizes | None:
-        """Bets that only the bot, in `seat`, considers on a street that starts with `pot` in the middle."""
+        """Bets that only the bot, in `seat`, considers on a street that starts with `pot` in the
+        middle."""
         return None
 
     def _solution(self, button: int, stack: int, start, other: int, solve,

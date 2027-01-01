@@ -4,15 +4,16 @@ Three models learn side by side:
 
 - `TypeModel` weighs a few hundred imagined players, most of them of a common weak type, by how well
   each explains what was seen. It has an idea of the opponent within a few hands.
-- `LeakModel` starts from strong play and looks for a leak: folding or raising more or less often than a
-  strong player would with the same hands. It suits a player close to the baseline with a leak.
+- `LeakModel` starts from strong play and looks for a leak: folding or raising more or less often
+  than a strong player would with the same hands. It suits a player close to the baseline with a
+  leak.
 - `StrengthModel` looks for the hand strengths at which the opponent folds and raises, and how
   often they ignore their cards. It suits a player who follows simple rules of their own, and it
   carries what it learns from one situation to all others.
 
 The last two know nothing about types of player, so they start slower, but no player is too odd for
-them. `OpponentModel` uses the one that predicts the opponent best, with a head start for `TypeModel`.
-Old evidence fades, so the model can follow a change of style.
+them. `OpponentModel` uses the one that predicts the opponent best, with a head start for
+`TypeModel`. Old evidence fades, so the model can follow a change of style.
 """
 
 import math
@@ -28,11 +29,12 @@ from pokerbot.game.public import HandRecord
 from pokerbot.game.table import STACK
 
 PLENTY = 1e6  # so many decisions that `evidence` holds nothing back
-# A habit holds in every pot, or only in pots of up to one of these sizes (in chips, with the bet to call).
+# A habit holds in every pot, or only in pots of up to one of these sizes (in chips, with the bet to
+# call).
 POTS = (500, 700, 1000, 1400, 2000, 2800, 4000, 5600)
-# The starting chance that it holds in every pot, for each model. The sizes share the rest equally. Real people of
-# the types keep their habits in big pots (see "Settings" in ADAPTIVE.md). Someone who otherwise plays well
-# may play better, or stop pretending, when it gets expensive.
+# The starting chance that it holds in every pot, for each model. The sizes share the rest equally.
+# Real people of the types keep their habits in big pots (see "Settings" in ADAPTIVE.md). Someone
+# who otherwise plays well may play better, or stop pretending, when it gets expensive.
 EVERY_POT = {"types": 0.98, "leaks": 0.5, "strength": 0.5}
 
 
@@ -57,7 +59,8 @@ class OpponentModel(Beliefs):
     def usual(self) -> Beliefs:
         """The player with nothing to gain from that the best model's read is compared with.
 
-        A read with a leak is compared with the same strong play without it, so that nothing else differs.
+        A read with a leak is compared with the same strong play without it, so that nothing else
+        differs.
         """
         return self.strong_play if self.best == "leaks" else self.prior
 
@@ -65,8 +68,8 @@ class OpponentModel(Beliefs):
     def best(self) -> str:
         """The model that has predicted this opponent best.
 
-        If that is the type model, and it takes them for a strong player, there is nothing to gain by
-        it. Then another model that is trusted, because it found a large leak, goes first.
+        If that is the type model, and it takes them for a strong player, there is nothing to gain
+        by it. Then another model that is trusted, because it found a large leak, goes first.
         """
         best = max(self.gains, key=self.gains.get)
         if best == "types" and self.models["types"].shares[-1] > 0.5:
@@ -83,13 +86,13 @@ class OpponentModel(Beliefs):
     def trust_in_pot(self, pot: int) -> float:
         """As `trust`, for a decision in a pot of this many chips, counting the bet to call.
 
-        Someone may show a habit only while it is cheap, for example to mislead. So the habit has to predict
-        better than strong play in large pots too. It is taken to hold up to some size, which is learned, or
-        in every pot. So the trust never grows with the pot.
+        Someone may show a habit only while it is cheap, for example to mislead. So the habit has to
+        predict better than strong play in large pots too. It is taken to hold up to some size,
+        which is learned, or in every pot. So the trust never grows with the pot.
         """
         every = EVERY_POT[self.best]
-        # The log weight of a habit that holds up to each of POTS, and last of one that holds in every pot. Up to
-        # its limit it predicts as the model does, and beyond it like strong play.
+        # The log weight of a habit that holds up to each of POTS, and last of one that holds in
+        # every pot. Up to its limit it predicts as the model does, and beyond it like strong play.
         limits = np.cumsum(self.by_pot[self.best])
         limits[:-1] += math.log((1 - every) / len(POTS))
         limits[-1] += math.log(every)
@@ -99,10 +102,10 @@ class OpponentModel(Beliefs):
     def _trust_in(self, name: str) -> float:
         """The type model says so itself, by how unlikely it finds a player close to the baseline.
 
-        The others are trusted once they have predicted this opponent better than the prior. But they do
-        that against any strong player whose strategy is not the bot's own, and shifting for such a
-        difference only costs. So if the opponent seems strong, the others also have to predict them
-        better than strong play without a leak does.
+        The others are trusted once they have predicted this opponent better than the prior. But
+        they do that against any strong player whose strategy is not the bot's own, and shifting for
+        such a difference only costs. So if the opponent seems strong, the others also have to
+        predict them better than strong play without a leak does.
         """
         types = self.models["types"]
         strong = float(types.shares[-1])
@@ -110,7 +113,8 @@ class OpponentModel(Beliefs):
             return 1 - strong if types.seen else 0.0
         settings = self.settings
         over_prior = _within_one(self.gains[name] / settings.trust_needed)
-        over_strong = _within_one((self.over_strong[name] - settings.strong_margin) / settings.trust_needed)
+        over_strong = _within_one((self.over_strong[name] - settings.strong_margin)
+                                  / settings.trust_needed)
         return min(over_prior, 1 - strong * (1 - over_strong))
 
     def chances(self, state, seat, weights):
@@ -122,8 +126,8 @@ class OpponentModel(Beliefs):
     def evidence(self, situation: str) -> float:
         """How many decisions of this kind the best model goes by.
 
-        The others start from how people usually act, or from strong play. So nothing speaks for holding
-        them back but the doubt that is in `trust`.
+        The others start from how people usually act, or from strong play. So nothing speaks for
+        holding them back but the doubt that is in `trust`.
         """
         return self.models["strength"].evidence(situation) if self.best == "strength" else PLENTY
 
@@ -145,10 +149,12 @@ class OpponentModel(Beliefs):
             model.learn(record, decisions[name])
 
     def _compare_pots(self, name: str, seat: int, decisions) -> None:
-        """Take in how much better than strong play the model foresaw each of the opponent's actions.
+        """Take in how much better than strong play the model foresaw each of the opponent's
+        actions.
 
-        Both go by the hands that the model expected before it, so only this one action counts. Someone with a
-        habit in small pots holds other hands in large ones, which the model is right about.
+        Both go by the hands that the model expected before it, so only this one action counts.
+        Someone with a habit in small pots holds other hands in large ones, which the model is right
+        about.
         """
         known = self.by_pot[name]
         for state, weights, action, chance in decisions:
@@ -157,7 +163,8 @@ class OpponentModel(Beliefs):
             known[np.searchsorted(POTS, state.pot(seat))] += math.log(chance / strong)
 
     def _judge(self, name: str, gains: np.ndarray) -> None:
-        """Take in how much better than the prior a model has predicted a hand. Drop a read that fails."""
+        """Take in how much better than the prior a model has predicted a hand. Drop a read that
+        fails."""
         self.gains[name] = _add_up(self.gains[name], gains, self.settings.trust_memory)
         if self.gains[name] < -self.settings.surprise:
             # The opponent does not play as learned, or no longer does: mostly start again.

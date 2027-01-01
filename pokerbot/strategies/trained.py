@@ -1,6 +1,6 @@
 """Play a strategy that we trained ourselves, for one stack size.
 
-`pokerbot.all_hands` trains it. The files have the format of slumbot2019
+`pokerbot/training/all_hands.py` trains it. The files have the format of slumbot2019
 (https://github.com/ericgjackson/slumbot2019, MIT licence), a C++ trainer that prepares the betting
 tree and the card groups. Nothing from it is copied into this repository.
 

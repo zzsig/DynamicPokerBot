@@ -136,7 +136,8 @@ class KnownPlayer:
 
 
 class Spot:
-    """A hand that has reached the flop or the turn, with the hands that both players can have there.
+    """A hand that has reached the flop or the turn, with the hands that both players can have
+    there.
 
     The bot is in seat 0. `ours` and `theirs` say how likely it is to have each of `holes` and the
     person each of `COMBOS`, so that together they add up to 1 over all pairs without a shared card.
@@ -207,7 +208,8 @@ class Spot:
             kept = min(1.0, size / LEAST)
             # Every way to play draws the same number for the same line.
             if kept and Random(f"{self.name}-keep-{step}").random() < kept:
-                # It counts for the lines left out, and is more likely to be followed further for it.
+                # It counts for the lines left out, and is more likely to be followed further for
+                # it.
                 total += self._follow(after, decide, mine / kept, their, step)
         return total
 
@@ -261,8 +263,8 @@ def play_spot(strategy, prior, person, players, hands: int, name: str,
               stack: int = STACK, theirs=None) -> np.ndarray:
     """Chips won from `street` on per hand dealt, by each of `players`, after 0 to `hands` hands.
 
-    `person` is someone from `weak`, or one of `NEAR_GTO`. Those play the strategy `theirs`, which is
-    the bot's own if it isn't given.
+    `person` is someone from `weak`, or one of `NEAR_GTO`. Those play the strategy `theirs`, which
+    is the bot's own if it isn't given.
     """
     model, rng = OpponentModel(prior), Random(f"turns-{name}")
     learner = AdaptiveBot(strategy, model)

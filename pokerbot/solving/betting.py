@@ -56,8 +56,9 @@ def build(level: int, first: int, sizes: Sizes, river: Sizes | None = None,
           stack: int = STACK, bot: BotSizes | None = None) -> Node:
     """The betting on a street that starts with `level` chips in from each player.
 
-    `first` is the seat that acts first. `river` gives the sizes for the river if this is the turn. `extra`
-    adds raises, by path. `stack` is what both players started the hand with. `bot` gives one player other sizes.
+    `first` is the seat that acts first. `river` gives the sizes for the river if this is the turn.
+    `extra` adds raises, by path. `stack` is what both players started the hand with. `bot` gives
+    one player other sizes.
     """
     return _Street(level, first, sizes, river, extra or {}, stack, bot).situation(
         (), (0, 0), first, BIG_BLIND, 0, False)
@@ -78,8 +79,9 @@ class _Street:
     def situation(self, path, bets, player, step, raises, checked) -> Node:
         """The situation after the moves in `path`, where `player` acts, with all that can follow.
 
-        `bets` is what each player has bet on this street, `step` the least to raise by, and `raises` how many
-        bets and raises there were. `checked` says whether another check or call ends the street.
+        `bets` is what each player has bet on this street, `step` the least to raise by, and
+        `raises` how many bets and raises there were. `checked` says whether another check or call
+        ends the street.
         """
         put_in = (self.level + bets[0], self.level + bets[1])
         node = Node(ACTS, player, put_in, path)
@@ -96,12 +98,14 @@ class _Street:
                 child = self.situation(after, bets, 1 - player, step, raises, True)
             else:
                 raised = (move, theirs) if player == 0 else (theirs, move)
-                child = self.situation(after, raised, 1 - player, max(step, move - theirs), raises + 1, True)
+                child = self.situation(after, raised, 1 - player, max(step, move - theirs),
+                                       raises + 1, True)
             node.children.append(child)
         return node
 
     def _raises(self, path, bets, player, step, raises) -> list[int]:
-        """The bets or raises that `player` may make, each as the total bet on the street that it leads to."""
+        """The bets or raises that `player` may make, each as the total bet on the street that it
+        leads to."""
         mine, theirs = bets[player], bets[1 - player]
         limit = self.stack - self.level
         if theirs >= limit:
@@ -123,7 +127,8 @@ class _Street:
         if self.river is None or level >= self.stack:
             return Node(SHOWDOWN, -1, (level, level), path)
         node = Node(RIVER_COMES, -1, (level, level), path)
-        node.river = build(level, self.first, self.river, stack=self.stack, bot=self.bot and self.bot.next)
+        node.river = build(level, self.first, self.river, stack=self.stack,
+                           bot=self.bot and self.bot.next)
         return node
 
 

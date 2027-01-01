@@ -1,9 +1,9 @@
 """The adapting bot: starts as the baseline strategy and shifts its betting to the opponent.
 
 For each decision it works out what every action is worth against the opponent as learned, and
-against a player with the baseline's own habits. It moves only toward an action that gains from
-the difference between the two, so faults of the rough value estimate partly cancel, and with
-nothing learned the bot plays the baseline exactly. How far it moves grows with the evidence, up to a cap.
+against a player with the baseline's own habits. It moves only toward an action that gains from the
+difference between the two, so faults of the rough value estimate partly cancel, and with nothing
+learned the bot plays the baseline exactly. How far it moves grows with the evidence, up to a cap.
 """
 
 from dataclasses import dataclass
@@ -26,14 +26,15 @@ class AdaptSettings:
     # read is compared with, were measured at full stacks. So those hands are neither learned from
     # nor adapted to.
     smallest_stack: int = 50 * BIG_BLIND
-    # Solving against the opponent's habits (`exploit`) still wins from them with shorter stacks, down
-    # to this one. It uses what was learned with longer ones.
+    # Solving against the opponent's habits (`exploit`) still wins from them with shorter stacks,
+    # down to this one. It uses what was learned with longer ones.
     smallest_solved: int = 10 * BIG_BLIND
-    # Solving uses habits only with more trust than this. With less it would hardly change the plan, but
-    # it splits its work over two steps, so it would play worse than plain solving and take longer.
+    # Solving uses habits only with more trust than this. With less it would hardly change the plan,
+    # but it splits its work over two steps, so it would play worse than plain solving and take
+    # longer.
     smallest_trust: float = 0.05
-    # The next two are bold: they win more from weak players than 0.8 and 20 did, but someone who knows
-    # exactly how the bot plays wins more from them too (run F in ADAPTIVE.md).
+    # The next two are bold: they win more from weak players than 0.8 and 20 did, but someone who
+    # knows exactly how the bot plays wins more from them too (run F in ADAPTIVE.md).
     cap: float = 0.95  # the most probability that may ever move away from the baseline
     evidence_needed: float = 10.0  # decisions seen for half of the cap
     worthwhile: float = 2 * BIG_BLIND  # expected gain, in chips, for half of the move
@@ -47,7 +48,7 @@ class AdaptSettings:
 class Values:
     chips: np.ndarray  # expected winnings of each action, for the whole hand
     situations: tuple[tuple[str, ...], ...]  # the opponent decisions each action depends on
-    pots: tuple[int, ...]  # the pot in which the opponent answers each action, once they have called
+    pots: tuple[int, ...]  # the pot in which the opponent answers each action, with their call
 
 
 def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
@@ -77,10 +78,11 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
 
 def _raise_value(view: View, after: PublicState, answers: np.ndarray, outcomes: np.ndarray,
                  settings: AdaptSettings) -> float:
-    """What a raise that leads to `after` earns. `answers` has the chance of each hand with each answer.
+    """What a raise that leads to `after` earns. `answers` has the chance of each hand with each
+    answer.
 
-    The opponent may fold, call, or raise again. If they raise again the bot is taken to fold or to call
-    a pot-sized raise, whichever is better.
+    The opponent may fold, call, or raise again. If they raise again the bot is taken to fold or to
+    call a pot-sized raise, whichever is better.
     """
     folds, calls, raises = answers.T
     total = after.paid[view.seat]
@@ -96,7 +98,8 @@ def _raise_value(view: View, after: PublicState, answers: np.ndarray, outcomes: 
 
 
 def _played_on(view: View, result: float, total: int, settings: AdaptSettings) -> float:
-    """An average showdown result, allowing for the betting still to come once each has put in `total`.
+    """An average showdown result, allowing for the betting still to come once each has put in
+    `total`.
 
     A hand that is behind loses more than its share: it gets bet at, and often gives up.
     """
@@ -106,12 +109,14 @@ def _played_on(view: View, result: float, total: int, settings: AdaptSettings) -
 
 
 def shift(baseline: np.ndarray, learned: np.ndarray, usual: np.ndarray, evidence: np.ndarray,
-          trust: np.ndarray, settings: AdaptSettings, allowed: np.ndarray | None = None) -> np.ndarray:
+          trust: np.ndarray, settings: AdaptSettings,
+          allowed: np.ndarray | None = None) -> np.ndarray:
     """Move probability from the baseline toward the best action against this opponent.
 
-    `learned` and `usual` are each action's value against the learned opponent and against one
-    with the baseline's habits. `evidence` and `trust` are for each action too. The total moved is never
-    more than `settings.cap`. `allowed` marks the actions it may move toward, all of them by default.
+    `learned` and `usual` are each action's value against the learned opponent and against one with
+    the baseline's habits. `evidence` and `trust` are for each action too. The total moved is never
+    more than `settings.cap`. `allowed` marks the actions it may move toward, all of them by
+    default.
     """
     # Actions the baseline mixes should be worth about the same against the usual opponent. The
     # ones it avoids keep their estimated shortfall.
@@ -124,7 +129,8 @@ def shift(baseline: np.ndarray, learned: np.ndarray, usual: np.ndarray, evidence
     gain = min(float(value[best] - baseline @ value), float(learned[best] - baseline @ learned))
     if gain <= 0 or trust[best] <= 0:
         return baseline
-    # Each of the last two parts is 0 with nothing, half with `evidence_needed` or `worthwhile`, and nears 1.
+    # Each of the last two parts is 0 with nothing, half with `evidence_needed` or `worthwhile`, and
+    # nears 1.
     seen = float(evidence[best])
     move = (settings.cap * trust[best] * seen / (seen + settings.evidence_needed)
             * gain / (gain + settings.worthwhile))
@@ -165,12 +171,14 @@ class AdaptiveBot(GtoBot):
             for names in learned.situations])
         # Folding depends on what the other actions are worth, so it needs the same evidence.
         evidence[evidence == 0] = evidence.max()
-        # A raise over a bet starts a big pot, and one step of looking ahead overrates it by far. So the
-        # bot never raises over bets more often than the baseline. This covers the button's first raise
-        # too, because the small blind still has chips to call (see run D in ADAPTIVE.md).
+        # A raise over a bet starts a big pot, and one step of looking ahead overrates it by far. So
+        # the bot never raises over bets more often than the baseline. This covers the button's
+        # first raise too, because the small blind still has chips to call (see run D in
+        # ADAPTIVE.md).
         allowed = np.array([action.kind != "raise" or not view.to_call for action in base.actions])
-        # The opponent answers a bet in a larger pot, where they may not have the habit. So the bot moves
-        # toward the bet less, and counts on what it usually wins as far as the habit is in doubt.
+        # The opponent answers a bet in a larger pot, where they may not have the habit. So the bot
+        # moves toward the bet less, and counts on what it usually wins as far as the habit is in
+        # doubt.
         trust = np.array([model.trust_in_pot(pot) for pot in learned.pots])
         expected = usual.chips + trust / trust.max() * (learned.chips - usual.chips)
         probabilities = shift(np.array(base.probabilities), expected, usual.chips, evidence, trust,

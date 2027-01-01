@@ -1,4 +1,5 @@
-"""The model that looks for the hand strengths at which an opponent folds and raises. See `StrengthModel`."""
+"""The model that looks for the hand strengths at which an opponent folds and raises. See
+`StrengthModel`."""
 
 import numpy as np
 
@@ -41,8 +42,8 @@ class StrengthModel(Beliefs):
         self._fold_rules = [(cut, slope, random) for cut in self.FOLD_BELOW
                             for slope in self.PRICE_EFFECT for random in self.RANDOM_FOLDS]
         self._folding = {}
-        # Log weights: of the raise rules without a bet to call, and with one of each raise rule (row) together
-        # with each fold rule (column).
+        # Log weights: of the raise rules without a bet to call, and with one of each raise rule
+        # (row) together with each fold rule (column).
         self._free = np.zeros(len(self._raising))
         self._facing = np.zeros((len(self._raising), len(self._fold_rules)))
         self.seen = dict.fromkeys(GROUPS, 0.0)
@@ -70,7 +71,8 @@ class StrengthModel(Beliefs):
             if free:
                 folds = np.zeros(BINS)
             elif can_raise:  # r: raise rule, f: fold rule, s: step of strength
-                folds = np.einsum("rf,rs,fs->s", rules, 1 - self._raising, self._fold_table(cost), optimize=True)
+                folds = np.einsum("rf,rs,fs->s", rules, 1 - self._raising, self._fold_table(cost),
+                                  optimize=True)
             else:
                 folds = rules.sum(axis=0) @ self._fold_table(cost)
             self._cache[key] = np.stack([folds, 1 - folds - raises, raises], axis=1)
@@ -93,7 +95,8 @@ class StrengthModel(Beliefs):
         self._cache = {}
 
     def _learn_action(self, situation, cost, action, strengths) -> None:
-        """Weigh each rule by how likely it made `action`. `strengths` has the chance of each step of strength."""
+        """Weigh each rule by how likely it made `action`. `strengths` has the chance of each step
+        of strength."""
         can_raise = "all-in" not in situation
         raising = self._raising if can_raise else np.zeros_like(self._raising)
         if " free" in situation:

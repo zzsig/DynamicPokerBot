@@ -88,7 +88,8 @@ INLINE void go_down(const Street *s, int64_t n) {
         for (int64_t a = 0; a < row->count; a++) {
             float *restrict after = s->reach + used * n;
             for (int64_t h = 0; h < n; h++)
-                after[h] = before[h] * ((1 - habit) * shares[a * n + h] + habit * habits[a * n + h]);
+                after[h] = before[h]
+                           * ((1 - habit) * shares[a * n + h] + habit * habits[a * n + h]);
             if (s->mode == LEARN && s->sums) {
                 float *restrict sum = s->sums + (row->slot + a) * n;
                 for (int64_t h = 0; h < n; h++) sum[h] += after[h];

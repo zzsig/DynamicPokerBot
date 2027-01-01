@@ -17,11 +17,12 @@ from pokerbot.strategies.strategy import Decision
 class LeakyBot(GtoBot):
     """The baseline, but `share` of the chance of one kind of action goes to another kind.
 
-    The leak may be limited to some streets, and to `hands` that beat a share of the possible hands between
-    two limits.
+    The leak may be limited to some streets, and to `hands` that beat a share of the possible hands
+    between two limits.
     """
 
-    def __init__(self, strategy, source: str, target: str, share: float, streets=STREETS, hands=None):
+    def __init__(self, strategy, source: str, target: str, share: float, streets=STREETS,
+                 hands=None):
         super().__init__(strategy)
         self.source, self.target, self.share = source, target, share
         self.streets, self.hands = streets, hands
@@ -79,7 +80,8 @@ def scripted(make, **options):
 
 
 def switching(first, second):
-    return lambda strategy, hands: SwitchingBot(first(strategy, hands), second(strategy, hands), hands // 2)
+    return lambda strategy, hands: SwitchingBot(first(strategy, hands), second(strategy, hands),
+                                                hands // 2)
 
 
 # The bot was tuned on the first set. Each later one was written for one new test.
@@ -102,7 +104,8 @@ HELD_OUT = {
     "traps": scripted(OPPONENTS["traps"]),
     "bets-often": scripted(OPPONENTS["bets-often"]),
     "solid": scripted(OPPONENTS["solid"]),
-    "switches-to-maniac": switching(scripted(OPPONENTS["folds-too-much"]), scripted(OPPONENTS["maniac"])),
+    "switches-to-maniac": switching(scripted(OPPONENTS["folds-too-much"]),
+                                    scripted(OPPONENTS["maniac"])),
     # Bait: fold far too much, then stop folding once the bot has learned to bluff freely.
     "baits-then-calls": switching(leaky("passive", "fold", 0.7), leaky("fold", "passive", 0.6)),
 }
@@ -132,8 +135,8 @@ OPENINGS = {
     "reraiser": scripted(StyleBot, call_above=0.45, raise_above=0.65, bluff=0.2, size=0.9),
     "half-bluffer": scripted(BettingBot, bet=0.5, size=1.0, continue_above=0.7),
 }
-# For solving against habits (EXPLOITING.md). In the last four the leak depends on the hand, as it would
-# with a person, which is not how the bot pictures a leak.
+# For solving against habits (EXPLOITING.md). In the last four the leak depends on the hand, as it
+# would with a person, which is not how the bot pictures a leak.
 SOLVED = {
     "leaky-folds-third": leaky("passive", "fold", 0.35),
     "leaky-calls-after": leaky("fold", "passive", 0.45, ("flop", "turn", "river")),

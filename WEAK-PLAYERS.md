@@ -39,7 +39,7 @@ Few real people make one mistake that clearly. So the score also has the usual c
 `--set casual`: the middle of the counted people, varied like the others. It stays out of the average of
 the nine, but it says more about whom the bot will mostly meet.
 
-The code is in `pokerbot/weak.py`. `Person.decide(view)` gives the exact chance of every action, so a
+The code is in `pokerbot/opponents/weak.py`. `Person.decide(view)` gives the exact chance of every action, so a
 measurement can take luck out by knowing the opponent's play.
 
 ## Real people behind them
@@ -156,7 +156,7 @@ folds 71% to 80% to bets of two pots and more on the turn (casual people 69% to 
 
 The practice kinds make one mistake clearly and are much like the casual player otherwise. Some real people
 are unusual in many ways at once. `--set extreme` plays eight of them, `extreme-1` to `extreme-8` in
-`pokerbot/weak_extreme.py`. They are drawn at random from the tenth of the 3,228 casual people whose habits
+`pokerbot/opponents/weak_extreme.py`. They are drawn at random from the tenth of the 3,228 casual people whose habits
 are the furthest from the middle person's, over 25 habits together and as far as their hands show. None of
 them is in a set for final tests, so anyone may read about them and tune the bot on them.
 
@@ -207,7 +207,7 @@ learned about someone at 100 big blinds is then mostly right at 25, and less so 
 
 ## Rules for the final set
 
-`pokerbot/weak_final.py` holds eight other players. Each is a real person of the counts, drawn at random:
+`pokerbot/opponents/weak_final.py` holds eight other players. Each is a real person of the counts, drawn at random:
 about half from everyone, and the others from the tenth of the people who most hide great hands and bet
 poor ones, as far as their hands show. They only prove something while nobody tunes the bot to them, so:
 

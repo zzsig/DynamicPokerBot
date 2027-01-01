@@ -76,7 +76,7 @@ play for the exact cards, bets and stacks, which takes a few seconds on the turn
 The page shows your result, how you play compared with the bot's standard strategy, and how far the bot has
 moved its play because of you. After a hand you can look at the bot's cards and decisions. Poker swings a lot,
 so next to the chips you won it also shows your result without the luck of the flop, turn and river cards.
-That number needs 26 to 65% fewer hands to be as certain (`pokerbot/luck.py`).
+That number needs 26 to 65% fewer hands to be as certain (`pokerbot/measuring/luck.py`).
 
 The switch **Use my habits from the flop on** makes the bot work out the flop, turn and river against the way
 you play. In tests that won clearly more from weak players, but it takes a few seconds more, and someone who
@@ -128,8 +128,9 @@ What came out of all this:
 
 ## Use other strategies
 
-`--trained FOLDER` plays another strategy of our own with any of these commands. `pokerbot/depths.py` says how
-to put strategies for several stack sizes in one folder, and `pokerbot/download.py` how to make one the default.
+`--trained FOLDER` plays another strategy of our own with any of these commands. In `pokerbot/strategies`,
+`depths.py` says how to put strategies for several stack sizes in one folder, and `download.py` how to make
+one the default.
 `--published` plays the strategy that others published and that the bot played at first. Get it with
 `python -m pokerbot.baseline`, which downloads 4.6 GB and needs about 10 GB of disk space and 3 GB of memory.
 Before you use `--adapt` with another strategy, run `python -m pokerbot.calibrate` once with the same option.
@@ -146,18 +147,22 @@ strategies are made for a bot that solves the turn and river while it plays.
 
 ## How it works
 
-| File in `pokerbot/` | What it does |
-| --- | --- |
-| `table.py`, `strategy.py` | Run a hand, and turn what a player sees into a chance for each action |
-| `trained.py`, `depths.py`, `stacks.py`, `pushfold.py` | Play our trained strategies with any stack |
-| `search.py`, `solver.py`, `flop.py` | Work out the later streets while playing |
-| `opponent_model.py`, `player_types.py`, `adaptive.py` | Learn how someone plays, and shift the bot's play |
-| `exploit.py` | Works out the later streets against someone's habits |
-| `play.py`, `play.html` | The table in the browser |
-| `match.py`, `sessions.py`, `score.py`, `games.py`, `attack.py`, `slumbot.py` | Measure the bot |
-| `luck.py`, `aivat.py` | Take luck out of finished hands |
-| `all_hands.py`, `exact.py` | Train strategies, and score them without playing |
-| `baseline.py`, `download.py` | Fetch the published strategy and our own |
+The code is in `pokerbot/`, sorted into folders. Each file says at the top what it does.
+
+| Folder | What is in it | Where to start reading |
+| --- | --- | --- |
+| `game` | The rules: cards, bets, boards, and what each player can see | `table.py` runs a hand |
+| `strategies` | The stored strategies, and how to play them with any stack | `strategy.py`, `depths.py` |
+| `solving` | Working out the later streets while playing | `search.py` |
+| `adapting` | Learning how someone plays, and shifting the bot's play | `adaptive.py`, `opponent_model.py` |
+| `page` | The table in the browser | `game.py` |
+| `opponents` | Players to test the bot with | `scripted.py` |
+| `measuring` | Matches, scores, attacks, and taking the luck out of hands | `match.py`, `score.py` |
+| `training` | Training a strategy, and scoring one without playing | `all_hands.py`, `exact.py` |
+| `shared` | What the other folders have in common | `cli.py` has the commands' options |
+
+The files next to these folders only start a command: `pokerbot/play.py` is what `python -m pokerbot.play`
+runs. The slowest parts are written in C, in the files that end in `.c` and `.h`.
 
 A bet size that our strategy was not trained on is read as a mix of the two nearest ones. With 4 big blinds or
 less the bot goes all in or folds before the flop.

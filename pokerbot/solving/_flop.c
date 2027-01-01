@@ -472,11 +472,12 @@ static void deal(Crew *c, Deck *deck) {
     }
 }
 
-/* Learn for `rounds` rounds, or work out values if `out` is given. Each round uses `turn_count` turn
-   cards and `river_count` river cards for each of them, in the given orders. Returns 0, or -1 if
-   there was not enough memory. */
+/* Learn for `rounds` rounds, or work out values if `out` is given. Each round uses `turn_count`
+   turn cards and `river_count` river cards for each of them, in the given orders. Returns 0, or -1
+   if there was not enough memory. */
 static int run(const Problem *p, int64_t rounds, int64_t turn_count, int64_t river_count,
-               const int64_t *turn_order, const int64_t *river_order, int me, int best, float *out) {
+               const int64_t *turn_order, const int64_t *river_order, int me, int best,
+               float *out) {
     Crew c = {.p = p, .turn_count = turn_count, .river_count = river_count};
     Deck deck = {.turns = turn_order, .rivers = river_order};
     const int ready = make_crew(&c);

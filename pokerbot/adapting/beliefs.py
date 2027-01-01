@@ -1,6 +1,7 @@
 """What one may believe about a player: how likely they act in each way with each hand.
 
-`Beliefs` is the common form of all models of an opponent, and `HandReader` uses one to follow a hand.
+`Beliefs` is the common form of all models of an opponent, and `HandReader` uses one to follow a
+hand.
 """
 
 from dataclasses import dataclass
@@ -58,8 +59,8 @@ class Seen(NamedTuple):
 class HandReader:
     """Follows one hand as `seat`, whose cards are `hole`, while it goes on.
 
-    `state` is the betting so far, `weights` the chance of each hand the opponent could hold now, and
-    `decisions` what they did so far.
+    `state` is the betting so far, `weights` the chance of each hand the opponent could hold now,
+    and `decisions` what they did so far.
     """
 
     def __init__(self, beliefs: Beliefs, button: int, seat: int, hole, stack: int = STACK):
@@ -68,7 +69,8 @@ class HandReader:
         self.history = ()
         self.decisions: list[Seen] = []
         self.state = PublicState(button, stack)
-        # How likely the opponent holds each hand and also did what they did, on a scale that changes as we go.
+        # How likely the opponent holds each hand and also did what they did, on a scale that
+        # changes as we go.
         self._joint = self._start()
         self._remove(hole)
 

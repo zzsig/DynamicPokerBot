@@ -1,4 +1,5 @@
-"""Starts `python -m pokerbot match`, `attack` or `watch`. The code is in `measuring/commands.py`."""
+"""Starts `python -m pokerbot match`, `attack` or `watch`. The code is in
+`measuring/commands.py`."""
 
 import sys
 

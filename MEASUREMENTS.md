@@ -21,7 +21,7 @@ lengths were fixed before the first hand. Between them came pull requests 39 (tr
 
 GTO Wizard's AI won 19.4 from Slumbot in 2022, with a standard deviation of 4.1, over 150,000 hands
 ([paper](https://arxiv.org/abs/2603.23660)). The first three rows have most of the luck taken out
-(`pokerbot/aivat.py`).
+(`pokerbot/measuring/aivat.py`).
 
 **The second match has no clear winner, but a loss of up to 11 is still possible, and it is not proven that the
 repair did it.** The plan had two marks, and neither is decided:
@@ -61,7 +61,7 @@ trained with slumbot2019's method.
 | 75 bb | +9.1 ± 14.2 | +10.2 ± 15.7 |
 | 100 bb | +18.7 ± 16.5 | +8.3 ± 18.9 |
 
-Without them, a strategy for 100 big blinds has to be fitted to shorter stacks (`pokerbot/stacks.py`). The trained
+Without them, a strategy for 100 big blinds has to be fitted to shorter stacks (`pokerbot/strategies/stacks.py`). The trained
 sizes beat the published strategy fitted that way at every tested stack from 6 to 87 big blinds, by 1.1 ± 0.6 at 6
 and about 10 to 24 from 12 on.
 

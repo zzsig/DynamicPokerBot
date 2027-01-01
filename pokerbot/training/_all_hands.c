@@ -10,9 +10,10 @@
    For the learner's hands we also need their "values", what they win on average, summed over the
    hands of the opponent in proportion to their reach.
 
-   This file holds the functions that Python calls. The steps of a round are in the folder `trainer`:
-   types.h lists the numbers involved, boards.h and kinds.h prepare a board, play.h plays it out from
-   before the flop, with flop.h and turn_and_river.h for the later streets, and tables.h learns. */
+   This file holds the functions that Python calls. The steps of a round are in the folder
+   `trainer`: types.h lists the numbers involved, boards.h and kinds.h prepare a board, play.h plays
+   it out from before the flop, with flop.h and turn_and_river.h for the later streets, and tables.h
+   learns. */
 
 #include "trainer/boards.h"
 #include "trainer/play.h"
@@ -153,8 +154,8 @@ EXPORT void all_hands_copy(const Job *job, int from, int to, float kept) {
     }
 }
 
-/* Number the margins, plus MAX_MARGIN, that come up on these boards, in the order of the hands there.
-   `groups` has a place for each, with -1 so far. Returns how many have a number by now. */
+/* Number the margins, plus MAX_MARGIN, that come up on these boards, in the order of the hands
+   there. `groups` has a place for each, with -1 so far. Returns how many have a number by now. */
 EXPORT int64_t all_hands_number(const uint8_t *boards, int64_t count, int64_t known,
                                 int32_t *groups) {
     int64_t order[HANDS];

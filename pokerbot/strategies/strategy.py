@@ -67,7 +67,8 @@ def rule_action(view: View, menu: tuple[Action, ...], strength: float) -> Action
 
 
 class Strategy:
-    """What is the same in every strategy: `spot` sorts out the betting, and `card_group` the cards."""
+    """What is the same in every strategy: `spot` sorts out the betting, and `card_group` the
+    cards."""
 
     def decide(self, view: View) -> Decision:
         """The action probabilities for the player to act."""
@@ -157,7 +158,8 @@ class GtoStrategy(Strategy):
         self.rows = Rows(folder, meta)
         baseline.use_source(data)
         self._bucket = bucket or baseline.load_card_tables(data)
-        self._usable = _Usable(self.rows, baseline.LEARNED if gaps == "nearest" else baseline.UNIFORM)
+        self._usable = _Usable(self.rows,
+                               baseline.LEARNED if gaps == "nearest" else baseline.UNIFORM)
         self._neighbours = {street: _by_closeness(street, meta["strength"][street])
                             for street in BOARD_SIZE}
         self._strength = {street: {_group(street, name): value for name, value in table.items()}

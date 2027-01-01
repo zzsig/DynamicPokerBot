@@ -21,15 +21,18 @@ every run are in [the long version of this file](https://github.com/zzsig/Dynami
 
 | File | What it does |
 | --- | --- |
-| `pokerbot/public.py` | Follows the public betting and names the kind of decision a player faces. |
-| `pokerbot/boards.py` | Strengths and showdown results for every possible hand on a board. |
-| `pokerbot/calibrate.py` | Measures the baseline's own habits, where every opponent model starts. |
-| `pokerbot/player_types.py` | Describes the common types of real player, from the numbers in `people.npz`. |
-| `pokerbot/opponent_model.py` | Learns how one opponent plays, and which type they are. |
-| `pokerbot/adaptive.py` | Turns the model into a shift away from the baseline. |
-| `pokerbot/practice.py` | Opponents with a planted leak, and ones that change style. |
-| `pokerbot/sessions.py` | Plays whole sessions and measures the gain. |
-| `pokerbot/mislead.py` | Misleads the bot on purpose and then attacks it. |
+| `pokerbot/game/public.py` | Follows the public betting and names the kind of decision a player faces. |
+| `pokerbot/game/boards.py` | Strengths and showdown results for every possible hand on a board. |
+| `pokerbot/adapting/calibrate.py` | Measures the baseline's own habits, where every opponent model starts. |
+| `pokerbot/adapting/player_types.py` | Describes the common types of real player, from the numbers in `people.npz`. |
+| `pokerbot/adapting/type_model.py` | Learns which of these types an opponent is, and which habits they have. |
+| `pokerbot/adapting/leak_model.py` | Looks for a leak in otherwise strong play. |
+| `pokerbot/adapting/strength_model.py` | Looks for the hand strengths at which an opponent folds and raises. |
+| `pokerbot/adapting/opponent_model.py` | Uses the one of these three that predicts the opponent best. |
+| `pokerbot/adapting/adaptive.py` | Turns the model into a shift away from the baseline. |
+| `pokerbot/opponents/practice.py` | Opponents with a planted leak, and ones that change style. |
+| `pokerbot/measuring/sessions.py` | Plays whole sessions and measures the gain. |
+| `pokerbot/measuring/mislead.py` | Misleads the bot on purpose and then attacks it. |
 
 **Learning.** After each hand the bot learns from the public betting, its own cards, and cards shown
 at a showdown. It never sees folded cards. Three models learn side by side:
@@ -83,7 +86,8 @@ are chips to call, which includes the button's first raise.
 
 ## Settings
 
-They are in `AdaptSettings` (`adaptive.py`) and `LearningSettings` and `EVERY_POT` (`opponent_model.py`). Why they are as they are:
+They are in `AdaptSettings` (`adaptive.py`), `LearningSettings` (`beliefs.py`) and `EVERY_POT`
+(`opponent_model.py`). Why they are as they are:
 
 | Setting | Why |
 | --- | --- |

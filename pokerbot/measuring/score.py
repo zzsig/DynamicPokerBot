@@ -7,11 +7,11 @@ same person with the same cards for both, so their difference is what adapting w
 To compare two versions of the bot, save each with `--save`, using the same seed, and then run
 `python -m pokerbot.score --report NEW.json --over OLD.json`.
 
-`--set casual` plays the usual casual player, who makes no mistake much more than others do. Few people
-are like the practice kinds, so this says more about whom the bot will mostly meet.
+`--set casual` plays the usual casual player, who makes no mistake much more than others do. Few
+  people are like the practice kinds, so this says more about whom the bot will mostly meet.
 
-`--set extreme` plays eight real people whose habits are unusual in many ways, and not in one as those
-of the practice kinds are. They are for practice too: see `weak_extreme`.
+`--set extreme` plays eight real people whose habits are unusual in many ways, and not in one as
+  those of the practice kinds are. They are for practice too: see `weak_extreme`.
 
 `--set final` plays the kinds in `weak_final` instead. They are for one last test of a finished
 change: the bot must never be tuned on them, so they are only called final-49, final-50 and so on.
@@ -159,8 +159,10 @@ def people_version(name: str) -> str:
     own = {"extreme": weak_extreme, "final": weak_final}.get(name)
     modules = (weak, own) if own else (weak,)
     text = "".join(Path(module.__file__).read_text() for module in modules)
-    # Which folder they import from makes no difference, so files from before there were folders still fit.
-    text = re.sub(r"^from pokerbot\.\w+\.(\w+) import", r"from pokerbot.\1 import", text, flags=re.M)
+    # Which folder they import from makes no difference, so files from before there were folders
+    # still fit.
+    text = re.sub(r"^from pokerbot\.\w+\.(\w+) import", r"from pokerbot.\1 import", text,
+                  flags=re.M)
     return hashlib.sha256(without_comments(text).encode()).hexdigest()[:16]
 
 
