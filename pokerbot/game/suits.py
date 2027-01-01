@@ -70,3 +70,8 @@ def hand_number(hole, board=()) -> int:
     high -= sum(card < high for card in board)
     low -= sum(card < low for card in board)
     return high * (high - 1) // 2 + low
+
+
+def flop_weight(flop: int) -> int:
+    """How many real flops this one of the `different_flops` stands for."""
+    return len(SUIT_ORDERS) // len(different_flops()[flop][1])

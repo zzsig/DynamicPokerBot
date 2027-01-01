@@ -8,9 +8,9 @@ import pytest
 
 from pokerbot.shared import native
 from pokerbot.solving import flop, solver
-from pokerbot.training import all_hands, exact
+from pokerbot.training import all_hands, c_exact, c_trainer, tree
 
-PARTS = [(all_hands, "training._all_hands", "_Job"), (exact, "training._exact", "_Job"),
+PARTS = [(c_trainer, "training._all_hands", "Job"), (c_exact, "training._exact", "Job"),
          (flop, "solving._flop", "_Problem"), (solver, "solving._solver", "_Problem")]
 
 
@@ -29,13 +29,13 @@ def test_a_missing_or_outdated_part_is_not_used(monkeypatch, module, name, job):
 
 
 def test_a_trainer_that_cannot_number_the_river_is_outdated(monkeypatch):
-    monkeypatch.setattr(all_hands, "open_library", lambda *_: object())
-    assert all_hands.load_library("old") is None
+    monkeypatch.setattr(c_trainer, "open_library", lambda *_: object())
+    assert c_trainer.load_library("old") is None
 
 
 @pytest.mark.parametrize("module, start", [
-    (all_hands, lambda: all_hands.Training("folder")),
-    (exact, lambda: exact.Tree(None)),
+    (c_trainer, lambda: all_hands.Training("folder")),
+    (c_exact, lambda: tree.Tree(None)),
     (flop, lambda: flop.FlopSolution((), None, None, 1)),
     (solver, lambda: solver.Solution((), None, None, 1))])
 def test_a_missing_part_is_explained(monkeypatch, module, start):

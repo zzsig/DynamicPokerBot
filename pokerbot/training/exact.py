@@ -20,373 +20,31 @@ strategies that never change, so not for the adapting bot or for solving during 
 """
 
 import argparse
-import ctypes
 import json
 import math
 import os
 import sys
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, replace
-from functools import lru_cache
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from random import Random
 
 import numpy as np
 
-from pokerbot.game.boards import against
-from pokerbot.game.cards import DECK, strength
-from pokerbot.game.suits import SUIT_ORDERS, board_numbers, different_flops, hand_number, rename
+from pokerbot.game.suits import different_flops, flop_weight
 from pokerbot.game.table import BIG_BLIND, SMALL_BLIND, STREETS
 from pokerbot.shared.cli import check_folder, commit
-from pokerbot.shared.native import array, check, find_part, open_library, point_to, pointer, whole
-from pokerbot.strategies.strategy import CALL_MARGIN, RAISE_STRENGTH
-from pokerbot.strategies.trained import RIVER_GROUPS, TREE, TrainedStrategy
+from pokerbot.strategies.trained import TREE, TrainedStrategy
+from pokerbot.training.before_flop import average_all_suits, before_flop, best_before_flop
+from pokerbot.training.exact_flop import HANDS, Board, value_flop
+from pokerbot.training.tree import AlwaysCalls, Shares, Tree
 
 ALWAYS_CALLS = "always-calls"
-HANDS = 1326
-# The two cards of each hand, in the order of `hand_number`.
-HIGH, LOW = np.array([(high, low) for high in range(52) for low in range(high)]).T
-# Ways to deal the other player's hand, and then the cards of each street.
-OTHER_HANDS = math.comb(50, 2)
-FLOPS_LEFT, TURNS_LEFT, RIVERS_LEFT = math.comb(48, 3), 45, 44
+PAIRS = HANDS * math.comb(50, 2)  # of hands that two players can hold
+FLOPS_LEFT = math.comb(48, 3)     # for such a pair
+DEALS = PAIRS * FLOPS_LEFT
 
-
-# The numeric part is in C.
-
-ACTS, FOLDED, SHOWDOWN = range(3)
-TOO_SMALL, NO_GROUP = -1, 0  # how `exact_flop` can end without a result
-# Must match `Row` in _exact.c.
-ROW = np.dtype([(name, "<i8") for name in (
-    "kind", "street", "player", "child", "count", "slot", "amount", "raise")]
-    + [("call_from", "<f8")])
-
-
-class _Job(ctypes.Structure):
-    """Must match `Job` in _exact.c."""
-
-    _fields_ = [
-        ("rows", pointer), ("row_count", whole), ("me", whole), ("best_from", whole),
-        ("raise_from", ctypes.c_double), ("shares", pointer * 4 * 2), ("groups", whole * 4),
-        ("starts", pointer), ("start_count", whole), ("flop", pointer),
-        ("flop_suits", pointer), ("flop_suit_count", whole), ("turn_count", whole),
-        ("turns", pointer), ("turn_groups", pointer), ("turn_suits", pointer),
-        ("turn_suit_starts", pointer), ("turn_weights", pointer), ("rivers", pointer),
-        ("river_starts", pointer), ("river_weights", pointer), ("river_groups", pointer),
-    ]
-
-
-def load_library(path: str | None) -> ctypes.CDLL | None:
-    library = open_library(path, "exact_job_size", _Job)
-    if library is None:
-        return None
-    table, numbers = array(np.float32), array(np.int64)
-    library.exact_spots.argtypes = [array(ROW), whole, numbers, whole, numbers]
-    library.exact_spots.restype = whole
-    library.exact_space.argtypes = [whole]
-    library.exact_space.restype = whole
-    library.exact_flop.argtypes = [ctypes.POINTER(_Job), table, table, whole, pointer]
-    library.exact_shares.argtypes = [array("<i4"), whole, numbers, numbers, whole, numbers, whole,
-                                     table]
-    library.exact_hand_value.argtypes = [numbers, whole]
-    return library
-
-
-_library = load_library(find_part("training._exact"))
-_kept = threading.local()
-
-
-def _working_space(size: int) -> int:
-    """Memory for the C part. Each thread keeps its own, because asking for new memory for every
-    flop took as long as the work."""
-    if getattr(_kept, "space", None) is None or _kept.space.nbytes < size:
-        _kept.space = np.empty(size, dtype=np.uint8)
-    return _kept.space.ctypes.data
-
-
-# Boards.
-
-@dataclass(frozen=True)
-class Next:
-    """A card that can come, and how many cards it stands for."""
-
-    card: int
-    weight: float
-    same: tuple  # the suit changes that still leave the board as it is
-
-
-def next_cards(board, same) -> list[Next]:
-    """The cards that can follow, leaving out those that only differ by a suit change."""
-    found = []
-    for card in range(52):
-        if card not in board and card == min(rename(card, suits) for suits in same):
-            left = tuple(suits for suits in same if rename(card, suits) == card)
-            found.append(Next(card, len(same) / len(left), left))
-    return found
-
-
-def flop_weight(flop: int) -> int:
-    """How many real flops this one stands for."""
-    return len(SUIT_ORDERS) // len(different_flops()[flop][1])
-
-
-def hand_numbers(board) -> tuple[np.ndarray, np.ndarray]:
-    """Which hands avoid the board, and their positions among those, as in `hand_number`."""
-    cards = np.array(board)[:, None]
-    possible = ((cards != HIGH) & (cards != LOW)).all(axis=0)
-    high = HIGH[possible] - (cards < HIGH[possible]).sum(axis=0)
-    low = LOW[possible] - (cards < LOW[possible]).sum(axis=0)
-    return possible, high * (high - 1) // 2 + low
-
-
-# Betting.
-
-class Tree:
-    """The trained betting situations as a table, with the actions of each one side by side."""
-
-    def __init__(self, root):
-        check(_library)
-        nodes, put_in, folder = [root], [(BIG_BLIND // SMALL_BLIND, 1)], [None]
-        rows = []
-        for i, node in enumerate(nodes):  # `nodes` grows on the way
-            street = STREETS.index(node.street)
-            if not node.branches:
-                lost = put_in[i][folder[i]] if folder[i] is not None else node.level
-                kind = SHOWDOWN if folder[i] is None else FOLDED
-                rows.append((kind, street, folder[i] or 0, 0, 0, 0, lost, -1, 0.0))
-                continue
-            rows.append((ACTS, street, node.player, len(nodes), len(node.branches), node.start, 0,
-                         *self._rule(node, put_in[i])))
-            for number, branch in enumerate(node.branches):
-                folds = node.is_fold and number == node.is_call
-                paid = list(put_in[i])
-                if not folds:
-                    paid[node.player] = node.level if number == 0 else branch.level
-                nodes.append(branch)
-                put_in.append(tuple(paid))
-                folder.append(node.player if folds else None)
-        self.nodes = nodes
-        self.rows = np.array(rows, dtype=ROW)
-        before = self.rows[(self.rows["kind"] == ACTS) & (self.rows["street"] == 0)]
-        children = np.concatenate([np.arange(row["child"], row["child"] + row["count"])
-                                   for row in before])
-        begins = (self.rows["kind"] == ACTS) & (self.rows["street"] == 1)
-        self.starts = children[begins[children]].astype(np.int64)
-        # The situations with a choice, and how many actions they have in all.
-        self.choices = {(player, street): [
-            node for node in nodes if len(node.branches) > 1 and node.player == player
-            and node.street == name] for player in range(2) for street, name in enumerate(STREETS)}
-        self.widths = {key: sum(len(node.branches) for node in choices)
-                       for key, choices in self.choices.items()}
-        self.spots = _library.exact_spots(self.rows, len(self.rows), self.starts, len(self.starts),
-                                          np.empty(len(self.rows), dtype=np.int64))
-
-    @staticmethod
-    def _rule(node, put_in) -> tuple[int, float]:
-        """`rule_action` for this situation: which raise strong hands make, or -1, and how strong
-        the others must be to call. The trainer's counting in small blinds makes no difference."""
-        pot, level = sum(put_in), max(put_in)
-        to_call = level - put_in[node.player]
-        best = -1
-        if node.raises:
-            sizes = [branch.level for branch in node.raises]
-            best = min(range(len(sizes)), key=lambda i: abs(sizes[i] - (level + pot + to_call)))
-            best += node.is_call + node.is_fold
-        return best, CALL_MARGIN * (to_call / (pot + to_call)) if to_call else -math.inf
-
-
-class Shares:
-    """The chance of each action for each group of cards, or -1 where training never came."""
-
-    def __init__(self, strategy: TrainedStrategy, tree: Tree):
-        self._strategy, self._tree = strategy, tree
-        self.preflop = [self._table(player, 0, strategy._groups[0]) for player in range(2)]
-        self.late = [{street: self._table(player, street) for street in (2, 3)}
-                     for player in range(2)]
-
-    def flop(self, player: int, flop: int) -> np.ndarray:
-        """The same for one flop, by hand number."""
-        possible, numbers = hand_numbers(different_flops()[flop][0])
-        groups = self._strategy._groups[1][flop * math.comb(49, 2) + numbers]
-        shares = np.zeros((self._tree.widths[player, 1], HANDS), dtype=np.float32)
-        shares[:, possible] = self._table(player, 1, groups)
-        return shares
-
-    def _table(self, player: int, street: int, groups=None) -> np.ndarray:
-        choices, name = self._tree.choices[player, street], STREETS[street]
-        hands = self._strategy._hands[name]
-        groups = np.arange(hands) if groups is None else groups.astype(np.int64)
-        table = np.empty((self._tree.widths[player, street], len(groups)), dtype=np.float32)
-        if choices and not _library.exact_shares(
-                self._strategy._sums[name, player], hands,
-                np.array([node.start for node in choices]),
-                np.array([len(node.branches) for node in choices]), len(choices),
-                groups, len(groups), table):
-            raise ValueError("A training total is too large for the trainer's file format")
-        return table
-
-
-class AlwaysCalls:
-    """Stands in for `Shares`: a player who only checks and calls."""
-
-    def __init__(self, shares: Shares, tree: Tree):
-        self._tree = tree
-        self.preflop = [self._first_only(player, 0, HANDS) for player in range(2)]
-        self.late = [{street: self._first_only(player, street, table.shape[1])
-                      for street, table in shares.late[player].items()} for player in range(2)]
-
-    def flop(self, player: int, flop: int) -> np.ndarray:
-        return self._first_only(player, 1, HANDS)
-
-    def _first_only(self, player: int, street: int, columns: int) -> np.ndarray:
-        table = np.zeros((self._tree.widths[player, street], columns), dtype=np.float32)
-        table[[node.start for node in self._tree.choices[player, street]]] = 1
-        return table
-
-
-# One flop.
-
-class Board:
-    """A flop and the cards that can follow it: all of them, or one random turn and river."""
-
-    def __init__(self, strategy: TrainedStrategy, flop: int, rng: Random | None = None):
-        def pick(cards):
-            if rng is None:
-                return cards
-            weights = [card.weight for card in cards]
-            return [replace(rng.choices(cards, weights)[0], weight=sum(weights))]
-
-        cards, same = different_flops()[flop]
-        turns = pick(next_cards(cards, same))
-        rivers = [pick(next_cards((*cards, turn.card), turn.same)) for turn in turns]
-        groups = np.zeros((len(turns), HANDS), dtype=np.int64)
-        for row, turn in zip(groups, turns):
-            possible, numbers = hand_numbers((*cards, turn.card))
-            board = board_numbers("turn")[*cards, turn.card]
-            row[possible] = strategy._groups[2][board * math.comb(48, 2) + numbers]
-        every_river = [river for after in rivers for river in after]
-
-        self.arrays = {
-            "flop": np.array(cards), "flop_suits": np.array(same), "turn_groups": groups,
-            "turns": np.array([turn.card for turn in turns]),
-            # A hand that ends early counts once, so later ones must be averages over the cards.
-            "turn_weights": np.array([turn.weight for turn in turns]) / TURNS_LEFT,
-            "turn_suits": np.array([suits for turn in turns for suits in turn.same]),
-            "turn_suit_starts": np.cumsum([0] + [len(turn.same) for turn in turns]),
-            "rivers": np.array([river.card for river in every_river]),
-            "river_starts": np.cumsum([0] + [len(after) for after in rivers]),
-            "river_weights": np.array([river.weight for river in every_river]) / RIVERS_LEFT,
-            "river_groups": strategy._river_groups.astype(np.int64),
-        }
-        self.counts = {"flop_suit_count": len(same), "turn_count": len(turns)}
-
-
-def value_flop(tree: Tree, board: Board, me: int, best_from: int, tables, reach) -> np.ndarray:
-    """What each hand of player `me` wins at each of the tree's `starts`, in small blinds.
-
-    `tables` has {street: shares} for each player, and `reach` the chance that the other player
-    gets there with each hand. The values are added up over all hands of the other player, and
-    are averages over the cards to come.
-    """
-    arrays = {"rows": tree.rows, "starts": tree.starts, **board.arrays}
-    job = _Job(me=me, best_from=best_from, raise_from=RAISE_STRENGTH,
-               row_count=len(tree.rows), start_count=len(tree.starts), **board.counts,
-               **point_to(arrays))
-    for player in range(2):
-        for street, table in tables[player].items():
-            job.shares[player][street] = table.ctypes.data
-            job.groups[street] = table.shape[1]
-    values = np.empty((len(tree.starts), HANDS), dtype=np.float32)
-    result = _library.exact_flop(ctypes.byref(job), reach, values, tree.spots,
-                                 _working_space(_library.exact_space(tree.spots)))
-    if result == TOO_SMALL:
-        raise RuntimeError("The betting tree needs more memory than was worked out for it")
-    if result == NO_GROUP:
-        raise ValueError(f"{RIVER_GROUPS} has no group for a hand on {board.arrays['flop']}")
-    return values
-
-
-# Before the flop.
-
-@lru_cache(maxsize=1)
-def _strengths() -> np.ndarray:
-    return np.array([strength((DECK[high], DECK[low]), ()) for high, low in zip(HIGH, LOW)])
-
-
-@lru_cache(maxsize=1)
-def _suit_changes() -> np.ndarray:
-    """For each suit change, the number that each hand gets."""
-    return np.array([[hand_number((rename(high, suits), rename(low, suits)))
-                      for high, low in zip(HIGH, LOW)] for suits in SUIT_ORDERS])
-
-
-def average_all_suits(values: np.ndarray) -> np.ndarray:
-    """`values` has a number for each hand in its last axis. Average it over all suit changes."""
-    return values[..., _suit_changes()].mean(axis=-2)
-
-
-def _chance(tree: Tree, row, action: int, shares) -> np.ndarray:
-    """How often each hand takes this action before the flop."""
-    if row["count"] == 1:
-        return np.ones(HANDS)
-    chance = shares.preflop[row["player"]][row["slot"] + action].astype(np.float64)
-    calls = np.where(_strengths() >= row["call_from"], 0, 1)
-    rule = np.where((row["raise"] >= 0) & (_strengths() >= RAISE_STRENGTH), row["raise"], calls)
-    return np.where(chance < 0, rule == action, chance)
-
-
-def _fold_amount(row, me: int) -> int:
-    return -row["amount"] if row["player"] == me else row["amount"]
-
-
-def before_flop(tree: Tree, me: int, mine, theirs) -> tuple[np.ndarray, np.ndarray, float]:
-    """How likely each of my hands and of theirs is to get to each of the tree's `starts`, and
-    what folds before the flop win me, added up over all pairs of hands."""
-    own, reach = (np.zeros((len(tree.starts), HANDS), dtype=np.float32) for _ in range(2))
-    place = {row: i for i, row in enumerate(tree.starts)}
-    folds = 0.0
-    waiting = [(0, np.ones(HANDS), np.ones(HANDS))]
-    while waiting:
-        number, my_chance, their_chance = waiting.pop()
-        row = tree.rows[number]
-        if row["kind"] == FOLDED:
-            folds += _fold_amount(row, me) * float(my_chance @ against(HIGH, LOW, their_chance))
-        elif number in place:
-            own[place[number]], reach[place[number]] = my_chance, their_chance
-        else:
-            for action in range(row["count"]):
-                child = int(row["child"]) + action
-                if row["player"] == me:
-                    chance = _chance(tree, row, action, mine)
-                    waiting.append((child, my_chance * chance, their_chance))
-                else:
-                    chance = _chance(tree, row, action, theirs)
-                    waiting.append((child, my_chance, their_chance * chance))
-    return own, reach, folds
-
-
-def best_before_flop(tree: Tree, me: int, theirs, later: np.ndarray) -> float:
-    """What the best play before the flop wins, added up over all pairs of hands, if `later` has
-    what each hand wins from each of the tree's `starts`."""
-    place = {row: i for i, row in enumerate(tree.starts)}
-
-    def value(number: int, reach: np.ndarray) -> np.ndarray:
-        row = tree.rows[number]
-        if row["kind"] == FOLDED:
-            return _fold_amount(row, me) * against(HIGH, LOW, reach)
-        if number in place:
-            return later[place[number]]
-        mine = row["player"] == me
-        values = [value(int(row["child"]) + action,
-                        reach if mine else reach * _chance(tree, row, action, theirs))
-                  for action in range(row["count"])]
-        return np.max(values, axis=0) if mine else np.sum(values, axis=0)
-
-    return float(value(0, np.ones(HANDS)).sum())
-
-
-# Results.
 
 @dataclass(frozen=True)
 class Score:
@@ -414,10 +72,6 @@ def students_t(freedom: int) -> float:
     angles = np.linspace(0, math.pi / 2, 200_001)
     area = np.cumsum(np.cos(angles) ** (freedom - 1))
     return math.sqrt(freedom) * math.tan(np.interp(0.95 * area[-1], area, angles))
-
-
-PAIRS = HANDS * OTHER_HANDS
-DEALS = PAIRS * FLOPS_LEFT
 
 
 def versus(strategy: TrainedStrategy, other: TrainedStrategy | str, rounds: int = 4,
@@ -469,37 +123,41 @@ def worst_case(strategy: TrainedStrategy, street: str, flops: int = 12, seed: in
     shares = Shares(strategy, tree)
     best_from = STREETS.index(street)
     before = [before_flop(tree, me, shares, shares) for me in range(2)]
-    weights = [flop_weight(flop) for flop in range(len(different_flops()))]
-    if best_from:
-        if flops < 2:
-            raise ValueError("At least two flops are needed to know how exact the result is")
-        picked = Random(f"exact-{seed}").choices(range(len(weights)), weights, k=flops)
-        weights = [sum(weights) / flops] * len(weights)
-    else:
-        picked = range(len(weights))
+    picked, weights = _pick_flops(flops if best_from else None, seed)
 
-    def play(flop: int):
+    def play(flop: int) -> list[np.ndarray]:
         board = Board(strategy, flop)
         tables = [{1: shares.flop(player, flop), **shares.late[player]} for player in range(2)]
-        return flop, [weights[flop] * value_flop(tree, board, me, best_from, tables, reach)
-                      for me, (_, reach, _) in enumerate(before)]
+        return [weights[flop] * value_flop(tree, board, me, best_from, tables, reach)
+                for me, (_, reach, _) in enumerate(before)]
 
     parts, later = [], np.zeros((2, len(tree.starts), HANDS))
     with ThreadPoolExecutor(workers) as pool:
-        for _, both in pool.map(play, picked):
+        for both in pool.map(play, picked):
             parts.append([float((own * values).sum()) / DEALS
                           for (own, _, _), values in zip(before, both)])
             if not best_from:
                 later += average_all_suits(np.array(both))
             report(len(parts), len(picked))
     parts = np.array(parts)
-    if best_from:
-        seats = [folds / PAIRS + part for (_, _, folds), part in zip(before, parts.sum(axis=0))]
-        spread = parts.mean(axis=1).var(ddof=1) * flops
-        return _score(seats, students_t(flops - 1) * math.sqrt(spread)), parts
-    later /= FLOPS_LEFT
-    return _score([best_before_flop(tree, me, shares, later[me]) / PAIRS for me in range(2)],
-                  0.0), parts
+    if not best_from:
+        seats = [best_before_flop(tree, me, shares, later[me] / FLOPS_LEFT) / PAIRS
+                 for me in range(2)]
+        return _score(seats, 0.0), parts
+    seats = [folds / PAIRS + part for (_, _, folds), part in zip(before, parts.sum(axis=0))]
+    spread = parts.mean(axis=1).var(ddof=1) * flops
+    return _score(seats, students_t(flops - 1) * math.sqrt(spread)), parts
+
+
+def _pick_flops(count: int | None, seed: int) -> tuple[list[int], list[float]]:
+    """Random flops, or all of them if `count` is None. Also how much each flop then counts."""
+    weights = [flop_weight(flop) for flop in range(len(different_flops()))]
+    if count is None:
+        return list(range(len(weights))), weights
+    if count < 2:
+        raise ValueError("At least two flops are needed to know how exact the result is")
+    picked = Random(f"exact-{seed}").choices(range(len(weights)), weights, k=count)
+    return picked, [sum(weights) / count] * len(weights)
 
 
 def check_same_game(strategy: TrainedStrategy, other: TrainedStrategy) -> None:
@@ -527,7 +185,7 @@ def progress():
     return report
 
 
-def main():
+def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pokerbot.exact", description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -545,6 +203,11 @@ def main():
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--save", type=Path, metavar="FOLDER",
                         help="also save the raw results as JSON")
+    return parser
+
+
+def main():
+    parser = make_parser()
     args = parser.parse_args()
     if min(args.rounds, args.flops) < 2:
         parser.error("--rounds and --flops must be at least 2")

@@ -222,7 +222,7 @@ static const Lanes *reach_after(const Work *w, int s, const Link *l, int player)
     return spot->player == player ? st->after[l->act - spot->act] : st->reach[player];
 }
 
-/* One batch of the river, number `kid` of those after the batch of the turn that is being played. */
+/* One batch of the river, number `kid` of those after the batch of the turn being played. */
 static void play_river(Work *w, int number, int kid) {
     const Street *street = &w->job->street[RIVER];
     const Batch *batch = &street->batches[number];
@@ -241,8 +241,8 @@ static void play_river(Work *w, int number, int kid) {
     up_kinds(w, RIVER, batch->root, start->reach[w->learner], start->reach[!w->learner], NULL, &to);
 }
 
-/* The turn and the river, for one batch of ways into the turn. `in` is how often each player gets there
-   with each hand, and `out` gets what the learner's hands win. */
+/* The turn and the river, for one batch of ways into the turn. `in` is how often each player gets
+   there with each hand, and `out` gets what the learner's hands win. */
 static void play_turn(Work *w, const Batch *batch, Lanes *const in[2], Lanes *out) {
     const Kinds *z = &w->kinds;
     const Start *start = &w->start[TURN];

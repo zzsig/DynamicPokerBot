@@ -16,18 +16,22 @@ import pytest
 
 from pokerbot.game.cards import CARD, DECK, EVAL7
 from pokerbot.game.suits import (
-    SUIT_ORDERS, board_numbers, different_flops, find_board, hand_number, rename,
+    SUIT_ORDERS, board_numbers, different_flops, find_board, flop_weight, hand_number, rename,
 )
-from pokerbot.game.table import SMALL_BLIND, Hand
+from pokerbot.game.table import SMALL_BLIND, STREETS, Hand
 from pokerbot.measuring.match import play_match
 from pokerbot.strategies import trained
 from pokerbot.strategies.bot import GtoBot
 from pokerbot.strategies.trained import TrainedStrategy
-from pokerbot.training import exact
+from pokerbot.training import c_exact, exact, exact_flop
+from pokerbot.training.before_flop import average_all_suits, before_flop, best_before_flop
+from pokerbot.training.c_exact import FOLDED, c_functions
+from pokerbot.training.exact_flop import HIGH, LOW, Board, hand_numbers, value_flop
+from pokerbot.training.tree import Shares, Tree
 
 from test_trained import GROUPS, Trainer
 
-pytestmark = pytest.mark.skipif(exact._library is None, reason="needs a C compiler at install")
+pytestmark = pytest.mark.skipif(c_exact._library is None, reason="needs a C compiler at install")
 
 RAINBOW, MONOTONE, PAIRED = "Ks 8d 3c", "Ks 9s 4s", "Qh Qd 7c"
 
@@ -49,7 +53,7 @@ def write_folder(folder, seed, most_raises):
         number = flop_number(name)
         board, same = different_flops()[number]
         make_symmetric(flop, board, number, same)
-        for card in exact.next_cards(board, same):
+        for card in exact_flop.next_cards(board, same):
             longer = (*board, card.card)
             make_symmetric(turn, longer, board_numbers("turn")[longer], card.same)
     for name, groups in zip(trained.GROUPS, (preflop, flop, turn)):
@@ -64,8 +68,8 @@ def write_folder(folder, seed, most_raises):
 
 def make_symmetric(groups, board, number, same):
     """Real training gives hands the same group if only the names of suits tell them apart."""
-    possible, numbers = exact.hand_numbers(board) if board else (np.full(1326, True), None)
-    hands = list(zip(exact.HIGH[possible], exact.LOW[possible]))
+    possible, numbers = hand_numbers(board) if board else (np.full(1326, True), None)
+    hands = list(zip(HIGH[possible], LOW[possible]))
     first = number * len(hands)
     for hand in hands:
         alike = min(hand_number([rename(card, suits) for card in hand], board) for suits in same)
@@ -100,7 +104,7 @@ def test_hand_values_put_hands_in_the_right_order():
         found = set()
         for number in range(20_000):
             cards = rng.sample(decks[number % len(decks)], size)
-            ours = exact._library.exact_hand_value(
+            ours = c_functions().exact_hand_value(
                 np.array([CARD[card] for card in cards], dtype=np.int64), size)
             found.add((eval7.evaluate([EVAL7[card] for card in cards]), ours))
         in_order = sorted(found)
@@ -113,23 +117,23 @@ def test_hand_values_put_hands_in_the_right_order():
 @pytest.mark.parametrize("name", [RAINBOW, MONOTONE, PAIRED])
 def test_next_cards_stand_for_every_card(name):
     board, same = different_flops()[flop_number(name)]
-    turns = exact.next_cards(board, same)
+    turns = exact_flop.next_cards(board, same)
     assert sum(turn.weight for turn in turns) == 49
     assert {rename(turn.card, suits) for turn in turns for suits in same} == (
         set(range(52)) - set(board))
     for turn in turns:
-        rivers = exact.next_cards((*board, turn.card), turn.same)
+        rivers = exact_flop.next_cards((*board, turn.card), turn.same)
         assert sum(river.weight for river in rivers) == 48
 
 
 def test_flop_weights_add_up_to_all_flops():
-    assert sum(map(exact.flop_weight, range(1755))) == math.comb(52, 3)
+    assert sum(map(flop_weight, range(1755))) == math.comb(52, 3)
 
 
 def test_hand_numbers_are_the_trainers():
     board = (51, 30, 7, 12)
-    possible, numbers = exact.hand_numbers(board)
-    hands = zip(exact.HIGH[possible], exact.LOW[possible])
+    possible, numbers = hand_numbers(board)
+    hands = zip(HIGH[possible], LOW[possible])
     assert numbers.tolist() == [hand_number(hand, board) for hand in hands]
     assert len(numbers) == math.comb(48, 2)
 
@@ -147,7 +151,7 @@ def slow_value(worlds, me, best_from, bots):
     if first.finished:
         return sum(weight * hand.winnings()[me] for hand, weight in worlds)
     decisions = [bots[first.actor].decide(hand.view()) for hand, _ in worlds]
-    best = first.actor == me and exact.STREETS.index(first.street) >= best_from
+    best = first.actor == me and STREETS.index(first.street) >= best_from
     values = []
     for action in dict.fromkeys(decisions[0].actions):
         after = [(hand, weight * (1 if best else decision.probability(action)))
@@ -197,7 +201,7 @@ def test_a_flop_is_worth_what_playing_it_out_gives(strategies, monkeypatch, name
     weights = {frozenset(rename(card, suits) for card in hand): weight
                for hand, weight in zip((*others, hole), (1.0, 0.25, 0.5)) for suits in same}
     taken = set(hole).union(*weights)
-    every, picked = exact.next_cards, {}
+    every, picked = exact_flop.next_cards, {}
 
     def few(cards, left_over):
         if cards not in picked:
@@ -207,15 +211,15 @@ def test_a_flop_is_worth_what_playing_it_out_gives(strategies, monkeypatch, name
             picked[cards] = [replace(card, weight=card.weight * scale) for card in chosen]
         return picked[cards]
 
-    monkeypatch.setattr(exact, "next_cards", few)
-    tree = exact.Tree(strategies[0].root)
-    shares = [exact.Shares(strategy, tree) for strategy in strategies]
+    monkeypatch.setattr(exact_flop, "next_cards", few)
+    tree = Tree(strategies[0].root)
+    shares = [Shares(strategy, tree) for strategy in strategies]
     tables = [{1: shares[player].flop(player, number), **shares[player].late[player]}
               for player in range(2)]
     reach = np.zeros((len(tree.starts), 1326), dtype=np.float32)
     for hand, weight in weights.items():
         reach[start, hand_number(tuple(hand))] = weight
-    values = exact.value_flop(tree, exact.Board(strategies[0], number), me, best_from, tables,
+    values = value_flop(tree, Board(strategies[0], number), me, best_from, tables,
                               reach)
 
     def at_the_flop(hand):
@@ -247,12 +251,12 @@ def test_leaving_out_cards_that_differ_by_suit_changes_nothing(small, name, me, 
     """All 49 turn and 48 river cards one by one give the same for every hand."""
     number = flop_number(name)
     flop, same = different_flops()[number]
-    tree = exact.Tree(small[0].root)
-    shares = exact.Shares(small[0], tree)
+    tree = Tree(small[0].root)
+    shares = Shares(small[0], tree)
     tables = [{1: shares.flop(player, number), **shares.late[player]} for player in range(2)]
-    _, reach, _ = exact.before_flop(tree, me, shares, shares)
-    board = exact.Board(small[0], number)
-    quick = exact.value_flop(tree, board, me, best_from, tables, reach)
+    _, reach, _ = before_flop(tree, me, shares, shares)
+    board = Board(small[0], number)
+    quick = value_flop(tree, board, me, best_from, tables, reach)
 
     kept = board.arrays["turns"].tolist()
     turns = [card for card in range(52) if card not in flop]
@@ -260,7 +264,7 @@ def test_leaving_out_cards_that_differ_by_suit_changes_nothing(small, name, me, 
     for card in turns:
         suits = next(suits for suits in same if rename(card, suits) in kept)
         renamed = [hand_number([rename(card, suits) for card in hand])
-                   for hand in zip(exact.HIGH, exact.LOW)]
+                   for hand in zip(HIGH, LOW)]
         groups.append(board.arrays["turn_groups"][kept.index(rename(card, suits))][renamed])
     rivers = [river for turn in turns for river in turns if river != turn]
     board.arrays |= {
@@ -270,18 +274,18 @@ def test_leaving_out_cards_that_differ_by_suit_changes_nothing(small, name, me, 
         "river_starts": np.arange(len(turns) + 1) * 48,
         "flop_suits": np.arange(4)}
     board.counts = {"flop_suit_count": 1, "turn_count": len(turns)}
-    slow = exact.value_flop(tree, board, me, best_from, tables, reach)
+    slow = value_flop(tree, board, me, best_from, tables, reach)
     assert np.abs(quick - slow).max() < 1e-5 * np.abs(slow).max()
 
 
 # Before the flop.
 
 def test_play_before_the_flop_is_the_bots(strategies):
-    tree = exact.Tree(strategies[0].root)
-    shares = [exact.Shares(strategy, tree) for strategy in strategies]
+    tree = Tree(strategies[0].root)
+    shares = [Shares(strategy, tree) for strategy in strategies]
     rng = Random(4)
     for me in range(2):
-        own, reach, _ = exact.before_flop(tree, me, shares[me], shares[1 - me])
+        own, reach, _ = before_flop(tree, me, shares[me], shares[1 - me])
         for _ in range(20):
             cards = rng.sample(DECK, 9)
             hands = [hand_number([CARD[card] for card in cards[2 * seat:2 * seat + 2]])
@@ -300,7 +304,7 @@ def test_play_before_the_flop_is_the_bots(strategies):
 def test_the_best_play_before_the_flop_is_the_best_of_all_plans(strategies):
     """The other player's play and what the flop is worth do not depend on the cards here, so
     every hand has the same best plan, and trying all of them finds it."""
-    tree = exact.Tree(strategies[0].root)
+    tree = Tree(strategies[0].root)
     rng = np.random.default_rng(3)
     for me in range(2):
         mix = np.zeros((tree.widths[1 - me, 0], 1326), dtype=np.float32)
@@ -312,7 +316,7 @@ def test_the_best_play_before_the_flop_is_the_best_of_all_plans(strategies):
 
         def value(number, plan):
             row = tree.rows[number]
-            if row["kind"] == exact.FOLDED:
+            if row["kind"] == FOLDED:
                 return -row["amount"] if row["player"] == me else row["amount"]
             if number in worth:
                 return worth[number]
@@ -325,15 +329,15 @@ def test_the_best_play_before_the_flop_is_the_best_of_all_plans(strategies):
         nodes = tree.choices[me, 0]
         plans = [dict(zip((node.start for node in nodes), plan))
                  for plan in product(*(range(len(node.branches)) for node in nodes))]
-        _, reach, _ = exact.before_flop(tree, me, exact.Shares(strategies[0], tree), theirs)
-        later = reach * exact.OTHER_HANDS * np.array(list(worth.values()))[:, None]
-        assert exact.best_before_flop(tree, me, theirs, later) == pytest.approx(
+        _, reach, _ = before_flop(tree, me, Shares(strategies[0], tree), theirs)
+        later = reach * math.comb(50, 2) * np.array(list(worth.values()))[:, None]
+        assert best_before_flop(tree, me, theirs, later) == pytest.approx(
             exact.PAIRS * max(value(0, plan) for plan in plans), rel=1e-5)
 
 
 def test_suits_are_averaged_over_all_changes():
     values = np.random.default_rng(1).normal(size=(2, 1326))
-    found = exact.average_all_suits(values)
+    found = average_all_suits(values)
     for hand in ((51, 47), (50, 5), (3, 2)):
         alike = [hand_number([rename(card, suits) for card in hand]) for suits in SUIT_ORDERS]
         assert found[:, hand_number(hand)] == pytest.approx(values[:, alike].mean(axis=1))
@@ -344,7 +348,7 @@ def test_suits_are_averaged_over_all_changes():
 @pytest.fixture
 def few_cards(monkeypatch):
     """Leave out most turn and river cards, to stay quick."""
-    every = exact.next_cards
+    every = exact_flop.next_cards
 
     def some(board, same):
         cards = every(board, same)
@@ -352,21 +356,21 @@ def few_cards(monkeypatch):
         scale = sum(card.weight for card in cards) / sum(card.weight for card in kept)
         return [replace(card, weight=card.weight * scale) for card in kept]
 
-    monkeypatch.setattr(exact, "next_cards", some)
+    monkeypatch.setattr(exact_flop, "next_cards", some)
 
 
 @pytest.mark.parametrize("name", [RAINBOW, MONOTONE, PAIRED])
 def test_what_one_player_wins_the_other_loses(strategies, name):
-    tree = exact.Tree(strategies[0].root)
-    shares = [exact.Shares(strategy, tree) for strategy in strategies]
+    tree = Tree(strategies[0].root)
+    shares = [Shares(strategy, tree) for strategy in strategies]
     number = flop_number(name)
-    board = exact.Board(strategies[0], number, Random(1))
+    board = Board(strategies[0], number, Random(1))
     tables = [{1: one.flop(player, number), **one.late[player]}
               for player, one in enumerate(shares)]
     won = []
     for me in range(2):
-        own, reach, folds = exact.before_flop(tree, me, shares[me], shares[1 - me])
-        values = exact.value_flop(tree, board, me, 4, tables, reach)
+        own, reach, folds = before_flop(tree, me, shares[me], shares[1 - me])
+        values = value_flop(tree, board, me, 4, tables, reach)
         won.append((folds, float((own * values).sum())))
         played = float(np.abs(own * values).sum())
     assert won[0][0] == pytest.approx(-won[1][0])
@@ -377,7 +381,7 @@ def test_what_one_player_wins_the_other_loses(strategies, name):
 def test_only_aces_go_all_in(folders):
     """On the button this folds everything but aces, which win 85.2% of the time when called."""
     strategy = TrainedStrategy(folders[0])
-    aces = exact.LOW >= 48
+    aces = LOW >= 48
     strategy._groups[0] = np.where(aces, 1, 2).astype(np.uint16)
     width = len(strategy.root.branches)
     sums = strategy._sums["preflop", 1] = np.array(strategy._sums["preflop", 1])
@@ -416,7 +420,7 @@ def known_flops(monkeypatch):
     def value(flop, hands):
         """Only flops of one suit are worth something, which is good for hands with a club."""
         one_suit = len({card % 4 for card in different_flops()[flop][0]}) == 1
-        clubs = (exact.HIGH % 4 == 0) | (exact.LOW % 4 == 0)
+        clubs = (HIGH % 4 == 0) | (LOW % 4 == 0)
         return one_suit * np.where(clubs[hands], 60_000, -40_000)
 
     def value_flop(tree, flop, me, best_from, tables, reach):
@@ -424,7 +428,7 @@ def known_flops(monkeypatch):
 
     monkeypatch.setattr(exact, "Board", lambda strategy, flop: flop)
     monkeypatch.setattr(exact, "value_flop", value_flop)
-    monkeypatch.setattr(exact.Shares, "flop", lambda self, player, flop: None)
+    monkeypatch.setattr(Shares, "flop", lambda self, player, flop: None)
     return value
 
 
@@ -435,10 +439,10 @@ def test_likely_flops_are_picked_more_often(small, known_flops):
     share = 4 * math.comb(13, 3) / math.comb(52, 3)
     found = (parts[:, 0] != 0).mean()
     assert found == pytest.approx(share, abs=4 * math.sqrt(share / flops))
-    tree = exact.Tree(small[0].root)
-    shares = exact.Shares(small[0], tree)
+    tree = Tree(small[0].root)
+    shares = Shares(small[0], tree)
     for me in range(2):
-        own, _, folds = exact.before_flop(tree, me, shares, shares)
+        own, _, folds = before_flop(tree, me, shares, shares)
         whole = known_flops(flop_number(MONOTONE), np.arange(1326)) * own
         expected = math.comb(52, 3) * whole.sum() / (1326 * 1225 * math.comb(48, 3)) / flops
         assert parts[parts[:, me] != 0, me] == pytest.approx(expected)
@@ -454,14 +458,14 @@ def test_a_perfect_opponent_from_before_the_flop_sees_every_real_flop(small, kno
         for ranks in combinations(range(12, -1, -1), 3):
             flop, suits = find_board(tuple(DECK[4 * rank + suit] for rank in ranks))
             renamed = [hand_number([rename(card, suits) for card in hand])
-                       for hand in zip(exact.HIGH, exact.LOW)]
+                       for hand in zip(HIGH, LOW)]
             later += known_flops(flop, np.array(renamed))
-    tree = exact.Tree(small[0].root)
-    shares = exact.Shares(small[0], tree)
+    tree = Tree(small[0].root)
+    shares = Shares(small[0], tree)
     later = np.tile(later / math.comb(48, 3), (len(tree.starts), 1))
-    seats = [exact.best_before_flop(tree, me, shares, later) / (1326 * 1225) for me in range(2)]
+    seats = [best_before_flop(tree, me, shares, later) / (1326 * 1225) for me in range(2)]
     assert (score.without_button, score.with_button) == pytest.approx([50 * s for s in seats])
-    own, _, _ = exact.before_flop(tree, 0, shares, shares)
+    own, _, _ = before_flop(tree, 0, shares, shares)
     total = (own * later).sum() / (1326 * 1225)  # with play before the flop as it is
     assert parts[:, 0].sum() == pytest.approx(total, rel=1e-3)
 
@@ -550,19 +554,19 @@ def test_mistakes_are_explained(folders, args, message):
 
 
 def test_too_little_memory_is_noticed(small):
-    tree = exact.Tree(small[0].root)
-    shares = exact.Shares(small[0], tree)
+    tree = Tree(small[0].root)
+    shares = Shares(small[0], tree)
     number = flop_number(RAINBOW)
     tables = [{1: shares.flop(player, number), **shares.late[player]} for player in range(2)]
-    _, reach, _ = exact.before_flop(tree, 0, shares, shares)
-    board = exact.Board(small[0], number, Random(1))
-    right = exact.value_flop(tree, board, 0, 1, tables, reach)
+    _, reach, _ = before_flop(tree, 0, shares, shares)
+    board = Board(small[0], number, Random(1))
+    right = value_flop(tree, board, 0, 1, tables, reach)
     for spots in (1, tree.spots // 3, int(tree.spots * 0.9)):
         tree.spots, before = spots, tree.spots
         with pytest.raises(RuntimeError, match="more memory"):
-            exact.value_flop(tree, board, 0, 1, tables, reach)
+            value_flop(tree, board, 0, 1, tables, reach)
         tree.spots = before
-    assert (exact.value_flop(tree, board, 0, 1, tables, reach) == right).all()
+    assert (value_flop(tree, board, 0, 1, tables, reach) == right).all()
 
 
 def test_the_command_says_how_long_it_takes(monkeypatch, capsys):

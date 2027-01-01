@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from pokerbot.page.play import PAGE
+from pokerbot.page.server import PAGE
 
 LAUNCHER = Path(__file__).parents[1] / "Play Poker.command"
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs a Mac or Linux")

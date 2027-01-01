@@ -3,19 +3,20 @@ import json
 import re
 import shutil
 import subprocess
-from pathlib import Path
 from random import Random
 
 import pytest
 
-from pokerbot.page import play
+from pokerbot.page import server
+from pokerbot.page.game import Game
+from pokerbot.page.screen import page_state
 from pokerbot.solving.search import SearchStrategy
 from pokerbot.strategies.stacks import AnyStack
 from players import make_prior
 
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")
-PAGE = (Path(play.__file__).parent / "play.html").read_text(encoding="utf-8")
+PAGE = server.PAGE.read_text(encoding="utf-8")
 
 # The clock only moves when the test says so, and drawTable writes the result line as the page's does.
 BROWSER = """
@@ -96,12 +97,12 @@ def run_page(state, then):
 @pytest.fixture
 def game(stub_strategy, tmp_path):
     strategy = SearchStrategy(AnyStack(stub_strategy))
-    return play.Game(strategy, make_prior(), tmp_path / "hands.jsonl", Random(3))
+    return Game(strategy, make_prior(), tmp_path / "hands.jsonl", Random(3))
 
 
 @pytest.fixture
 def state(game):
-    return game.state()
+    return page_state(game)
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -130,7 +131,7 @@ def test_the_switch_is_hidden_where_it_cannot_work(state, possible):
 def test_the_switch_says_when_it_starts_and_stops(game, on, now, over, start):
     if over:
         game.act(game.number, len(game.hand.history), "fold", 0)
-    state = game.state()
+    state = page_state(game)
     state["flop_play"].update(on=on, now=now)
     note = run_page(state, 'return $("flop-play-note").textContent;')
     assert note.startswith(start)

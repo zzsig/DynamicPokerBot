@@ -8,8 +8,14 @@ import pytest
 
 from pokerbot.game.cards import strength
 from pokerbot.game.table import FOLD, STACK, Hand
+from pokerbot.page.game import Game
+from pokerbot.solving.betting import Sizes
+from pokerbot.solving.search import SearchStrategy, Settings
 from pokerbot.strategies import baseline
+from pokerbot.strategies.stacks import AnyStack
 from pokerbot.strategies.strategy import Decision, GtoStrategy, Spot
+
+from players import make_prior
 
 PREFLOP_GROUPS = [a + b + kind for i, a in enumerate("AKQJT98765432")
                   for b in "AKQJT98765432"[i:] for kind in ([""] if a == b else ["s", "o"])]
@@ -136,3 +142,27 @@ def toy_row(key, names):
     weights = [1.0 if kind < 0.5 else rng.random() for _ in names]
     total = 0.0 if kind < 0.4 else 5.0
     return [key, names, [w / sum(weights) for w in weights], total, 3]
+
+
+# The play page
+
+QUICK = Settings(flop=Sizes((1.0,), (), 1), turn_on_flop=Sizes((), (), 0),
+                 river_on_flop=Sizes((), (), 0), turn=Sizes((1.0,), (), 1),
+                 river_on_turn=Sizes((), (), 0), river=Sizes((1.0,), (), 1),
+                 flop_rounds=8, turn_rounds=4, turn_cards=4, river_rounds=8)
+
+
+@pytest.fixture
+def hands_file(tmp_path):
+    return tmp_path / "play" / "hands.jsonl"
+
+
+@pytest.fixture
+def game(stub_strategy, hands_file):
+    return Game(AnyStack(stub_strategy), make_prior(), hands_file, Random(3))
+
+
+@pytest.fixture
+def solving(stub_strategy, hands_file):
+    strategy = SearchStrategy(AnyStack(stub_strategy), QUICK)
+    return Game(strategy, make_prior(), hands_file, Random(3))

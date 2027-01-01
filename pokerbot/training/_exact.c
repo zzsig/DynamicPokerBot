@@ -19,7 +19,7 @@ enum { ACTS, FOLDED, SHOWDOWN };
 enum { FLOP = 1, TURN, RIVER };
 enum { TOO_SMALL = -1, NO_GROUP, DONE }; /* how the work can end */
 
-/* One betting situation. It must match `ROW` in exact.py. */
+/* One betting situation. It must match `ROW` in c_exact.py. */
 typedef struct {
     int64_t kind, street;
     int64_t player; /* who acts, or who folded */
@@ -30,7 +30,7 @@ typedef struct {
     double call_from; /* the strength from which other untrained hands call or check */
 } Row;
 
-/* Everything about one flop. It must match `_Job` in exact.py. */
+/* Everything about one flop. It must match `Job` in c_exact.py. */
 typedef struct {
     const Row *rows;
     int64_t row_count;

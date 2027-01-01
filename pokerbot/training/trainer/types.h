@@ -1,4 +1,5 @@
-/* The numbers that the trainer works with: what all_hands.py hands over, and the space of one thread. */
+/* The numbers that the trainer works with: what all_hands.py hands over, and the space of one
+   thread. */
 
 #ifndef POKERBOT_TRAINER_TYPES_H
 #define POKERBOT_TRAINER_TYPES_H
@@ -22,11 +23,12 @@
 enum { FOLDS = 1, SHOWS = 2, GOES_ON = 4, NEXT_STREET = 8 };
 enum { PREFLOP, FLOP, TURN, RIVER, STREETS };
 
-/* Clang would align them to 16 bytes, unlike GCC and all_hands.py. */
+/* Clang would align them to 16 bytes, unlike GCC and c_trainer.py. */
 typedef float Lanes __attribute__((vector_size(4 * LANES), aligned(4 * LANES)));
 typedef int32_t Places __attribute__((vector_size(4 * LANES), aligned(4 * LANES)));
 
-/* The betting tree. These must match SPOT, ACT, LINK, BATCH, EARLY and `_Job` in all_hands.py. */
+/* The betting tree. These must match SPOT, ACT, LINK, BATCH, EARLY and `Job` in
+   c_trainer.py. */
 typedef struct {
     int32_t player, count, act; /* who acts, and the number of acts and the first of them */
     int32_t batch;
@@ -50,7 +52,7 @@ typedef struct {
     int32_t root;     /* the first spot, or one of these two */
     int32_t kids, kid_count, links, link_count, pad[11];
 } Batch;
-_Static_assert(sizeof(Act) == 192 && sizeof(Link) == 320 && sizeof(Batch) == 192, "all_hands.py");
+_Static_assert(sizeof(Act) == 192 && sizeof(Link) == 320 && sizeof(Batch) == 192, "c_trainer.py");
 enum { ALL_IN = -1, FOLDED = -2 };
 /* A situation before the flop, or an end of that street. */
 typedef struct {
