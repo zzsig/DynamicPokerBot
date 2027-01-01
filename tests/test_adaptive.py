@@ -383,7 +383,6 @@ def test_a_fixed_model_does_not_learn(stub_strategy):
     assert model.hands == 40 and all((before[k] == after[k]).all() for k in before)
 
 
-
 @pytest.mark.parametrize("stack, uses", [(4999, False), (5000, True)])
 def test_short_stacks_are_played_and_remembered_as_the_baseline_would(stub_strategy, stack, uses):
     bot = AdaptiveBot.fresh(stub_strategy, make_prior())

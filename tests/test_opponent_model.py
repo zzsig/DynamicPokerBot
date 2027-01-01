@@ -115,6 +115,12 @@ def test_strong_hands_raise_and_weak_hands_fold():
 # The prior
 
 
+def test_hands_are_judged_by_the_board():
+    chances = make_prior().chances(river(600), 1, ON_RIVER)
+    straight, nothing = chances[combo_index(("Th", "8h"))], chances[combo_index(("Ad", "Ks"))]
+    assert straight[0] < nothing[0] and straight[2] > nothing[2]  # before the flop it is the other way round
+
+
 def test_prior_is_saved_and_loaded(tmp_path):
     prior = make_prior()
     prior.save(tmp_path / "habits.json")
@@ -486,6 +492,16 @@ def test_a_higher_price_makes_more_hands_fold():
     model = StrengthModel()
     folds = [ON_RIVER @ model.chances(river(bet, paid=300), 1, ON_RIVER)[:, 0] for bet in (100, 600, 3000)]
     assert folds[0] < folds[1] < folds[2]
+
+
+@pytest.mark.parametrize("stacks", [(STACK, 1200), (1200, STACK)])
+def test_an_all_in_is_never_raised_whatever_was_asked_before(stacks):
+    model = StrengthModel()
+    for stack in stacks:
+        state = river(600)  # the same price each time
+        state.stack = stack  # with 1200 this bet is all in
+        raises = model.chances(state, 1, ON_RIVER)[:, 2]
+        assert (raises > 0).all() if stack == STACK else (raises == 0).all()
 
 
 def test_a_fold_when_checking_is_free_does_not_break_the_model():
