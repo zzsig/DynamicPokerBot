@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot.attack import Attacker, attack_hand, average_outcomes, measure
+from pokerbot.attack import Attacker, attack_hand, average_outcomes, measure, view_after
 from pokerbot.cards import COMBOS, DECK
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
@@ -49,6 +49,34 @@ def test_range_follows_the_bots_actions():
     possible = {COMBOS[i] for i in np.flatnonzero(attacker.weights)}
     assert possible and all(honest.card_group(combo, ()) for combo in possible)
     assert not any(card in combo for combo in possible for card in ("Ks", "Qh"))
+
+
+def test_every_action_counts_once(stub_strategy):
+    """Following the hand from street to street gives the same as seeing all of it at the end."""
+    hand = Hand("Ks Qh As Ad 2c 7d 9h Js 3c".split(), 0)
+    following, late = Attacker(stub_strategy), Attacker(stub_strategy)
+    following.new_hand()
+    late.new_hand()
+    for action in (CALL, Action("raise", 300), CALL, CHECK, CHECK, Action("raise", 600), CALL, CHECK):
+        hand.act(action)
+        if hand.actor == 0:
+            following.act(hand.view(), Random(1))
+    late.act(hand.view(), Random(1))
+    assert hand.street == "river" and following.seen == late.seen == len(hand.history)
+    assert len(set(late.weights)) > 2
+    assert following.weights == pytest.approx(late.weights)
+
+
+@pytest.mark.parametrize("button", [0, 1])
+@pytest.mark.parametrize("actions", [
+    [], [CALL, CHECK], [CALL, CHECK, CHECK, Action("raise", 200)]])
+def test_after_a_raise_the_other_player_faces_it(button, actions):
+    hand = Hand("Ks Qh As Ad 2c 7d 9h Js 3c".split(), button, 5000)
+    for action in actions:
+        hand.act(action)
+    after = view_after(hand.view(), Action("raise", 700))
+    hand.act(Action("raise", 700))
+    assert after.to_call > 0 and replace(after, hole=None) == replace(hand.view(), hole=None)
 
 
 def test_an_impossible_action_is_noticed():

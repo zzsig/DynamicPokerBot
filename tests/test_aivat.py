@@ -114,6 +114,15 @@ def test_the_luck_of_a_choice_is_zero_over_all_of_them():
     assert all(abs(luck[action]).max() > 10 for action in hands)
 
 
+def test_a_raise_is_judged_by_how_often_their_cards_fold():
+    strategy = StubStrategy(strong=(0, 1, 0), weak=(1, 0, 0))
+    view = play().view()
+    guesses = [aivat._guess(strategy, view, raise_to(300), 0.5, theirs)
+               for theirs in (("Ah", "Ad"), ("7d", "2s"))]
+    # Aces call, so half of the 300 chips is won on average. The others fold their big blind.
+    assert guesses == [("raise", 150), ("raise", 100)]
+
+
 def test_an_all_in_counts_as_the_average_over_the_bots_hands_and_the_cards_to_come():
     always = GtoBot(StubStrategy(strong=(0, 0, 1), weak=(0, 0, 1)))
     always.strategy.spot = lambda view, spot=always.strategy.spot: _only_all_in(spot(view), view)

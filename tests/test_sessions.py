@@ -93,6 +93,14 @@ def test_every_set_of_opponents_is_separate():
         SOLVED) + len(RETUNED)
 
 
+def test_every_set_checks_the_bot_against_itself():
+    """That shows what adapting costs against somebody without a fault."""
+    assert sessions.SETS == {
+        "tuning": [*TUNING], "held-out": [*HELD_OUT, "itself"], "confirm": [*CONFIRM, "itself"],
+        "openings": [*OPENINGS, "itself"], "retuned": [*RETUNED, "itself"], "all": [*PRACTICE]}
+    assert all("itself" in names for names in sessions.SETS.values())
+
+
 @pytest.mark.parametrize("name, kind, streets", [
     ("leaky-raises-calls", "raise", STREETS), ("leaky-raises-folds", "raise", STREETS),
     ("leaky-raises-late", "raise", ("turn", "river")), ("leaky-calls-a-little", "passive", STREETS),
@@ -254,7 +262,7 @@ def test_report_names_every_comparison(setup):
     for line in ("adapting over baseline", "candidate over baseline", "candidate over adapting",
                  "second half", "quarter"):
         assert line in text
-    assert "over candidate" not in text
+    assert "over candidate" not in text and "baseline over" not in text
     assert "over baseline" not in report(compare(setup, ["maniac"], ["baseline"], 2, 1))
 
 
@@ -386,6 +394,22 @@ def test_the_candidate_differs_only_in_its_settings(setup):
     assert candidate.settings == AdaptSettings(cap=0.5)
     assert candidate.strategy is setup.strategy and candidate.model.hands == 0
     assert sessions.PLAYERS["adapting"](setup).settings == AdaptSettings()
+
+
+@pytest.mark.parametrize("player", ["adapting", "candidate", "exploiting"])
+def test_the_players_that_adapt_learn_from_every_hand(setup, player):
+    bot = sessions.PLAYERS[player](setup)
+    hand = Hand.deal(Random(1), 0)
+    hand.act(FOLD)
+    for count in (1, 2):
+        bot.hand_over(sessions.record_hand(hand, 1))
+        assert bot.model.hands == count
+
+
+def test_exploiting_solves_on_top_of_the_stored_strategy(setup, stub_strategy):
+    bot = sessions.PLAYERS["exploiting"](replace(setup, strategy=SearchStrategy(stub_strategy)))
+    assert bot.strategy is bot.solver.base is stub_strategy
+    assert bot.solver.reading.model is bot.model and bot.settings == AdaptSettings()
 
 
 def test_opponents_play_the_stored_strategy_or_the_one_given(stub_strategy):
