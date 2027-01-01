@@ -16,7 +16,8 @@ from pokerbot.attack import Attacker, measure
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cli import (
-    add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label)
+    add_stack_option, add_strategy_options, check_folder, commit, make_strategy, strategy_details,
+    strategy_label)
 from pokerbot.match import play_match, run_parallel
 from pokerbot.mislead import HABITS, Attack
 from pokerbot.opponents import OPPONENTS, GtoBot
@@ -52,11 +53,14 @@ def save(args, strategy, name: str, **details) -> None:
               **details}
     if args.adapt:
         record["adapt_settings"] = asdict(AdaptSettings())
-    adapt = "-adapt" if args.adapt else ""
     if args.stack * BIG_BLIND != STACK:
         name += f"-{args.stack}-blinds"
-    (args.save / f"{name}-{strategy_label(args)}{adapt}-seed-{args.seed}.json").write_text(
-        json.dumps(record) + "\n")
+    name += f"-{strategy_label(args)}"
+    if args.solve:
+        name += "-solve" if args.solve == "turn" else "-solve-flop"
+    if args.adapt:
+        name += "-adapt"
+    (args.save / f"{name}-seed-{args.seed}.json").write_text(json.dumps(record) + "\n")
 
 
 def numbers(result) -> dict:
@@ -66,15 +70,9 @@ def numbers(result) -> dict:
 def make_opponent(name: str, strategy):
     if name == "itself":
         return GtoBot(strategy)
-    if name == "published":
-        return GtoBot(AnyStack(GtoStrategy()))
-    if name == "original":
-        return GtoBot(AnyStack(GtoStrategy(gaps="uniform")))
+    if name in ("published", "original"):
+        return GtoBot(AnyStack(GtoStrategy(gaps="nearest" if name == "published" else "uniform")))
     return OPPONENTS[name]()
-
-
-def make_prior(args, strategy):
-    return load_prior(strategy, strategy_label(args, solve=False))
 
 
 def session_count(args) -> int:
@@ -85,8 +83,8 @@ def session_count(args) -> int:
 def match(args):
     names = [*OPPONENTS, "itself"] if args.opponent == "all" else [args.opponent]
     strategy = make_strategy(args)
-    prior = make_prior(args, strategy) if args.adapt else None
     if args.adapt:
+        prior = load_prior(strategy, strategy_label(args))
         warm_up()
     # Made before playing, so that a missing strategy is noticed at once.
     opponents = {name: make_opponent(name, strategy) for name in names}
@@ -141,7 +139,7 @@ def attack(args):
 
 def attack_adapting(args, strategy, name):
     """Attack the adapting bot and the baseline on the same cards, with each false habit."""
-    prior = make_prior(args, strategy)
+    prior = load_prior(strategy, strategy_label(args))
     warm_up()
     for habit in args.mislead or HABITS:
         plan = Attack(strategy, prior, habit, args.session, args.mislead_hands,
@@ -158,7 +156,7 @@ def attack_adapting(args, strategy, name):
 
 def watch(args):
     strategy = make_strategy(args)
-    bot = (AdaptiveBot.fresh(strategy, make_prior(args, strategy)) if args.adapt
+    bot = (AdaptiveBot.fresh(strategy, load_prior(strategy, strategy_label(args))) if args.adapt
            else GtoBot(strategy))
     opponent = make_opponent(args.opponent, strategy)
     rng = Random(args.seed)
@@ -217,8 +215,7 @@ def main():
         sub = commands.choices[name]
         sub.add_argument("--session", type=int, default=500, metavar="HANDS",
                          help="with --adapt: hands until the bot forgets and starts again")
-        sub.add_argument("--stack", type=int, default=STACK // BIG_BLIND, metavar="BLINDS",
-                         help="what both players start each hand with, in big blinds")
+        add_stack_option(sub)
         sub.add_argument("--workers", type=int, default=os.cpu_count())
         sub.add_argument("--save", type=Path, metavar="FOLDER",
                          help="also save the raw results as JSON")
@@ -227,16 +224,13 @@ def main():
     smallest = 1 if args.function is watch else 4
     if args.hands < smallest:
         parser.error(f"--hands must be at least {smallest}")
-    if args.function is not watch:
-        if not 1 <= args.stack <= STACK // BIG_BLIND:
-            parser.error(f"--stack must be from 1 to {STACK // BIG_BLIND}")
-        if args.adapt and args.stack * BIG_BLIND != STACK:
-            parser.error("--stack cannot be combined with --adapt")
     if args.function is attack and args.mislead and not args.adapt:
         parser.error("--mislead needs --adapt")
     if args.function is attack and args.adapt and not 0 < args.mislead_hands < args.session:
         parser.error("--mislead-hands must leave part of the --session for the attack")
     if args.function is not watch:
+        if args.adapt and args.stack * BIG_BLIND != STACK:
+            parser.error("--stack cannot be combined with --adapt")
         if args.adapt and (args.session < 2 or session_count(args) < 2):
             parser.error("--adapt needs at least two sessions, and each session takes twice "
                          f"--session hands: here --hands must be at least {4 * args.session}")

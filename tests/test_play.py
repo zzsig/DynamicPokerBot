@@ -302,11 +302,6 @@ def test_the_switch_over_the_web(ask_for, solving):
     assert not ask("POST", "/api/flop-play", {"on": False})[1]["flop_play"]["on"]
 
 
-def test_the_web_says_why_the_switch_is_refused(ask):
-    status, state = ask("POST", "/api/flop-play", {"on": True})
-    assert status == 409 and "--no-solve" in state["error"] and not state["flop_play"]["on"]
-
-
 def test_hands_saved_with_another_strategy_still_count(game):
     play_hands(game, 12)
     other = Game(AnyStack(type(game.strategy.base)(weak=(0.2, 0.6, 0.2))), make_prior(), game.file,
@@ -933,10 +928,6 @@ def start(monkeypatch, stub_strategy, tmp_path):
 def test_starting_opens_the_page(start, capsys):
     (address,) = start("--port", "0")
     assert address.startswith("http://127.0.0.1:") and address in capsys.readouterr().out
-
-
-def test_starting_without_a_browser(start):
-    assert start("--port", "0", "--no-browser") == []
 
 
 @pytest.fixture

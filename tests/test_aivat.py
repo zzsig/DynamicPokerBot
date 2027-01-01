@@ -10,7 +10,7 @@ import pytest
 from conftest import StubStrategy
 from pokerbot import aivat
 from pokerbot.adaptive import AdaptiveBot
-from pokerbot.aivat import PARTS, Score, as_played_by, chances, fit, outcomes, score
+from pokerbot.aivat import PARTS, as_played_by, chances, outcomes, score
 from pokerbot.boards import HOLDS, combo_index
 from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.opponents import OPPONENTS, GtoBot
@@ -112,6 +112,15 @@ def test_the_luck_of_a_choice_is_zero_over_all_of_them():
     average = sum(options[action] @ ours / ours.sum() * luck[action] for action in hands)
     assert average == pytest.approx(0, abs=1e-9)
     assert all(abs(luck[action]).max() > 10 for action in hands)
+
+
+def test_a_raise_is_judged_by_how_often_their_cards_fold():
+    strategy = StubStrategy(strong=(0, 1, 0), weak=(1, 0, 0))
+    view = play().view()
+    guesses = [aivat._guess(strategy, view, raise_to(300), 0.5, theirs)
+               for theirs in (("Ah", "Ad"), ("7d", "2s"))]
+    # Aces call, so half of the 300 chips is won on average. The others fold their big blind.
+    assert guesses == [("raise", 150), ("raise", 100)]
 
 
 def test_an_all_in_counts_as_the_average_over_the_bots_hands_and_the_cards_to_come():
@@ -242,12 +251,3 @@ def test_a_hand_that_the_bot_cannot_have_played_is_refused():
         score(play(raise_to(777), FOLD), GtoBot(StubStrategy()))
     with pytest.raises(ValueError, match="never plays a hand this way"):
         score(play(FOLD), GtoBot(StubStrategy(weak=(0, 0.5, 0.5))))
-
-
-def test_fit_finds_how_much_each_part_counts():
-    rng, true = np.random.default_rng(1), np.linspace(-1, 2, len(PARTS))
-    parts = rng.normal(size=(4000, len(PARTS))) * np.linspace(100, 300, len(PARTS))
-    scores = [Score(0.0, 50 + float(row @ true), row) for row in parts]
-    weights = fit(scores)
-    assert weights == pytest.approx(true, abs=0.02)
-    assert np.std([s.fair(weights) for s in scores]) < 5

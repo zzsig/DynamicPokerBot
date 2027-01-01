@@ -76,7 +76,7 @@ def test_playing_itself_uses_the_same_strategy(monkeypatch):
     assert cli.make_opponent("itself", strategy).strategy is strategy and not made
     assert isinstance(cli.make_opponent("original", strategy), cli.GtoBot)
     assert isinstance(cli.make_opponent("published", strategy), cli.GtoBot)
-    assert made == [{"gaps": "uniform"}, {}]
+    assert made == [{"gaps": "uniform"}, {"gaps": "nearest"}]
     for name, kind in cli.OPPONENTS.items():
         assert type(cli.make_opponent(name, strategy)) is type(kind())
 
@@ -128,7 +128,7 @@ def test_trained_option(run, tmp_path, command):
     run(command, "--hands", "4", "--trained", str(folder), *extra)
     assert folders == [folder]
     # The opponent still plays the published strategy.
-    assert options == ([{}] if command != "attack" else [])
+    assert options == ([{"gaps": "nearest"}] if command != "attack" else [])
     if command != "watch":
         file, = results.iterdir()
         assert "-trained-ours-seed-1" in file.name
@@ -161,7 +161,7 @@ def test_attack_says_who_won(run, monkeypatch, rate, words):
 
 def test_solve_option(run, tmp_path, monkeypatch):
     quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
-    monkeypatch.setattr(shared, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+    monkeypatch.setattr(shared, "SearchStrategy", lambda base, _: SearchStrategy(base, quick))
     common = ["match", "--hands", "4", "--opponent", "always-calls", "--workers", "1",
               "--save", str(tmp_path)]
     assert "solved" not in run(*common)
@@ -230,13 +230,13 @@ def test_match_with_the_adapting_bot(run, habits, tmp_path):
     saved = json.loads((tmp_path / "new" / f"match-maniac-{OURS}-adapt-seed-5.json").read_text())
     rows = saved["chips_per_hand_by_session"]
     assert len(rows) == 3 and sum(rows) / 3 == pytest.approx(saved["big_blinds_per_100"])
-    assert saved["adapt_settings"]["cap"] == AdaptSettings().cap
+    assert saved["adapt_settings"] == asdict(AdaptSettings())
     assert saved["adapt"] and saved["session"] == 20 and saved["sources"]["preflop exact"] > 60
 
 
 def test_adapting_on_solving_uses_the_stored_habits(run, habits, monkeypatch, tmp_path):
     quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
-    monkeypatch.setattr(shared, "SearchStrategy", lambda base: SearchStrategy(base, quick))
+    monkeypatch.setattr(shared, "SearchStrategy", lambda base, _: SearchStrategy(base, quick))
     output = run("match", "--adapt", "--solve", "--opponent", "always-calls", "--session", "4",
                  "--hands", "16", "--workers", "1", "--save", str(tmp_path / "new"))
     assert "river: solved 100.0%" in output
@@ -314,30 +314,6 @@ def test_download_command(monkeypatch, tmp_path):
     assert calls == [("code", tmp_path / "chosen"), ("all", tmp_path / "chosen")]
 
 
-@pytest.mark.parametrize("trained", [True, False])
-@pytest.mark.parametrize("command", ["match", "attack", "watch"])
-def test_the_adapting_bot_uses_the_settings_of_its_strategy(
-        run, habits, monkeypatch, tmp_path, command, trained):
-    if trained:  # the stub then counts as a strategy we trained ourselves
-        monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
-        monkeypatch.setattr(StubStrategy, "folder", "ours", raising=False)
-    used = []
-    fresh = cli.AdaptiveBot.fresh
-    monkeypatch.setattr(cli.AdaptiveBot, "fresh",
-                        lambda *args: used.append(fresh(*args)) or used[-1])
-    extra = {"match": ["--session", "2", "--hands", "8", "--opponent", "maniac"],
-             "attack": ["--session", "2", "--hands", "8", "--mislead-hands", "1",
-                        "--mislead", "folds"], "watch": ["--hands", "1"]}[command]
-    if command != "watch":
-        extra += ["--workers", "1", "--save", str(tmp_path / "new")]
-    run(command, "--adapt", *extra)
-    expected = AdaptSettings()
-    assert {bot.settings for bot in used} == {expected}
-    if command != "watch":
-        file, = (tmp_path / "new").iterdir()
-        assert json.loads(file.read_text())["adapt_settings"] == asdict(expected)
-
-
 def test_shorter_stacks(run, tmp_path):
     common = ["--hands", "8", "--workers", "1", "--stack", "7", "--save", str(tmp_path)]
     run("match", "--opponent", "always-all-in", *common)
@@ -354,7 +330,7 @@ def test_shorter_stacks(run, tmp_path):
 @pytest.mark.parametrize("first", ["turn", "flop"])
 def test_solving_with_shorter_stacks(run, monkeypatch, first):
     quick = Settings(first, flop_rounds=1, turn_rounds=1, turn_cards=1, river_rounds=1)
-    monkeypatch.setattr(shared, "SearchStrategy", lambda base, _=None: SearchStrategy(base, quick))
+    monkeypatch.setattr(shared, "SearchStrategy", lambda base, _: SearchStrategy(base, quick))
     output = run("match", "--opponent", "always-calls", "--hands", "8", "--workers", "1",
                  "--stack", "30", "--solve", first)
     assert f"{first}: solved 100.0%" in output and "river: solved 100.0%" in output

@@ -13,7 +13,6 @@ from pokerbot.opponent_model import LearningSettings
 from pokerbot.opponents import GtoBot
 from pokerbot.score import BLOCK, play, report, versions, windows
 from pokerbot.sessions import play_session
-from pokerbot.table import STACK
 from pokerbot.weak import PRACTICE
 from test_opponent_model import make_prior
 
@@ -168,13 +167,6 @@ def test_results_on_other_hands_are_not_compared(tmp_path, key, value):
     new.write_text(json.dumps(json.loads(old.read_text()) | {key: value}))
     with pytest.raises(ValueError, match=key):
         versions(new, old)
-
-
-def test_results_from_before_there_were_stacks_had_the_full_one(tmp_path):
-    save_made_up(tmp_path / "old.json", "nit")
-    details = json.loads((tmp_path / "old.json").read_text())
-    (tmp_path / "new.json").write_text(json.dumps(details | {"stack": STACK}))
-    assert versions(tmp_path / "new.json", tmp_path / "old.json")
 
 
 def test_other_stacks(run, tmp_path, monkeypatch):

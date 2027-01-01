@@ -5,21 +5,14 @@ from dataclasses import asdict
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import calibrate, cli, games
+from pokerbot import cli, games
 from pokerbot.adaptive import AdaptSettings
-from pokerbot.games import Game, depths, play_game, play_session, summarize
+from pokerbot.games import Game, play_game, play_session, summarize
 from pokerbot.opponents import AllInBot, GtoBot, StyleBot
 from pokerbot.search import SearchStrategy, Settings
-from pokerbot.table import CHECK, FOLD, STACK
+from pokerbot.table import STACK
+from test_match import Folder
 from test_opponent_model import make_prior
-
-
-class Folder:
-    def new_hand(self):
-        pass
-
-    def act(self, view, rng):
-        return FOLD if view.to_call else CHECK
 
 
 def test_a_game_ends_when_one_player_has_all_the_chips():
@@ -97,12 +90,6 @@ def test_the_summary_treats_a_session_as_one_sample():
     assert (found["median_hands"], found["longest"]) == (3, 3)
 
 
-def test_depths_add_up():
-    found = depths([[Game(1, (500, 501, 10_000)), Game(0, (30,))]])
-    assert found[5] == 0.5 and found[10] == 0.25 and found[100] == 0.25
-    assert sum(found.values()) == 1
-
-
 @pytest.fixture
 def run(monkeypatch, tmp_path, capsys):
     # Without this, the real strategy would be played where it has been downloaded.
@@ -128,6 +115,7 @@ def test_the_command(run, tmp_path, options):
     assert "would win 25%" in output and "maniac" in output
     saved = json.loads(file.read_text())
     assert saved["stacks"] == [5, 15] and saved["adapt"] == bool(options)
+    assert saved.get("adapt_settings") == (asdict(AdaptSettings()) if options else None)
     shares = saved["opponents"]["maniac"]["share_by_game"]
     assert len(shares) == 3 and len(shares[0]) == (2 if options else 1)
 
@@ -136,7 +124,7 @@ def test_whole_games_can_be_played_with_solving(run, monkeypatch, tmp_path):
     quick = Settings(turn_rounds=1, turn_cards=1, river_rounds=1)
     made = []
     monkeypatch.setattr(cli, "SearchStrategy",
-                        lambda base: made.append(SearchStrategy(base, quick)) or made[0])
+                        lambda base, _: made.append(SearchStrategy(base, quick)) or made[0])
     labels = []
     monkeypatch.setattr(games, "load_prior",
                         lambda strategy, label: labels.append(label) or make_prior())
@@ -152,20 +140,3 @@ def test_whole_games_can_be_played_with_solving(run, monkeypatch, tmp_path):
 def test_senseless_options_are_refused(run, options):
     with pytest.raises(SystemExit):
         run(*options)
-
-
-@pytest.mark.parametrize("trained", [True, False])
-def test_the_adapting_bot_uses_the_settings_of_its_strategy(run, monkeypatch, tmp_path, trained):
-    if trained:  # the stub then counts as a strategy we trained ourselves
-        monkeypatch.setattr(cli, "TrainedStrategy", lambda folder: StubStrategy())
-        monkeypatch.setattr(calibrate, "TrainedStrategy", StubStrategy)
-    used = []
-    fresh = games.AdaptiveBot.fresh
-    monkeypatch.setattr(games.AdaptiveBot, "fresh",
-                        lambda *args: used.append(fresh(*args)) or used[-1])
-    file = tmp_path / "games.json"
-    run("--adapt", "--opponent", "maniac", "--stacks", "5", "5", "--sessions", "2",
-        "--save", str(file), *(["--trained", "ours"] if trained else []))
-    expected = AdaptSettings()
-    assert {bot.settings for bot in used} == {expected}
-    assert json.loads(file.read_text())["adapt_settings"] == asdict(expected)

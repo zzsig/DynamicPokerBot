@@ -11,6 +11,11 @@ stop() {
     exit 1
 }
 
+# Whether the parts in C are built, and as new as the rest.
+ready() {
+    .venv/bin/python -c "from pokerbot import flop, solver; solver.check_library(); flop.check_library()" 2>/dev/null
+}
+
 cd "$(dirname "$0")" || exit 1
 [ -f pokerbot/play.py ] || stop "This file only works inside the DynamicPokerBot folder. Move it \
 back there. To start from somewhere else, make an alias of it: right-click it and choose Make Alias."
@@ -24,11 +29,10 @@ if curl --silent --noproxy "*" --max-time 5 "$page" | grep -q "<title>Play the b
 fi
 
 # An update can bring new or changed parts in C, which have to be built on this computer.
-if ! .venv/bin/python -c "from pokerbot import flop, solver; solver.check_library(); flop.check_library()" 2>/dev/null; then
+if ! ready; then
     echo "Finishing an update. This takes about a minute..."
     .venv/bin/python -m pip install --quiet -e . || stop "The update did not finish. The lines above say why."
-    .venv/bin/python -c "from pokerbot import flop, solver; solver.check_library(); flop.check_library()" 2>/dev/null ||
-        stop "The bot needs Apple's free compiler to work out its play. Open Terminal, run \
+    ready || stop "The bot needs Apple's free compiler to work out its play. Open Terminal, run \
 xcode-select --install, wait until that is done, and double-click this file again."
 fi
 

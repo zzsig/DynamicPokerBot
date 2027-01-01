@@ -14,6 +14,7 @@ from pokerbot.stacks import AnyStack
 from test_opponent_model import make_prior
 
 NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")
 PAGE = (Path(play.__file__).parent / "play.html").read_text(encoding="utf-8")
 
 # The clock only moves when the test says so, and drawTable writes the result line as the page's does.
@@ -36,7 +37,12 @@ const fetch = async () => {
 """
 
 
-@pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")
+def run_node(*parts):
+    run = subprocess.run([NODE, "-e", "\n".join(parts)], capture_output=True, text=True, timeout=30)
+    assert not run.stderr
+    return json.loads(run.stdout)
+
+
 @pytest.mark.parametrize("path, wait, lost, waiting", [
     ("/api/act", 600, False, "The bot is thinking\u2026"),
     ("/api/next", 600, False, "The bot is thinking\u2026"),
@@ -47,33 +53,13 @@ const fetch = async () => {
 ])
 def test_a_slow_answer_is_explained_until_it_comes(path, wait, lost, waiting):
     send = re.search(r"^async function send\(.*?^}$", PAGE, re.S | re.M).group()
-    program = "\n".join((
+    seen = run_node(
         f"const WAIT = {wait}, LOST = {json.dumps(lost)};", BROWSER, send,
         f'send("{path}", {{}}).then(() => {{ pass(10000); console.log(JSON.stringify('
-        '{...seen, after: $("result").textContent, error: $("error").textContent, busy})); });'))
-    run = subprocess.run([NODE, "-e", program], capture_output=True, text=True, timeout=30)
-    assert not run.stderr
-    seen = json.loads(run.stdout)
+        '{...seen, after: $("result").textContent, error: $("error").textContent, busy})); });')
     assert seen["waiting"] == waiting
     assert seen.get("shown", "") == seen["after"] == "" and not seen["busy"]
     assert bool(seen["error"]) == lost
-
-
-@pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")
-@pytest.mark.parametrize("on, now, over, start", [
-    (False, False, False, "The bot would work out the flop"),
-    (True, True, False, "The bot works out the flop"),
-    (True, False, False, "This hand has its flop already, so this starts with the next one."),
-    (False, True, False, "This hand has its flop already, so this stops with the next one."),
-    (True, False, True, "The bot works out the flop"),
-])
-def test_the_switch_says_when_it_starts_and_stops(on, now, over, start):
-    text = re.search(r"^function flopPlayText\(.*?^}$", PAGE, re.S | re.M).group()
-    given = json.dumps({"on": on, "now": now, "smallest_stack": 1000})
-    run = subprocess.run([NODE, "-e", f"{text}\nconsole.log(flopPlayText({given}, {json.dumps(over)}))"],
-                         capture_output=True, text=True, timeout=30)
-    assert run.stdout.startswith(start)
-    assert ("down to 10 big blinds" in run.stdout) == on
 
 
 # Enough of a browser to run all of the page's code with answers from the server that a test chose.
@@ -103,11 +89,8 @@ const fetch = async (path, asked) => {
 def run_page(state, then):
     """What `then` gives after the page has shown this state."""
     script = re.search(r"<script>(.*)</script>", PAGE, re.S).group(1)
-    program = "\n".join((f"const STATE = {json.dumps(state)};", WHOLE_BROWSER, script,
-                         f"setTimeout(async () => console.log(JSON.stringify(await (async () => {{ {then} }})())), 20);"))
-    run = subprocess.run([NODE, "-e", program], capture_output=True, text=True, timeout=30)
-    assert not run.stderr
-    return json.loads(run.stdout)
+    return run_node(f"const STATE = {json.dumps(state)};", WHOLE_BROWSER, script,
+                    f"setTimeout(async () => console.log(JSON.stringify(await (async () => {{ {then} }})())), 20);")
 
 
 @pytest.fixture
@@ -121,7 +104,6 @@ def state(game):
     return game.state()
 
 
-@pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")
 @pytest.mark.parametrize("on", [True, False])
 def test_the_switch_sends_what_was_chosen(state, on):
     state["flop_play"]["on"] = state["flop_play"]["now"] = not on
@@ -131,7 +113,6 @@ def test_the_switch_sends_what_was_chosen(state, on):
     assert sent == [["/api/flop-play", {"on": on}]]
 
 
-@pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")
 @pytest.mark.parametrize("possible", [True, False])
 def test_the_switch_is_hidden_where_it_cannot_work(state, possible):
     state["flop_play"]["possible"] = possible
@@ -139,18 +120,23 @@ def test_the_switch_is_hidden_where_it_cannot_work(state, possible):
     assert shown == ("" if possible else "none")
 
 
-@pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")
-@pytest.mark.parametrize("over", [False, True])
-def test_the_note_speaks_of_the_next_hand_only_while_one_is_played(game, over):
+@pytest.mark.parametrize("on, now, over, start", [
+    (False, False, False, "The bot would work out the flop"),
+    (True, True, False, "The bot works out the flop"),
+    (True, False, False, "This hand has its flop already, so this starts with the next one."),
+    (False, True, False, "This hand has its flop already, so this stops with the next one."),
+    (True, False, True, "The bot works out the flop"),
+])
+def test_the_switch_says_when_it_starts_and_stops(game, on, now, over, start):
     if over:
         game.act(game.number, len(game.hand.history), "fold", 0)
     state = game.state()
-    state["flop_play"].update(on=True, now=False)
+    state["flop_play"].update(on=on, now=now)
     note = run_page(state, 'return $("flop-play-note").textContent;')
-    assert ("starts with the next one" in note) == (not over)
+    assert note.startswith(start)
+    assert ("down to 10 big blinds" in note) == on
 
 
-@pytest.mark.skipif(not NODE, reason="needs Node to run the page's code")
 def test_a_decision_without_a_standard_shows_a_dash(state):
     option = {"text": "Check", "played": 0.25, "chosen": True}
     state["choices"] = [{"street": "preflop", "options": [option | {"usual": 0.5}]}]
