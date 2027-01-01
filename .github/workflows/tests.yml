@@ -36,4 +36,4 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[test]"
       - run: python -c "from pokerbot.solving import flop, solver; from pokerbot.training import c_exact, c_trainer; assert c_trainer._library and c_exact._library and flop._library and solver._library"
-      - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py tests/test_exact.py tests/test_all_hands.py tests/test_solver.py tests/test_flop.py tests/test_search.py tests/test_download.py
+      - run: python -m pytest -rs tests/test_launcher.py tests/test_play.py tests/test_page_game.py tests/test_screen.py tests/test_exact.py tests/test_all_hands.py tests/test_solver.py tests/test_flop.py tests/test_search.py tests/test_download.py
