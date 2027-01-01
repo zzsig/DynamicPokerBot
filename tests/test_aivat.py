@@ -10,7 +10,7 @@ import pytest
 from conftest import StubStrategy
 from pokerbot import aivat
 from pokerbot.adaptive import AdaptiveBot
-from pokerbot.aivat import PARTS, Score, as_played_by, chances, fit, outcomes, score
+from pokerbot.aivat import PARTS, as_played_by, chances, outcomes, score
 from pokerbot.boards import HOLDS, combo_index
 from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.opponents import OPPONENTS, GtoBot
@@ -242,12 +242,3 @@ def test_a_hand_that_the_bot_cannot_have_played_is_refused():
         score(play(raise_to(777), FOLD), GtoBot(StubStrategy()))
     with pytest.raises(ValueError, match="never plays a hand this way"):
         score(play(FOLD), GtoBot(StubStrategy(weak=(0, 0.5, 0.5))))
-
-
-def test_fit_finds_how_much_each_part_counts():
-    rng, true = np.random.default_rng(1), np.linspace(-1, 2, len(PARTS))
-    parts = rng.normal(size=(4000, len(PARTS))) * np.linspace(100, 300, len(PARTS))
-    scores = [Score(0.0, 50 + float(row @ true), row) for row in parts]
-    weights = fit(scores)
-    assert weights == pytest.approx(true, abs=0.02)
-    assert np.std([s.fair(weights) for s in scores]) < 5

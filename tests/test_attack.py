@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot.attack import COMBOS, Attacker, attack_hand, measure
-from pokerbot.cards import DECK
+from pokerbot.attack import Attacker, attack_hand, average_outcomes, measure
+from pokerbot.cards import COMBOS, DECK
 from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
 
@@ -152,8 +152,8 @@ def test_early_all_ins_are_scored_on_new_boards():
         for step in (action, CALL):
             hand.act(step)
         scores.append(attacker.expected_showdown(hand, 0, (), rng) / STACK)
-        truths.append(attacker._average_outcomes(("Qh", "3d"), (), Random(-index - 1))
-                      @ attacker.weights / attacker.weights.sum())
+        truth = average_outcomes(("Qh", "3d"), (), attacker.weights > 0, Random(-index - 1))
+        truths.append(truth @ attacker.weights / attacker.weights.sum())
     assert len(scores) > 50
     gap = np.array(scores) - np.array(truths)
     assert abs(gap.mean()) < 3.5 * gap.std() / math.sqrt(len(gap))

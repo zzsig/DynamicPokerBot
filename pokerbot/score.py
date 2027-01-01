@@ -41,7 +41,8 @@ from pokerbot.attack import Attacker, attack_hand
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cli import (
-    add_strategy_options, check_file, commit, make_strategy, strategy_details, strategy_label)
+    add_stack_option, add_strategy_options, check_file, commit, make_strategy, strategy_details,
+    strategy_label)
 from pokerbot.match import run_parallel, summarize
 from pokerbot.opponent_model import LearningSettings
 from pokerbot.opponents import GtoBot
@@ -185,7 +186,7 @@ def versions(new: Path, old: Path) -> dict:
     """The adapting bot from two files, ready for `report`."""
     (after, new_details), (before, old_details) = load(new), load(old)
     for key in ("people", "set", "seed", "deals", "sessions", "stack"):
-        if new_details.get(key, STACK) != old_details.get(key, STACK):  # older files name no stack
+        if new_details.get(key) != old_details.get(key):
             raise ValueError(f"The files differ in {key}, so their hands are not the same")
     if list(after) != list(before):
         raise ValueError("The files have different players")
@@ -203,8 +204,7 @@ def main():
     parser.add_argument("--sessions", type=int, default=40, help="people met of each kind")
     parser.add_argument("--deals", type=int, choices=WINDOWS, default=WINDOWS[-1],
                         help="hands that each copy of the bot plays in a session")
-    parser.add_argument("--stack", type=int, default=STACK // BIG_BLIND, metavar="BIG_BLINDS",
-                        help="what both players have at the start of every deal")
+    add_stack_option(parser)
     parser.add_argument("--seed", type=int, default=1, help="other seeds bring other people too")
     add_strategy_options(parser)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -224,8 +224,6 @@ def main():
         return
     if args.sessions < 2:
         parser.error("needs at least 2 sessions")
-    if not 1 <= args.stack <= STACK // BIG_BLIND:
-        parser.error(f"--stack must be from 1 to {STACK // BIG_BLIND} big blinds")
     if args.reachable is not None and args.stack != STACK // BIG_BLIND:
         parser.error("--reachable is only for the full stack")
     kinds = SETS[args.set]
@@ -242,7 +240,7 @@ def main():
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
-    prior = load_prior(strategy, strategy_label(args, solve=False))
+    prior = load_prior(strategy, strategy_label(args))
     warm_up()
     makers = {"baseline": lambda: GtoBot(strategy),
               "adapting": lambda: AdaptiveBot.fresh(strategy, prior)}

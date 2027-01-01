@@ -1,6 +1,7 @@
-"""What the command lines share: choosing the strategy and saving results."""
+"""What the command lines share: choosing the strategy and the stacks, and files for results."""
 
 import argparse
+import json
 import shlex
 import subprocess
 import tempfile
@@ -33,6 +34,17 @@ def add_strategy_options(parser: argparse.ArgumentParser, solve: bool = True) ->
                                  "or with `--solve flop` the flop as well (slower)")
 
 
+def add_stack_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--stack", type=_big_blinds, default=STACK // BIG_BLIND,
+                        metavar="BIG_BLINDS", help="what both players start every hand with")
+
+
+def _big_blinds(text: str) -> int:
+    if not 1 <= int(text) <= STACK // BIG_BLIND:
+        raise argparse.ArgumentTypeError(f"it must be from 1 to {STACK // BIG_BLIND} big blinds")
+    return int(text)
+
+
 def trained_folder(args) -> Path | None:
     """Where the chosen strategy is if we trained it ourselves, and None for the published one."""
     return None if args.gaps else args.trained or download.folder()
@@ -57,16 +69,12 @@ def make_strategy(args) -> AnyStack | DepthStrategy | SearchStrategy:
         download.check()
     strategy = AnyStack(GtoStrategy(gaps=args.gaps)) if args.gaps else open_trained(folder)
     first = getattr(args, "solve", None)
-    if first == "flop":
-        return SearchStrategy(strategy, Settings(first_street=first))
-    return SearchStrategy(strategy) if first else strategy
+    return SearchStrategy(strategy, Settings(first_street=first)) if first else strategy
 
 
-def strategy_label(args, solve: bool = True) -> str:
-    """A name for the chosen strategy in file names, with or without the solving on top."""
-    label = args.gaps or f"trained-{trained_folder(args).resolve().name}"
-    first = getattr(args, "solve", None) if solve else None
-    return label + {None: "", "turn": "-solve", "flop": "-solve-flop"}[first]
+def strategy_label(args) -> str:
+    """A name in file names for the chosen strategy, without the solving on top."""
+    return args.gaps or f"trained-{trained_folder(args).resolve().name}"
 
 
 def strategy_details(args) -> dict:
@@ -99,3 +107,24 @@ def commit() -> str | None:
     found = subprocess.run(["git", "-C", folder, "describe", "--always", "--dirty"],
                            capture_output=True, text=True).stdout.strip()
     return found or None
+
+
+def read_lines(path: Path, mend: bool = True) -> list[bytes]:
+    """The lines of a file of results, without a last one that was cut off.
+
+    With `mend` that line is also removed from the file, so nobody else may be writing there.
+    """
+    if not path.exists():
+        return []
+    content = path.read_bytes()
+    whole = content[:content.rfind(b"\n") + 1]
+    if mend and whole != content:
+        with path.open("r+b") as file:
+            file.truncate(len(whole))
+    return whole.splitlines()
+
+
+def add_line(path: Path, content: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as file:
+        file.write(json.dumps(content) + "\n")

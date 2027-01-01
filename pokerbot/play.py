@@ -33,8 +33,9 @@ from pokerbot.adaptive import AdaptiveBot
 from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cards import hand_value
-from pokerbot.cli import add_strategy_options, make_strategy, strategy_label
+from pokerbot.cli import add_line, add_strategy_options, make_strategy, read_lines, strategy_label
 from pokerbot.exploit import ExploitStrategy
+from pokerbot.flop import check_library
 from pokerbot.luck import board_luck
 from pokerbot.match import summarize
 from pokerbot.opponent_model import group
@@ -130,13 +131,11 @@ class Game:
 
     def _choose_solver(self):
         """Decide how the bot plays this hand from the flop on. That must not change once it is there,
-        because it takes its own earlier play in the hand into account."""
-        self.solver = self._make_solver() if self.flop_play else None
-
-    def _make_solver(self) -> ExploitStrategy:
-        """It knows your habits up to now, so every hand needs a new one."""
-        return ExploitStrategy(self.strategy.base, self.bot.model,
-                               replace(self.strategy.settings, first_street="flop"), self.bot.settings)
+        because it takes its own earlier play in the hand into account. It knows your habits up to now,
+        so every hand needs a new one."""
+        self.solver = ExploitStrategy(
+            self.strategy.base, self.bot.model, replace(self.strategy.settings, first_street="flop"),
+            self.bot.settings) if self.flop_play else None
 
     # What the person can do. `hand` and `step` say what they were looking at, so that a double
     # click or a second browser tab cannot act on something they have not seen.
@@ -171,7 +170,7 @@ class Game:
             raise Refused(f"Each stack must be at least 1 big blind, and both together at most "
                           f"{MOST_CHIPS // BIG_BLIND}")
         self._begin((you, bot))
-        save_line(self.file, {"new_game": self.start})
+        add_line(self.file, {"new_game": self.start})
         self._deal()
 
     def _begin(self, chips: tuple[int, int]) -> None:
@@ -207,7 +206,7 @@ class Game:
             if not isinstance(self.strategy, SearchStrategy):
                 raise Refused("The bot was started with --no-solve, so it cannot work out the flop")
             try:
-                self._make_solver()
+                check_library()
             except RuntimeError as error:  # a C part is missing
                 raise Refused(str(error).rstrip(".")) from error
         self.flop_play = on
@@ -412,34 +411,21 @@ def verdict(results: list[int]) -> str | None:
     return "losing" if clear else "behind"
 
 
-def save_line(file: Path, content: dict) -> None:
-    file.parent.mkdir(parents=True, exist_ok=True)
-    with file.open("a") as stream:
-        stream.write(json.dumps(content) + "\n")
-
-
 def save_hand(file: Path, hand: Hand, chips: tuple[int, int]) -> None:
     actions = [[event.action.kind, event.action.raise_to] for event in hand.history
                if isinstance(event, PlayerActed)]
     deck = [*hand.holes[0], *hand.holes[1], *hand.runout]
-    save_line(file, {"button": hand.button, "deck": deck, "actions": actions, "chips": chips})
+    add_line(file, {"button": hand.button, "deck": deck, "actions": actions, "chips": chips})
 
 
 def read_hands(file: Path) -> list[tuple[Hand | None, tuple[int, int] | None]]:
     """The saved hands, each with the chips that both players had before it.
 
     The chips are None in hands from before there were games. Where you asked for a new game, there
-    are chips but no hand. A last line cut off by a crash is removed from the file.
+    are chips but no hand.
     """
-    if not file.exists():
-        return []
-    content = file.read_bytes()
-    whole = content[:content.rfind(b"\n") + 1]
-    if whole != content:
-        with file.open("r+b") as stream:
-            stream.truncate(len(whole))
     hands = []
-    for number, line in enumerate(whole.splitlines(), 1):
+    for number, line in enumerate(read_lines(file), 1):
         try:
             hands.append(replay(json.loads(line)))
         except (ValueError, KeyError, TypeError) as error:
@@ -470,9 +456,13 @@ def check_chips(saved) -> tuple[int, int]:
 def make_server(game: Game, port: int) -> ThreadingHTTPServer:
     """A server for this computer only. Port 0 picks a free one."""
     lock = Lock()
-    actions = {"/api/act": game.act, "/api/next": game.next_hand, "/api/reveal": game.reveal,
-               "/api/new-game": game.new_game, "/api/flop-play": game.set_flop_play,
-               "/api/start-over": game.start_over}
+    # What the page can ask for, with the type of each argument.
+    actions = {"/api/act": (game.act, {"hand": int, "step": int, "kind": str, "raise_to": int}),
+               "/api/next": (game.next_hand, {"hand": int}),
+               "/api/reveal": (game.reveal, {"hand": int}),
+               "/api/new-game": (game.new_game, {"hand": int, "you": int, "bot": int}),
+               "/api/flop-play": (game.set_flop_play, {"on": bool}),
+               "/api/start-over": (game.start_over, {})}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -494,17 +484,20 @@ def make_server(game: Game, port: int) -> ThreadingHTTPServer:
                 return self._send_json(415, {"error": "Send JSON"})
             if self.path not in actions:
                 return self._send_json(404, {"error": "There is nothing here"})
+            action, types = actions[self.path]
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 if not 0 <= size <= MAX_REQUEST:
                     raise ValueError
                 arguments = json.loads(self.rfile.read(size))
-                check_arguments(self.path, arguments)
+                if type(arguments) is not dict or {
+                        name: type(value) for name, value in arguments.items()} != types:
+                    raise ValueError
             except ValueError:
                 return self._send_json(400, {"error": "That request makes no sense"})
             with lock:
                 try:
-                    actions[self.path](**arguments)
+                    action(**arguments)
                     status, extra = 200, {}
                 except Refused as error:
                     status, extra = 409, {"error": str(error)}
@@ -536,16 +529,6 @@ def make_server(game: Game, port: int) -> ThreadingHTTPServer:
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
-def check_arguments(path: str, arguments) -> None:
-    """Raise ValueError unless a request has the arguments its action needs, of the right types."""
-    needed = {"/api/act": {"hand": int, "step": int, "kind": str, "raise_to": int},
-              "/api/new-game": {"hand": int, "you": int, "bot": int},
-              "/api/flop-play": {"on": bool},
-              "/api/next": {"hand": int}, "/api/reveal": {"hand": int}, "/api/start-over": {}}[path]
-    if type(arguments) is not dict or {k: type(v) for k, v in arguments.items()} != needed:
-        raise ValueError(f"{path} needs {needed}")
-
-
 def main():
     parser = argparse.ArgumentParser(description="Play against the adapting bot in your browser.")
     parser.add_argument("--port", type=int, default=8000)
@@ -563,7 +546,7 @@ def main():
     print("Loading the bot...", flush=True)
     try:
         strategy = make_strategy(args)
-        prior = load_prior(strategy, strategy_label(args, solve=False))
+        prior = load_prior(strategy, strategy_label(args))
         warm_up()
         game = Game(strategy, prior, baseline.data_dir() / "play" / "hands.jsonl")
     except (FileNotFoundError, ValueError) as error:

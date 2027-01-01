@@ -16,6 +16,7 @@ import numpy as np
 from pokerbot.boards import HOLDS, hand_values
 from pokerbot.cards import COMBOS, DECK, hand_value
 from pokerbot.match import Result, run_parallel, summarize
+from pokerbot.search import views
 from pokerbot.table import BOARD_SIZE, FOLD, STACK, STREETS, Action, Hand, PlayerActed, View
 
 SAMPLED_BOARDS = 60
@@ -51,7 +52,7 @@ class Attacker:
             best, best_value = FOLD, -mine
         for action in self._raises(view):
             total = mine + action.raise_to - view.street_bets[view.seat]
-            folds = self._fold_chances(view, action)
+            folds = self._chances(view_after(view, action), FOLD)
             value = float(weights @ (folds * theirs + (1 - folds) * outcomes * total))
             if value > best_value:
                 best, best_value = action, value
@@ -71,7 +72,7 @@ class Attacker:
         self._update(seat, hand.button, hand.holes[seat], tuple(hand.history[:end]),
                      hand.stack)
         # New boards: the ones that shaped the attacker's choices would flatter those choices.
-        outcomes = self._average_outcomes(hand.holes[seat], board, rng)
+        outcomes = average_outcomes(hand.holes[seat], board, self.weights > 0, rng)
         return float(self.weights @ outcomes / self.weights.sum()) * min(hand.contributed)
 
     def _raises(self, view: View) -> list[Action]:
@@ -92,15 +93,14 @@ class Attacker:
             self._remove(hole)
         if self.seen == len(history):
             return
-        mirror = _Mirror(seat, button, hole, history, stack)
+        played = views(button, stack, history)
         for i, event in enumerate(history):
-            if i >= self.seen:
-                if not isinstance(event, PlayerActed):
-                    self._remove(event.cards)
-                elif event.seat != seat:
-                    self.weights = self.weights * self._chances(
-                        mirror.hand.view(), lambda decision: decision.probability(event.action))
-            mirror.step(event)
+            if isinstance(event, PlayerActed):
+                view, action = next(played)
+                if i >= self.seen and event.seat != seat:
+                    self.weights = self.weights * self._chances(view, action)
+            elif i >= self.seen:
+                self._remove(event.cards)
         self.seen = len(history)
         if not self.weights.sum() > 0:
             raise RuntimeError("The bot took an action its strategy never takes")
@@ -109,16 +109,14 @@ class Attacker:
         for card in cards:
             self.weights[HOLDS[card]] = 0.0
 
-    def _chances(self, view: View, measure) -> np.ndarray:
-        """`measure(decision)` for the bot's decision at `view` with each possible hand."""
-        spot = self.strategy.spot(view)
-        groups = self._card_groups(view.board)
-        chances = np.zeros(len(COMBOS))
-        by_group = {}
+    def _chances(self, view: View, action: Action) -> np.ndarray:
+        """The chance that the bot takes `action` at `view`, with each possible hand."""
+        spot, groups = self.strategy.spot(view), self._card_groups(view.board)
+        chances, by_group = np.zeros(len(COMBOS)), {}
         for i in np.flatnonzero(self.weights):
             group = groups[i]
             if group not in by_group:
-                by_group[group] = measure(self.strategy.decide_for(spot, group))
+                by_group[group] = self.strategy.decide_for(spot, group).probability(action)
             chances[i] = by_group[group]
         return chances
 
@@ -128,59 +126,39 @@ class Attacker:
                                    for i in np.flatnonzero(self.weights)}
         return self._groups[board]
 
-    def _fold_chances(self, view: View, action: Action) -> np.ndarray:
-        mirror = _Mirror(view.seat, view.button, view.hole, view.history, view.stack)
-        for event in view.history:
-            mirror.step(event)
-        mirror.hand.act(action)
-        return self._chances(mirror.hand.view(), lambda decision: decision.probability(FOLD))
-
     def _showdown(self, hole, board, rng: Random) -> np.ndarray:
         """The average outcomes used for every choice on this board."""
         if board not in self._outcomes:
-            self._outcomes[board] = self._average_outcomes(hole, board, rng)
+            self._outcomes[board] = average_outcomes(hole, board, self.weights > 0, rng)
         return self._outcomes[board]
 
-    def _average_outcomes(self, hole, board, rng: Random) -> np.ndarray:
-        """Average result (1 win, 0 tie, -1 loss) against each possible hand."""
-        rest = [card for card in DECK if card not in hole + board]
-        missing = 5 - len(board)
-        if missing <= 1:
-            runouts = list(combinations(rest, missing))
-        else:
-            runouts = [tuple(rng.sample(rest, missing)) for _ in range(SAMPLED_BOARDS)]
-        total, count = np.zeros(len(COMBOS)), np.zeros(len(COMBOS))
-        possible = self.weights > 0
-        for runout in runouts:
-            alive = possible.copy()
-            for card in runout:
-                alive &= ~HOLDS[card]
-            indexes = np.flatnonzero(alive)
-            full = board + runout
-            mine = hand_value(hole + full)
-            theirs = hand_values(full, indexes)
-            total[indexes] += np.sign(mine - theirs)
-            count[indexes] += 1
-        return total / np.maximum(count, 1)
+
+def view_after(view: View, action: Action) -> View:
+    """What the other player sees after this raise. Their cards are made up."""
+    other = 1 - view.seat
+    steps = PlayerActed(view.seat, view.street, action, 0), PlayerActed(other, view.street, FOLD, 0)
+    *_, (answer, _) = views(view.button, view.stack, (*view.history, *steps))
+    return answer
 
 
-class _Mirror:
-    """Replays the public actions, to see each decision from the bot's side.
+def average_outcomes(hole, board, possible: np.ndarray, rng: Random) -> np.ndarray:
+    """The average result of `hole` (1 win, 0 tie, -1 loss) against each `possible` hand of COMBOS.
 
-    The attacker does not know the bot's cards or the cards still to come. Stand-ins fill those
-    places, and nothing reads them: the strategy is asked about each card group separately.
+    With more than one card to come it tries random ones.
     """
-
-    def __init__(self, seat, button, hole, history, stack):
-        board = tuple(card for event in history if not isinstance(event, PlayerActed)
-                      for card in event.cards)
-        spare = [card for card in DECK if card not in hole + board]
-        holes = [hole, tuple(spare[:2])] if seat == 0 else [tuple(spare[:2]), hole]
-        self.hand = Hand([*holes[0], *holes[1], *board, *spare[2:7 - len(board)]], button, stack)
-
-    def step(self, event) -> None:
-        if isinstance(event, PlayerActed):
-            self.hand.act(event.action)
+    rest = [card for card in DECK if card not in hole + board]
+    missing = 5 - len(board)
+    runouts = (list(combinations(rest, missing)) if missing <= 1
+               else [tuple(rng.sample(rest, missing)) for _ in range(SAMPLED_BOARDS)])
+    total, count = np.zeros(len(COMBOS)), np.zeros(len(COMBOS))
+    for runout in runouts:
+        alive = possible.copy()
+        for card in runout:
+            alive &= ~HOLDS[card]
+        indexes, full = np.flatnonzero(alive), board + runout
+        total[indexes] += np.sign(hand_value(hole + full) - hand_values(full, indexes))
+        count[indexes] += 1
+    return total / np.maximum(count, 1)
 
 
 def attack_hand(attacker: Attacker, seed: int, index: int, stack: int = STACK) -> float:

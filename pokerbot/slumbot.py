@@ -41,7 +41,8 @@ from pokerbot.boards import warm_up
 from pokerbot.calibrate import load_prior
 from pokerbot.cards import DECK
 from pokerbot.cli import (
-    add_strategy_options, check_folder, commit, make_strategy, strategy_details, strategy_label)
+    add_line, add_strategy_options, check_folder, commit, make_strategy, read_lines,
+    strategy_details, strategy_label)
 from pokerbot.match import run_parallel, summarize
 from pokerbot.opponents import GtoBot
 from pokerbot.sessions import record_hand
@@ -178,8 +179,7 @@ class Table:
                 raise ValueError(f"The site did not play {tried} after {actions}: {answer}")
             actions, board = answer["action"], answer["board"]
         saved = {"position": position, "hole": hole, "board": board, "actions": actions,
-                 "theirs": answer.get("bot_hole_cards") or None, "winnings": answer["winnings"],
-                 "baseline": answer.get("baseline_winnings")}  # the site's own yardstick, not used here
+                 "theirs": answer.get("bot_hole_cards") or None, "winnings": answer["winnings"]}
         self.unfinished = saved
         replay(saved)  # makes sure that our own rules agree
         self.unfinished = None
@@ -199,18 +199,7 @@ def replay(saved: dict) -> Hand:
 
 
 def read_file(path: Path, mend: bool = True) -> list[dict]:
-    """The lines of a file, without a last one that is not complete.
-
-    With `mend` that line is also removed from the file, so nobody else may be writing there.
-    """
-    if not path.exists():
-        return []
-    content = path.read_bytes()
-    whole = content[:content.rfind(b"\n") + 1]
-    if mend and whole != content:
-        with path.open("r+b") as file:
-            file.truncate(len(whole))
-    return [json.loads(line) for line in whole.splitlines()]
+    return [json.loads(line) for line in read_lines(path, mend)]
 
 
 def finished_hands(lines: list[dict]) -> list[dict]:
@@ -246,6 +235,13 @@ def report(lines: list[dict], scores: list[dict] = ()) -> str:
     return "\n".join(text)
 
 
+def learn(bot, hands: list[dict]) -> None:
+    """Show the bot these hands, if it is one that learns."""
+    if hasattr(bot, "hand_over"):
+        for saved in hands:
+            bot.hand_over(record_hand(replay(saved), BOT))
+
+
 def score_all(make_bot, hands: list[dict], path: Path, setup: dict, workers: int,
               stop: float) -> list[dict]:
     """Score the hands that have no score in the file at `path` yet, in order, and add them to it.
@@ -263,36 +259,32 @@ def score_all(make_bot, hands: list[dict], path: Path, setup: dict, workers: int
     if first != setup:
         raise SystemExit(f"{path} holds scores from other code or settings")
     if not path.exists():
-        path.write_text(json.dumps(setup) + "\n")
+        add_line(path, setup)
     bot, known = make_bot(), 0
-    adapting = isinstance(bot, AdaptiveBot)
 
-    def learn(count):
+    def learn_until(count):
         nonlocal known
         assert count >= known
-        if adapting:
-            for saved in hands[known:count]:
-                bot.hand_over(record_hand(replay(saved), BOT))
+        learn(bot, hands[known:count])
         known = count
 
     def score_hand(number):
-        learn(number)  # every process has its own bot, and gets its hands in order
+        learn_until(number)  # every process has its own bot, and gets its hands in order
         hand = replay(hands[number])
         score = aivat.score(hand, bot)
         line = {"number": number, "average": score.average, "parts": score.parts.tolist(),
                 "reach": score.reach, "fair": score.fair()}
-        if adapting:
+        if isinstance(bot, AdaptiveBot):
             line["plain"], line["counts"] = aivat.as_played_by(GtoBot(bot.strategy), hand, score)
             line["trust"] = bot.model.trust
         return line
 
     while len(scores) < len(hands) and time.monotonic() < stop:
-        learn(len(scores))
+        learn_until(len(scores))
         numbers = range(len(hands))[len(scores):len(scores) + BLOCK]
         block = run_parallel(lambda i: score_hand(numbers[i]), len(numbers), workers)
-        with path.open("a") as file:
-            for line in block:
-                file.write(json.dumps(line) + "\n")
+        for line in block:
+            add_line(path, line)
         scores += block
     return scores
 
@@ -314,7 +306,7 @@ def main():
     strategy = make_strategy(args)
     if args.adapt:
         warm_up()
-        prior = load_prior(strategy, strategy_label(args, solve=False))
+        prior = load_prior(strategy, strategy_label(args))
 
     def make_bot():
         return AdaptiveBot.fresh(strategy, prior) if args.adapt else GtoBot(strategy)
@@ -329,38 +321,32 @@ def main():
         print(report(lines, score_all(make_bot, finished_hands(lines), path, setup, args.workers,
                                       stop)))
         return
-    if not lines:
-        lines = [setup]
-        args.file.write_text(json.dumps(setup) + "\n")
-    bot = make_bot()
-    if args.adapt:
-        for hand in finished_hands(lines):
-            bot.hand_over(record_hand(replay(hand), BOT))
-    table, version = Table(bot), commit()
-    count = len(finished_hands(lines))
-    with args.file.open("a") as file:
-        def note(line):
-            file.write(json.dumps(line) + "\n")
-            file.flush()
-            lines.append(line)
 
-        while count < args.hands and time.monotonic() < stop:
-            begin = time.time()
-            note({"begun": round(begin), "commit": version})
-            try:
-                saved = table.play()
-            except BaseException as error:  # also when somebody stops the program
-                note({"lost": repr(error), **(table.unfinished or {})})
-                if not isinstance(error, NoAnswer):
-                    raise
-                print(f"Lost a hand: {error}", flush=True)
-                continue
-            note(saved | {"seconds": round(time.time() - begin, 1)})
-            count += 1
-            if args.adapt:
-                bot.hand_over(record_hand(replay(saved), BOT))
-            if count % 50 == 0:
-                print(report(lines), flush=True)
+    def note(line):
+        add_line(args.file, line)
+        lines.append(line)
+
+    if not lines:
+        note(setup)
+    bot, hands = make_bot(), finished_hands(lines)
+    learn(bot, hands)
+    table, version, count = Table(bot), commit(), len(hands)
+    while count < args.hands and time.monotonic() < stop:
+        begin = time.time()
+        note({"begun": round(begin), "commit": version})
+        try:
+            saved = table.play()
+        except BaseException as error:  # also when somebody stops the program
+            note({"lost": repr(error), **(table.unfinished or {})})
+            if not isinstance(error, NoAnswer):
+                raise
+            print(f"Lost a hand: {error}", flush=True)
+            continue
+        note(saved | {"seconds": round(time.time() - begin, 1)})
+        count += 1
+        learn(bot, [saved])
+        if count % 50 == 0:
+            print(report(lines), flush=True)
     if count > 1:
         print(report(lines))
 

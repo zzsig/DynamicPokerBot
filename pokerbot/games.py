@@ -10,7 +10,6 @@ import json
 import math
 import os
 import sys
-from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from random import Random
@@ -72,17 +71,6 @@ def summarize(sessions: list[list[Game]]) -> dict:
             "longest": lengths[-1]}
 
 
-# The largest number of big blinds in each group, for reporting how short the stacks were.
-DEPTHS = (5, 10, 20, 35, 50, 75, 100)
-
-
-def depths(sessions: list[list[Game]]) -> dict[int, float]:
-    """The share of hands played with at most each of DEPTHS big blinds, and more than the last."""
-    counts = Counter(next(depth for depth in DEPTHS if stack <= depth * BIG_BLIND)
-                     for games in sessions for game in games for stack in game.stacks)
-    return {depth: counts[depth] / counts.total() for depth in DEPTHS}
-
-
 def main():
     parser = argparse.ArgumentParser(description="Play whole games against scripted opponents.")
     parser.add_argument("--opponent", choices=[*OPPONENTS, "itself", "all"], default="all")
@@ -105,14 +93,12 @@ def main():
     if args.save:
         check_file(args.save)
     strategy = make_strategy(args)
-    prior = load_prior(strategy, strategy_label(args, solve=False)) if args.adapt else None
     if args.adapt:
+        prior = load_prior(strategy, strategy_label(args))
         warm_up()
 
     def make_bot():
-        if not args.adapt:
-            return GtoBot(strategy)
-        return AdaptiveBot.fresh(strategy, prior)
+        return AdaptiveBot.fresh(strategy, prior) if args.adapt else GtoBot(strategy)
 
     record = {"seed": args.seed, "stacks": args.stacks, **strategy_details(args),
               "adapt": args.adapt, "commit": commit(), "opponents": {}}
@@ -130,8 +116,7 @@ def main():
         print(f"{name:17}won {found['won']:.1%} ± {found['margin_95']:.1%} of {found['games']:,} "
               f"games, half of them within {found['median_hands']:,} hands", flush=True)
         record["opponents"][name] = {
-            **found, "depths": depths(sessions),
-            "share_by_game": [[game.share for game in games] for games in sessions]}
+            **found, "share_by_game": [[game.share for game in games] for games in sessions]}
     if args.save:
         args.save.write_text(json.dumps(record) + "\n")
 

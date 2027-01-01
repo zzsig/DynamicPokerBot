@@ -16,39 +16,30 @@ after it is compared with the average guess over everything that could have happ
 difference is exactly zero, whatever the guess, so a bad guess removes less luck but does not make the
 result unfair. The other player's cards must be known in every hand, also after a fold. What stays in
 is the luck of the cards they were dealt and of their choices.
-
-`python -m pokerbot.aivat FOLDER` works out `WEIGHTS` again from hands of the strategy against itself.
 """
 
-import argparse
-import os
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from pathlib import Path
 from random import Random
 
 import numpy as np
 
 from pokerbot.adaptive import AdaptiveBot
-from pokerbot.boards import HOLDS, combo_index, hand_values
-from pokerbot.cards import COMBOS, DECK, preflop_class
-from pokerbot.cli import open_trained
-from pokerbot.match import run_parallel
-from pokerbot.opponents import GtoBot
+from pokerbot.attack import average_outcomes, view_after
+from pokerbot.boards import HOLDS, combo_index
+from pokerbot.cards import COMBOS, preflop_class
 from pokerbot.pushfold import CLASS_INDEX, _tables
 from pokerbot.search import SearchStrategy, views
-from pokerbot.table import (
-    BIG_BLIND, SMALL_BLIND, STREETS, BoardDealt, Hand, PlayerActed, View)
+from pokerbot.table import BIG_BLIND, FOLD, SMALL_BLIND, STREETS, BoardDealt, Hand, View
 
-FLOP_RUNOUTS = 60  # turn and river cards tried on the flop, where there are about 1,000 pairs
 # A shift of the bot's play away from its strategy that is too small to matter.
 LEAST_TRUST = 0.001
 
 # The bot's choices are named by what it did.
 PARTS = tuple(f"{street} {what}" for street in STREETS for what in ("cards", "fold", "stay", "raise")
               if (street, what) != ("preflop", "cards"))
-# How much each part of the guess counts. Any numbers are fair; these remove the most luck when the
-# strategy for 200 big blinds plays itself.
+# How much each part of the guess counts. Any numbers are fair. These removed the most luck when the
+# strategy for 200 big blinds played itself (fitted by this file's version in be588dd).
 WEIGHTS = np.array([0.84, 1.25, 1.12,  # before the flop
                     2.64, 0.51, 1.26, 1.05,
                     1.93, 1.01, 1.01, 1.08,
@@ -63,8 +54,8 @@ class Score:
     # How likely the bot was to bet this way, over all the hands it could have been dealt.
     reach: float = 1.0
 
-    def fair(self, weights: np.ndarray | None = None) -> float:
-        return self.average - float(self.parts @ (WEIGHTS if weights is None else weights))
+    def fair(self) -> float:
+        return self.average - float(self.parts @ WEIGHTS)
 
 
 @lru_cache(maxsize=1)
@@ -78,28 +69,13 @@ def outcomes(theirs, board) -> np.ndarray:
 
     On the flop it tries random cards to come. They must not depend on the real ones.
     """
-    rng = Random(repr((theirs, board)))
     if not board:
         names = _starting_hands()
         return _tables()[1][names, names[combo_index(theirs)]]
-    used = HOLDS[theirs[0]] | HOLDS[theirs[1]]
-    for card in board:
-        used = used | HOLDS[card]
-    rest = [card for card in DECK if card not in board and card not in theirs]
-    if len(board) == 3:
-        runouts = [tuple(rng.sample(rest, 2)) for _ in range(FLOP_RUNOUTS)]
-    else:
-        runouts = [()] if len(board) == 5 else [(card,) for card in rest]
-    total, count = np.zeros(len(COMBOS)), np.zeros(len(COMBOS))
-    for runout in runouts:
-        possible = ~used
-        for card in runout:
-            possible &= ~HOLDS[card]
-        hands = np.flatnonzero(possible)
-        *ours, other = hand_values((*board, *runout), [*hands, combo_index(theirs)])
-        total[hands] += np.sign(np.array(ours) - other)
-        count[hands] += 1
-    return total / np.maximum(count, 1)
+    possible = np.ones(len(COMBOS), bool)
+    for card in theirs + board:
+        possible &= ~HOLDS[card]
+    return -average_outcomes(theirs, board, possible, Random(repr((theirs, board))))
 
 
 def chances(bot, view: View, hands: np.ndarray) -> dict:
@@ -131,22 +107,9 @@ def _guess(strategy, view: View, action, result: float, theirs) -> tuple[str, fl
         return "stay", result * min(paid + view.to_call, other)
     # The other player may fold. How often is taken from the strategy, with the cards they had.
     paid += action.raise_to - view.street_bets[view.seat]
-    folds = _fold_chance(strategy, view, action, theirs)
+    answer = strategy.decide(replace(view_after(view, action), hole=theirs))
+    folds = answer.probability(FOLD)
     return "raise", folds * other + (1 - folds) * result * paid
-
-
-def _fold_chance(strategy, view: View, action, theirs) -> float:
-    spare = [card for card in DECK if card not in (*theirs, *view.board)]
-    holes = [spare[:2], spare[:2]]
-    holes[1 - view.seat] = theirs
-    hand = Hand([*holes[0], *holes[1], *view.board, *spare[2:7 - len(view.board)]], view.button,
-                view.stack)
-    for event in view.history:
-        if isinstance(event, PlayerActed):
-            hand.act(event.action)
-    hand.act(action)
-    decision = strategy.decide(hand.view())
-    return sum(p for a, p in zip(decision.actions, decision.probabilities) if a.kind == "fold")
 
 
 def score(hand: Hand, bot, seat: int = 0) -> Score:
@@ -224,48 +187,3 @@ def _score(hand: Hand, bot, seat: int) -> Score:
     mine = chips if hand.folded is not None else average(weights) * min(paid) - all_in
     return Score(chips, mine, np.array([parts[name] for name in PARTS]),
                  float((weights.sum() if reach is None else reach) / dealt))
-
-
-def fit(scores: list[Score]) -> np.ndarray:
-    """The weights that remove the most luck from these hands."""
-    parts = np.array([score.parts for score in scores])
-    size = np.maximum(np.sqrt((parts ** 2).mean(axis=0)), 1e-9)
-    parts = parts / size
-    target = np.array([score.average for score in scores])
-    # A little is added so that parts that say nearly the same share their weight.
-    square = parts.T @ parts + 1e-3 * len(parts) * np.eye(len(PARTS))
-    return np.linalg.solve(square, parts.T @ (target - target.mean())) / size
-
-
-def self_play(strategy, stack: int, seed: int, index: int) -> Score:
-    rng = Random(f"aivat-{seed}-{index}")
-    hand = Hand.deal(rng, index % 2, stack)
-    while not hand.finished:
-        hand.act(strategy.decide(hand.view()).pick(rng))
-    return score(hand, GtoBot(strategy))
-
-
-def main():
-    parser = argparse.ArgumentParser(prog="pokerbot.aivat", description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("folder", type=Path, help="a trained strategy")
-    parser.add_argument("--stack", type=int, default=200, metavar="BIG_BLINDS")
-    parser.add_argument("--hands", type=int, default=20_000)
-    parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--workers", type=int, default=os.cpu_count())
-    args = parser.parse_args()
-    strategy, stack = open_trained(args.folder), args.stack * BIG_BLIND
-    scores = run_parallel(lambda i: self_play(strategy, stack, args.seed, i), args.hands,
-                          args.workers)
-    half = len(scores) // 2
-    weights = fit(scores[:half])
-    for name, weight in zip(PARTS, weights):
-        print(f"{name:18}{weight:8.3f}")
-    chips, fair = (np.std([value(s) for s in scores[half:]]) / BIG_BLIND
-                   for value in (lambda s: s.chips, lambda s: s.fair(weights)))
-    print(f"On the other half of the hands, one hand swings by {fair:.2f} big blinds instead of "
-          f"{chips:.2f}.")
-
-
-if __name__ == "__main__":
-    main()
