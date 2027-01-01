@@ -14,12 +14,17 @@ import eval7
 import numpy as np
 import pytest
 
-from pokerbot import exact, trained
-from pokerbot.cards import DECK, EVAL7
-from pokerbot.match import play_match
-from pokerbot.opponents import GtoBot
-from pokerbot.table import SMALL_BLIND, Hand
-from pokerbot.trained import CARD, SUIT_ORDERS, TrainedStrategy, _flops, _rename, hand_number
+from pokerbot.game.cards import CARD, DECK, EVAL7
+from pokerbot.game.suits import (
+    SUIT_ORDERS, board_numbers, different_flops, find_board, hand_number, rename,
+)
+from pokerbot.game.table import SMALL_BLIND, Hand
+from pokerbot.measuring.match import play_match
+from pokerbot.strategies import trained
+from pokerbot.strategies.bot import GtoBot
+from pokerbot.strategies.trained import TrainedStrategy
+from pokerbot.training import exact
+
 from test_trained import GROUPS, Trainer
 
 pytestmark = pytest.mark.skipif(exact._library is None, reason="needs a C compiler at install")
@@ -28,7 +33,7 @@ RAINBOW, MONOTONE, PAIRED = "Ks 8d 3c", "Ks 9s 4s", "Qh Qd 7c"
 
 
 def flop_number(name):
-    return trained._find_board(tuple(name.split()))[0]
+    return find_board(tuple(name.split()))[0]
 
 
 def write_folder(folder, seed, most_raises):
@@ -42,11 +47,11 @@ def write_folder(folder, seed, most_raises):
     make_symmetric(preflop, (), 0, SUIT_ORDERS)
     for name in (RAINBOW, MONOTONE, PAIRED):
         number = flop_number(name)
-        board, same = _flops()[number]
+        board, same = different_flops()[number]
         make_symmetric(flop, board, number, same)
         for card in exact.next_cards(board, same):
             longer = (*board, card.card)
-            make_symmetric(turn, longer, trained._board_numbers("turn")[longer], card.same)
+            make_symmetric(turn, longer, board_numbers("turn")[longer], card.same)
     for name, groups in zip(trained.GROUPS, (preflop, flop, turn)):
         groups.tofile(folder / name)
     np.save(folder / trained.RIVER_GROUPS, np.arange(2 * 990 + 1) % GROUPS)
@@ -63,7 +68,7 @@ def make_symmetric(groups, board, number, same):
     hands = list(zip(exact.HIGH[possible], exact.LOW[possible]))
     first = number * len(hands)
     for hand in hands:
-        alike = min(hand_number([_rename(card, suits) for card in hand], board) for suits in same)
+        alike = min(hand_number([rename(card, suits) for card in hand], board) for suits in same)
         groups[first + hand_number(hand, board)] = groups[first + alike]
 
 
@@ -107,10 +112,10 @@ def test_hand_values_put_hands_in_the_right_order():
 
 @pytest.mark.parametrize("name", [RAINBOW, MONOTONE, PAIRED])
 def test_next_cards_stand_for_every_card(name):
-    board, same = _flops()[flop_number(name)]
+    board, same = different_flops()[flop_number(name)]
     turns = exact.next_cards(board, same)
     assert sum(turn.weight for turn in turns) == 49
-    assert {_rename(turn.card, suits) for turn in turns for suits in same} == (
+    assert {rename(turn.card, suits) for turn in turns for suits in same} == (
         set(range(52)) - set(board))
     for turn in turns:
         rivers = exact.next_cards((*board, turn.card), turn.same)
@@ -184,12 +189,12 @@ def test_a_flop_is_worth_what_playing_it_out_gives(strategies, monkeypatch, name
     """With two turn cards, two river cards after each, and all cards that these stand for."""
     rng = Random(f"{name}{best_from}{me}")
     number = flop_number(name)
-    board, same = _flops()[number]
+    board, same = different_flops()[number]
     # My hand, and three that the other player may have. Hands that only differ by the names of
     # suits are as likely as each other. One is my own hand, which must not count.
     cards = rng.sample([card for card in range(52) if card not in board], 6)
     hole, *others = cards[:2], cards[2:4], cards[4:]
-    weights = {frozenset(_rename(card, suits) for card in hand): weight
+    weights = {frozenset(rename(card, suits) for card in hand): weight
                for hand, weight in zip((*others, hole), (1.0, 0.25, 0.5)) for suits in same}
     taken = set(hole).union(*weights)
     every, picked = exact.next_cards, {}
@@ -197,7 +202,7 @@ def test_a_flop_is_worth_what_playing_it_out_gives(strategies, monkeypatch, name
     def few(cards, left_over):
         if cards not in picked:
             chosen = rng.sample([card for card in every(cards, left_over) if not taken & {
-                _rename(card.card, suits) for suits in same}], 2)
+                rename(card.card, suits) for suits in same}], 2)
             scale = {3: 45, 4: 44}[len(cards)] / sum(card.weight for card in chosen)
             picked[cards] = [replace(card, weight=card.weight * scale) for card in chosen]
         return picked[cards]
@@ -223,13 +228,13 @@ def test_a_flop_is_worth_what_playing_it_out_gives(strategies, monkeypatch, name
         if hand & set(hole):
             continue
         for turn in few(board, same):
-            changes = {_rename(turn.card, suits): suits for suits in same}
+            changes = {rename(turn.card, suits): suits for suits in same}
             for river in few((*board, turn.card), turn.same):
-                rivers = {_rename(river.card, suits) for suits in turn.same}
+                rivers = {rename(river.card, suits) for suits in turn.same}
                 chance = turn.weight / 45 / len(changes) * river.weight / 44 / len(rivers)
                 for (turn_card, suits), river_card in product(changes.items(), rivers):
                     deal = [*hand, *hole] if me else [*hole, *hand]
-                    deal += [*board, turn_card, _rename(river_card, suits)]
+                    deal += [*board, turn_card, rename(river_card, suits)]
                     worlds.append((at_the_flop(Hand([DECK[c] for c in deal], 1)), weight * chance))
     slow = slow_value(worlds, me, best_from, strategies)
     assert values[start, hand_number(hole)] * SMALL_BLIND == pytest.approx(slow, rel=1e-5, abs=0.01)
@@ -241,7 +246,7 @@ def test_a_flop_is_worth_what_playing_it_out_gives(strategies, monkeypatch, name
 def test_leaving_out_cards_that_differ_by_suit_changes_nothing(small, name, me, best_from):
     """All 49 turn and 48 river cards one by one give the same for every hand."""
     number = flop_number(name)
-    flop, same = _flops()[number]
+    flop, same = different_flops()[number]
     tree = exact.Tree(small[0].root)
     shares = exact.Shares(small[0], tree)
     tables = [{1: shares.flop(player, number), **shares.late[player]} for player in range(2)]
@@ -253,10 +258,10 @@ def test_leaving_out_cards_that_differ_by_suit_changes_nothing(small, name, me, 
     turns = [card for card in range(52) if card not in flop]
     groups = []
     for card in turns:
-        suits = next(suits for suits in same if _rename(card, suits) in kept)
-        renamed = [hand_number([_rename(card, suits) for card in hand])
+        suits = next(suits for suits in same if rename(card, suits) in kept)
+        renamed = [hand_number([rename(card, suits) for card in hand])
                    for hand in zip(exact.HIGH, exact.LOW)]
-        groups.append(board.arrays["turn_groups"][kept.index(_rename(card, suits))][renamed])
+        groups.append(board.arrays["turn_groups"][kept.index(rename(card, suits))][renamed])
     rivers = [river for turn in turns for river in turns if river != turn]
     board.arrays |= {
         "turns": np.array(turns), "turn_groups": np.array(groups), "rivers": np.array(rivers),
@@ -330,7 +335,7 @@ def test_suits_are_averaged_over_all_changes():
     values = np.random.default_rng(1).normal(size=(2, 1326))
     found = exact.average_all_suits(values)
     for hand in ((51, 47), (50, 5), (3, 2)):
-        alike = [hand_number([_rename(card, suits) for card in hand]) for suits in SUIT_ORDERS]
+        alike = [hand_number([rename(card, suits) for card in hand]) for suits in SUIT_ORDERS]
         assert found[:, hand_number(hand)] == pytest.approx(values[:, alike].mean(axis=1))
 
 
@@ -410,7 +415,7 @@ def known_flops(monkeypatch):
     """Skip the work on each flop, and use a made-up value for it and a hand instead."""
     def value(flop, hands):
         """Only flops of one suit are worth something, which is good for hands with a club."""
-        one_suit = len({card % 4 for card in _flops()[flop][0]}) == 1
+        one_suit = len({card % 4 for card in different_flops()[flop][0]}) == 1
         clubs = (exact.HIGH % 4 == 0) | (exact.LOW % 4 == 0)
         return one_suit * np.where(clubs[hands], 60_000, -40_000)
 
@@ -447,8 +452,8 @@ def test_a_perfect_opponent_from_before_the_flop_sees_every_real_flop(small, kno
     later = np.zeros(1326)
     for suit in range(4):
         for ranks in combinations(range(12, -1, -1), 3):
-            flop, suits = trained._find_board(tuple(DECK[4 * rank + suit] for rank in ranks))
-            renamed = [hand_number([_rename(card, suits) for card in hand])
+            flop, suits = find_board(tuple(DECK[4 * rank + suit] for rank in ranks))
+            renamed = [hand_number([rename(card, suits) for card in hand])
                        for hand in zip(exact.HIGH, exact.LOW)]
             later += known_flops(flop, np.array(renamed))
     tree = exact.Tree(small[0].root)

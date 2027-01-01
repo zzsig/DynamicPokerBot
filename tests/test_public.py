@@ -2,9 +2,9 @@ from random import Random
 
 import pytest
 
-from pokerbot.opponents import RandomBot
-from pokerbot.public import KIND, PublicState, price, walk
-from pokerbot.table import CALL, CHECK, STACK, Action, Hand, PlayerActed
+from pokerbot.game.public import KIND, PublicState, price, walk
+from pokerbot.game.table import CALL, CHECK, STACK, Action, Hand, PlayerActed
+from pokerbot.opponents.scripted import RandomBot
 
 DECK = "As Ah Ks Kh 2c 7d 9h Js 3c".split()
 

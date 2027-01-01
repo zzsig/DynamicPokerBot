@@ -5,14 +5,15 @@ from random import Random
 import numpy as np
 import pytest
 
-from pokerbot.attack import Attacker, attack_hand
-from pokerbot.cards import DECK
-from pokerbot.opponents import GtoBot
-from pokerbot.sessions import play_session
-from pokerbot.table import BIG_BLIND, CALL, FOLD, STACK, STREETS, Action, Hand
-from pokerbot.weak import (
-    AVERAGE, FLUSH, FULL_HOUSE, NOTHING, ON_THE_BOARD, PRACTICE, SHARE, Habits, Kind, Person,
-    KnownPerson, _limit, favourites, feel)
+from pokerbot.game.cards import DECK
+from pokerbot.game.table import BIG_BLIND, CALL, FOLD, STACK, STREETS, Action, Hand
+from pokerbot.measuring.attack import Attacker, attack_hand
+from pokerbot.measuring.sessions import play_session
+from pokerbot.opponents.weak import (
+    AVERAGE, FLUSH, FULL_HOUSE, NOTHING, ON_THE_BOARD, PRACTICE, SHARE, Habits, Kind, KnownPerson,
+    Person, _limit, favourites, feel,
+)
+from pokerbot.strategies.bot import GtoBot
 
 CHECK = Action("check")
 WAYS = {name: 6 if len(name) == 2 else 4 if name[2] == "s" else 12

@@ -9,17 +9,21 @@ from urllib.request import urlopen
 import numpy as np
 import pytest
 
-from pokerbot import cli, download, play
-from pokerbot.cards import DECK
-from pokerbot.opponent_model import OpponentModel
-from pokerbot.play import BOT, YOU, Choice, Game, Refused
-from pokerbot.player_types import NEAR_BASELINE
-from pokerbot.public import PublicState
-from pokerbot.search import SearchStrategy, Settings
-from pokerbot.solver import Sizes
-from pokerbot.strategy import Decision
-from pokerbot.stacks import AnyStack
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.adapting.opponent_model import OpponentModel
+from pokerbot.adapting.player_types import NEAR_BASELINE
+from pokerbot.game.cards import DECK
+from pokerbot.game.public import PublicState
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.page import play
+from pokerbot.page.play import BOT, YOU, Choice, Game, Refused
+from pokerbot.shared import cli
+from pokerbot.solving.search import SearchStrategy, Settings
+from pokerbot.solving.solver import Sizes
+from pokerbot.strategies import download
+from pokerbot.strategies.stacks import AnyStack
+from pokerbot.strategies.strategy import Decision
+
+
 from test_opponent_model import make_prior
 
 
@@ -287,7 +291,7 @@ def test_the_switch_needs_a_bot_that_solves(game):
 
 
 def test_a_missing_c_part_leaves_the_switch_off(solving, monkeypatch):
-    monkeypatch.setattr("pokerbot.flop._library", None)
+    monkeypatch.setattr("pokerbot.solving.flop._library", None)
     with pytest.raises(Refused, match="pip install"):
         solving.set_flop_play(True)
     assert not solving.flop_play and solving.solver is None
@@ -984,7 +988,7 @@ def test_a_failed_download_says_what_to_do(start, monkeypatch, capsys):
 
 
 def test_without_the_c_part_it_says_what_to_do(start, monkeypatch, capsys):
-    monkeypatch.setattr("pokerbot.solver._library", None)
+    monkeypatch.setattr("pokerbot.solving.solver._library", None)
     with pytest.raises(SystemExit):
         start()
     message = capsys.readouterr().err

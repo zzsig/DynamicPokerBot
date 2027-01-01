@@ -3,11 +3,11 @@ from random import Random
 
 import pytest
 
-from pokerbot import luck
-from pokerbot.cards import DECK, compare
-from pokerbot.luck import WEIGHTS, board_luck
-from pokerbot.match import average_result
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.game.cards import DECK, compare
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.measuring import luck
+from pokerbot.measuring.luck import WEIGHTS, board_luck
+from pokerbot.measuring.match import average_result
 
 ALL_IN = Action("raise", STACK)
 ACES_KINGS = tuple("As Ah Ks Kh".split())

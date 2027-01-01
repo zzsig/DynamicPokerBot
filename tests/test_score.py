@@ -7,13 +7,16 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import calibrate, cli, score, weak
-from pokerbot.adaptive import AdaptiveBot, AdaptSettings
-from pokerbot.opponent_model import LearningSettings
-from pokerbot.opponents import GtoBot
-from pokerbot.score import BLOCK, play, report, versions, windows
-from pokerbot.sessions import play_session
-from pokerbot.weak import PRACTICE
+from pokerbot.adapting import calibrate
+from pokerbot.adapting.adaptive import AdaptSettings, AdaptiveBot
+from pokerbot.adapting.opponent_model import LearningSettings
+from pokerbot.measuring import score
+from pokerbot.measuring.score import BLOCK, play, report, versions, windows
+from pokerbot.measuring.sessions import play_session
+from pokerbot.opponents import weak
+from pokerbot.opponents.weak import PRACTICE
+from pokerbot.shared import cli
+from pokerbot.strategies.bot import GtoBot
 from test_opponent_model import make_prior
 
 TWO = {name: PRACTICE[name] for name in ("station", "nit")}
@@ -192,6 +195,7 @@ def test_people_version_follows_the_code_but_not_its_comments(monkeypatch, tmp_p
     code, copy = Path(weak.__file__).read_text(), tmp_path / "weak.py"
     monkeypatch.setattr(weak, "__file__", str(copy))
     for text, same in ((code + "\n# a comment\n", True), (code.replace("  # ", "  # So: "), True),
+                       (code.replace("from pokerbot.game.", "from pokerbot."), True),
                        (code.replace("NO_HOPE = 0.18", "NO_HOPE = 0.19"), False)):
         assert text != code
         copy.write_text(text)

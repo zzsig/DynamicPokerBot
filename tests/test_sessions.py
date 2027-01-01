@@ -7,20 +7,24 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import calibrate, cli, sessions
-from pokerbot.adaptive import AdaptiveBot, AdaptSettings
-from pokerbot.opponent_model import LearningSettings, Prior
-from pokerbot.opponents import OPPONENTS, GtoBot
-from pokerbot.practice import (
-    CONFIRM, HELD_OUT, OPENINGS, PRACTICE, RETUNED, SOLVED, TUNING, LeakyBot, SwitchingBot)
-from pokerbot.search import SearchStrategy
-from pokerbot.search import Settings as SearchSettings
-from pokerbot.sessions import (
-    Setup, average_gain, by_progress, changed_settings, compare, opponent_groups, play_session, report,
-    summary, t_quantile)
-from pokerbot.stacks import AnyStack
-from pokerbot.table import CALL, CHECK, FOLD, STACK, STREETS, Action, Hand
-from pokerbot.trained import TrainedStrategy
+from pokerbot.adapting import calibrate
+from pokerbot.adapting.adaptive import AdaptSettings, AdaptiveBot
+from pokerbot.adapting.opponent_model import LearningSettings, Prior
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, STREETS, Action, Hand
+from pokerbot.measuring import sessions
+from pokerbot.measuring.sessions import (
+    Setup, average_gain, by_progress, changed_settings, compare, opponent_groups, play_session,
+    report, summary, t_quantile,
+)
+from pokerbot.opponents.practice import (
+    CONFIRM, HELD_OUT, OPENINGS, PRACTICE, RETUNED, SOLVED, TUNING, LeakyBot, SwitchingBot,
+)
+from pokerbot.opponents.scripted import OPPONENTS
+from pokerbot.shared import cli
+from pokerbot.solving.search import SearchStrategy, Settings as SearchSettings
+from pokerbot.strategies.bot import GtoBot
+from pokerbot.strategies.stacks import AnyStack
+from pokerbot.strategies.trained import TrainedStrategy
 from test_opponent_model import make_prior
 
 

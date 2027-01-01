@@ -1,9 +1,8 @@
 import numpy as np
 import pytest
 
-from pokerbot.boards import BoardTable, against, board_table, combo_index
-from pokerbot.cards import CARD, COMBOS, compare
-from pokerbot.opponents import strength
+from pokerbot.game.boards import BoardTable, against, board_table, combo_index
+from pokerbot.game.cards import CARD, COMBOS, compare, strength
 
 RIVER = ("2c", "7d", "9h", "Js", "3c")
 

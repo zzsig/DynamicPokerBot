@@ -6,10 +6,10 @@ from random import Random
 
 import pytest
 
-from pokerbot import baseline
-from pokerbot.opponents import strength
-from pokerbot.strategy import Decision, GtoStrategy, Spot
-from pokerbot.table import FOLD, STACK, Hand
+from pokerbot.game.cards import strength
+from pokerbot.game.table import FOLD, STACK, Hand
+from pokerbot.strategies import baseline
+from pokerbot.strategies.strategy import Decision, GtoStrategy, Spot
 
 PREFLOP_GROUPS = [a + b + kind for i, a in enumerate("AKQJT98765432")
                   for b in "AKQJT98765432"[i:] for kind in ([""] if a == b else ["s", "o"])]

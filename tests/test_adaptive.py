@@ -4,15 +4,15 @@ from random import Random
 import numpy as np
 import pytest
 
-from pokerbot import adaptive
-from pokerbot.adaptive import AdaptiveBot, AdaptSettings, action_values, shift
-from pokerbot.match import play_hand
-from pokerbot.opponent_model import Beliefs, HandReader, OpponentModel
-from pokerbot.opponents import OPPONENTS, GtoBot
-from pokerbot.public import HandRecord, PublicState
-from pokerbot.sessions import record_hand
-from pokerbot.strategy import Decision
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Hand
+from pokerbot.adapting import adaptive
+from pokerbot.adapting.adaptive import AdaptSettings, AdaptiveBot, action_values, shift
+from pokerbot.adapting.opponent_model import Beliefs, HandReader, OpponentModel
+from pokerbot.game.public import HandRecord, PublicState, record_hand
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Hand
+from pokerbot.measuring.match import play_hand
+from pokerbot.opponents.scripted import OPPONENTS
+from pokerbot.strategies.bot import GtoBot
+from pokerbot.strategies.strategy import Decision
 from test_opponent_model import Caller, Fixed, OnlyInSmallPots, learned, make_prior, play, raise_to
 
 SETTINGS = AdaptSettings()

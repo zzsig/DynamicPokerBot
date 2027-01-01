@@ -3,8 +3,10 @@ from random import Random
 
 import pytest
 
-from pokerbot.cards import DECK
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand, PlayerActed, View
+from pokerbot.game.cards import DECK
+from pokerbot.game.table import (
+    CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand, PlayerActed, View,
+)
 
 DECK_9 = "As Ah Ks Kh 2c 7d 9h Js 3c".split()
 

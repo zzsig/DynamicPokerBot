@@ -7,15 +7,16 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot.attack import Attacker, attack_hand
-from pokerbot.boards import combo_index
-from pokerbot.cards import COMBOS
-from pokerbot.match import play_match
-from pokerbot.opponents import OPPONENTS, GtoBot
-from pokerbot.search import SearchStrategy, Settings, _closest, _split, views
-from pokerbot.solver import CALL_MOVE, FOLD_MOVE, Sizes, Solution
-from pokerbot.stacks import AnyStack
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand
+from pokerbot.game.boards import combo_index
+from pokerbot.game.cards import COMBOS
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand
+from pokerbot.measuring.attack import Attacker, attack_hand
+from pokerbot.measuring.match import play_match
+from pokerbot.opponents.scripted import OPPONENTS
+from pokerbot.solving.search import SearchStrategy, Settings, _closest, _split, views
+from pokerbot.solving.solver import CALL_MOVE, FOLD_MOVE, Sizes, Solution
+from pokerbot.strategies.bot import GtoBot
+from pokerbot.strategies.stacks import AnyStack
 
 QUICK = Settings(turn=Sizes((1.0,), (), 1), river_on_turn=Sizes((), (), 0),
                  river=Sizes((1.0,), (), 1), turn_rounds=16, turn_cards=12, river_rounds=30)
@@ -85,7 +86,7 @@ def test_the_same_situation_gets_the_same_answer_whatever_the_cards(strategy):
 
 
 def test_the_menu_does_not_need_a_solution(strategy, monkeypatch):
-    monkeypatch.setattr("pokerbot.search.Solution", None)
+    monkeypatch.setattr("pokerbot.solving.search.Solution", None)
     assert strategy.spot(play(*TO_TURN).view()).actions == (CHECK, raise_to(600), raise_to(9700))
 
 
@@ -179,7 +180,7 @@ def test_solving_uses_the_hands_as_the_bots_seat_sees_them(strategy, monkeypatch
         seen.append(ranges)
         return Solution(board, root, ranges, *rest, **more)
 
-    monkeypatch.setattr("pokerbot.search.Solution", record)
+    monkeypatch.setattr("pokerbot.solving.search.Solution", record)
     view = play(*TO_TURN).view()
     strategy.decide(view)
     start, _ = _split(view.history)
@@ -384,13 +385,13 @@ def test_whole_hands_with_any_stack(stack, settings):
 
 
 def test_without_the_c_part_it_says_so_before_playing(monkeypatch):
-    monkeypatch.setattr("pokerbot.solver._library", None)
+    monkeypatch.setattr("pokerbot.solving.solver._library", None)
     with pytest.raises(RuntimeError, match="pip install"):
         SearchStrategy(StubStrategy(), QUICK)
 
 
 def test_without_the_flops_c_part_only_solving_from_the_flop_is_refused(monkeypatch):
-    monkeypatch.setattr("pokerbot.flop._library", None)
+    monkeypatch.setattr("pokerbot.solving.flop._library", None)
     SearchStrategy(StubStrategy(), QUICK)
     with pytest.raises(RuntimeError, match="pip install"):
         SearchStrategy(StubStrategy(), FROM_FLOP)

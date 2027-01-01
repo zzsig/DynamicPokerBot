@@ -4,12 +4,13 @@ from random import Random
 
 import pytest
 
-from pokerbot import match
-from pokerbot.cards import DECK, compare
-from pokerbot.match import (
-    average_all_in, play_deal, play_hand, play_match, run_parallel, summarize)
-from pokerbot.opponents import OPPONENTS, AllInBot, GtoBot, StyleBot, strength
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.game.cards import DECK, compare, strength
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.measuring.match import average_all_in, play_deal, play_hand, play_match, summarize
+from pokerbot.opponents.scripted import OPPONENTS, AllInBot, StyleBot
+from pokerbot.shared import parallel
+from pokerbot.shared.parallel import run_parallel
+from pokerbot.strategies.bot import GtoBot
 
 
 class Folder:
@@ -111,8 +112,8 @@ def test_run_parallel_keeps_the_order():
 
 
 def test_run_parallel_works_where_processes_cannot_fork(monkeypatch):
-    monkeypatch.setattr(match, "get_all_start_methods", lambda: ["spawn"])
-    monkeypatch.setattr(match, "get_context", None)
+    monkeypatch.setattr(parallel, "get_all_start_methods", lambda: ["spawn"])
+    monkeypatch.setattr(parallel, "get_context", None)
     assert run_parallel(lambda i: i * i, 5, 3) == [0, 1, 4, 9, 16]
 
 

@@ -4,9 +4,9 @@ from dataclasses import replace
 
 import pytest
 
-from pokerbot.weak import AVERAGE, PRACTICE
-from pokerbot.weak_extreme import EXTREME
-from pokerbot.weak_final import FINAL, Moody
+from pokerbot.opponents.weak import AVERAGE, PRACTICE
+from pokerbot.opponents.weak_extreme import EXTREME
+from pokerbot.opponents.weak_final import FINAL, Moody
 from test_weak import check_every_choice
 
 

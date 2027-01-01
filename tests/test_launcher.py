@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from pokerbot.play import PAGE
+from pokerbot.page.play import PAGE
 
 LAUNCHER = Path(__file__).parents[1] / "Play Poker.command"
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs a Mac or Linux")
@@ -139,7 +139,7 @@ def test_the_real_check_for_the_solver(monkeypatch):
     exec(check)
     for part in ("solver", "flop"):
         with monkeypatch.context() as patch:
-            patch.setattr(f"pokerbot.{part}._library", None)
+            patch.setattr(f"pokerbot.solving.{part}._library", None)
             with pytest.raises(RuntimeError):
                 exec(check)
 

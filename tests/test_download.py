@@ -8,7 +8,7 @@ from urllib.error import URLError
 
 import pytest
 
-from pokerbot import baseline, download
+from pokerbot.strategies import baseline, download
 
 
 def pack(names, folder=download.NAME) -> bytes:

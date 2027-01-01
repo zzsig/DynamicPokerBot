@@ -7,10 +7,10 @@ from random import Random
 import numpy as np
 import pytest
 
-from pokerbot import weak
-from pokerbot.table import CALL, FOLD, Hand
-from pokerbot.weak import AVERAGE, PRACTICE, Kind, Person
-from pokerbot.weak_final import Moody
+from pokerbot.game.table import CALL, FOLD, Hand
+from pokerbot.opponents import weak
+from pokerbot.opponents.weak import AVERAGE, PRACTICE, Kind, Person
+from pokerbot.opponents.weak_final import Moody
 from test_weak import CHECK, SOMEONE, every_hand, raise_to, spot
 
 

@@ -5,22 +5,22 @@ from random import Random
 import numpy as np
 import pytest
 
-from pokerbot import opponent_model
-from pokerbot.boards import HOLDS, board_table, combo_index
-from pokerbot.cards import COMBOS
-from pokerbot.match import play_hand
-from pokerbot.opponent_model import (
+from pokerbot.adapting import opponent_model
+from pokerbot.adapting.opponent_model import (
     LOOSENESS, PLENTY, POTS, Beliefs, LeakModel, LearningSettings, OpponentModel, Prior,
     StrengthModel, TypeModel, _scores, _softmax, habit_chances, leaking, legal_mask, normalize,
-    shown_chance, style_likelihood, style_means)
-from pokerbot.opponents import OPPONENTS, StyleBot
-from pokerbot.player_types import (
+    shown_chance, style_likelihood, style_means,
+)
+from pokerbot.adapting.player_types import (
     BLIND, LEAKS, NEAR_BASELINE, SAMPLES, SPOTS, STEPS, hand_steps, kind_of, player_types, spot_of,
-    taste_chances)
-from pokerbot.public import HandRecord, PublicState
-from pokerbot.sessions import record_hand
-from pokerbot.table import (
-    CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand, PlayerActed)
+    taste_chances,
+)
+from pokerbot.game.boards import HOLDS, board_table, combo_index
+from pokerbot.game.cards import COMBOS
+from pokerbot.game.public import HandRecord, PublicState, record_hand
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, BoardDealt, Hand, PlayerActed
+from pokerbot.measuring.match import play_hand
+from pokerbot.opponents.scripted import OPPONENTS, StyleBot
 
 SITUATIONS = [
     "preflop blind", "preflop free", "preflop bet large", "preflop bet all-in",

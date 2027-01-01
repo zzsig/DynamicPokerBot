@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot.boards import board_table
-from pokerbot.cards import COMBOS
-from pokerbot.practice import LeakyBot
-from pokerbot.table import CALL, CHECK, FOLD
+from pokerbot.game.boards import board_table
+from pokerbot.game.cards import COMBOS
+from pokerbot.game.table import CALL, CHECK, FOLD
+from pokerbot.opponents.practice import LeakyBot
 from test_opponent_model import play, raise_to
 
 

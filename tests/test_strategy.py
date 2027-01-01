@@ -3,9 +3,9 @@ from random import Random
 import pytest
 
 from conftest import PREFLOP_GROUPS, make_strategy_data, toy_bucket
-from pokerbot import baseline
-from pokerbot.strategy import Decision, GtoStrategy, rule_action
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.strategies import baseline
+from pokerbot.strategies.strategy import Decision, GtoStrategy, rule_action
 
 
 def raise_to(amount):

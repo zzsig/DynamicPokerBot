@@ -14,15 +14,22 @@ from struct import pack
 import numpy as np
 import pytest
 
-from pokerbot import __main__, calibrate, cli, sessions, trained
-from pokerbot.attack import Attacker, measure
-from pokerbot.cards import DECK, compare
-from pokerbot.match import play_match
-from pokerbot.opponents import OPPONENTS, GtoBot, strength
-from pokerbot.stacks import AnyStack
-from pokerbot.strategy import rule_action
-from pokerbot.table import CALL, CHECK, FOLD, STACK, STREETS, Action, Hand
-from pokerbot.trained import CARD, TrainedStrategy, hand_number, read_raise, margins
+from pokerbot.adapting import calibrate
+from pokerbot.game.boards import margins
+from pokerbot.game.cards import CARD, DECK, compare, strength
+from pokerbot.game.suits import SUIT_ORDERS, different_boards, find_board, hand_number, rename
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, STREETS, Action, Hand
+from pokerbot.measuring import commands, sessions
+from pokerbot.measuring.attack import Attacker, measure
+from pokerbot.measuring.match import play_match
+from pokerbot.opponents.scripted import OPPONENTS
+from pokerbot.shared import cli
+from pokerbot.strategies import trained
+from pokerbot.strategies.betting_tree import read_raise, read_tree
+from pokerbot.strategies.bot import GtoBot
+from pokerbot.strategies.stacks import AnyStack
+from pokerbot.strategies.strategy import rule_action
+from pokerbot.strategies.trained import TrainedStrategy
 
 GROUPS = 5  # groups per street in the made-up training
 
@@ -128,15 +135,15 @@ def play(actions, button=0):
 ])
 def test_numbers_match_the_trainer(hole, board, number, hand):
     board = tuple(board.split())
-    found, suits = trained._find_board(board)
+    found, suits = find_board(board)
     assert found == number
-    renamed = [trained._rename(CARD[card], suits) for card in board]
-    assert hand_number([trained._rename(CARD[c], suits) for c in hole.split()], renamed) == hand
+    renamed = [rename(CARD[card], suits) for card in board]
+    assert hand_number([rename(CARD[c], suits) for c in hole.split()], renamed) == hand
 
 
 def test_every_different_board_has_a_number():
-    assert sum(1 for _ in trained.different_boards("flop")) == 1755
-    assert sum(1 for _ in trained.different_boards("turn")) == 63193
+    assert sum(1 for _ in different_boards("flop")) == 1755
+    assert sum(1 for _ in different_boards("turn")) == 63193
 
 
 def test_hand_numbers_cover_every_hand_once():
@@ -154,18 +161,18 @@ def test_renaming_suits_changes_nothing(folder):
             suits = dict(zip("cdhs", rng.sample("cdhs", 4)))
             renamed = [card[0] + suits[card[1]] for card in cards]
             shuffled = rng.sample(renamed[2:5], 3) + renamed[5:]  # the order dealt on the flop
-            number, order = trained._find_board(tuple(cards[2:]))
-            other, other_order = trained._find_board(tuple(shuffled))
+            number, order = find_board(tuple(cards[2:]))
+            other, other_order = find_board(tuple(shuffled))
             assert number == other
             # The two hands may differ, but only by a suit change that keeps the board.
-            first, second = ({trained._rename(CARD[c], o) for c in hole}
+            first, second = ({rename(CARD[c], o) for c in hole}
                              for hole, o in ((cards[:2], order), (renamed[:2], other_order)))
-            stored = next(b for i, b in enumerate(trained.different_boards(STREETS[size - 2]))
+            stored = next(b for i, b in enumerate(different_boards(STREETS[size - 2]))
                           if i == number)
-            assert any({trained._rename(c, s) for c in first} == second
-                       and sorted(trained._rename(c, s) for c in stored[:3]) == sorted(stored[:3])
-                       and all(trained._rename(c, s) == c for c in stored[3:])
-                       for s in trained.SUIT_ORDERS)
+            assert any({rename(c, s) for c in first} == second
+                       and sorted(rename(c, s) for c in stored[:3]) == sorted(stored[:3])
+                       and all(rename(c, s) == c for c in stored[3:])
+                       for s in SUIT_ORDERS)
 
 
 def test_margins_count_wins_minus_losses():
@@ -499,10 +506,10 @@ def test_a_folder_without_training_is_reported(tmp_path):
 def test_trees_that_share_situations_are_refused():
     first = pack("<IHHHBB", 0, 2, 1, 1, 1, 2)
     with pytest.raises(ValueError, match="not supported"):
-        trained.read_tree(first + pack("<IHHHBB", 0, 2, 1, 1, 1, 2))
+        read_tree(first + pack("<IHHHBB", 0, 2, 1, 1, 1, 2))
     end = pack("<IHHHBB", 0, 2, 0, 0, 255, 1)
     with pytest.raises(ValueError, match="unread"):
-        trained.read_tree(first + end + end)
+        read_tree(first + end + end)
 
 
 def test_the_command_lines_play_it(folder, monkeypatch, capsys, tmp_path):
@@ -516,9 +523,9 @@ def test_the_command_lines_play_it(folder, monkeypatch, capsys, tmp_path):
 
     play = ["match", "--opponent", "maniac", "--adapt", "--session", "4", "--hands", "16"]
     with pytest.raises(FileNotFoundError, match=f"calibrate --trained {folder}"):
-        run(__main__, *play)  # the published strategy's habits would not do
+        run(commands, *play)  # the published strategy's habits would not do
     assert f"habits-trained-{folder.name}.json" in run(calibrate, "--hands", "20")
-    assert "over 16 hands" in run(__main__, *play)
+    assert "over 16 hands" in run(commands, *play)
     assert "maniac" in run(sessions, "--opponent", "maniac", "--sessions", "2", "--hands", "4",
                            "--players", "baseline", "adapting", "--save", str(tmp_path / "out"))
     saved = json.loads((tmp_path / "out").read_text())

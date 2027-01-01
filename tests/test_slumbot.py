@@ -9,14 +9,16 @@ from threading import Thread
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import slumbot
-from pokerbot.adaptive import AdaptiveBot
-from pokerbot.opponents import OPPONENTS, GtoBot
-from pokerbot.slumbot import (
+from pokerbot.adapting.adaptive import AdaptiveBot
+from pokerbot.game.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
+from pokerbot.measuring import slumbot
+from pokerbot.measuring.slumbot import (
     BOT, PAUSE, SLUMBOT, STACK, WAITS, Busy, NoAnswer, Refused, Table, finished_hands, post,
-    read_actions, read_file, read_hand, replay, report, score_all, write_action)
-from pokerbot.strategy import Decision
-from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
+    read_actions, read_file, read_hand, replay, report, score_all, write_action,
+)
+from pokerbot.opponents.scripted import OPPONENTS
+from pokerbot.strategies.bot import GtoBot
+from pokerbot.strategies.strategy import Decision
 
 
 class FakeSite:

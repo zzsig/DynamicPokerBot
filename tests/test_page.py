@@ -8,9 +8,9 @@ from random import Random
 
 import pytest
 
-from pokerbot import play
-from pokerbot.search import SearchStrategy
-from pokerbot.stacks import AnyStack
+from pokerbot.page import play
+from pokerbot.solving.search import SearchStrategy
+from pokerbot.strategies.stacks import AnyStack
 from test_opponent_model import make_prior
 
 NODE = shutil.which("node")

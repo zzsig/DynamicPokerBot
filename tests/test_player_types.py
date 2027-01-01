@@ -4,16 +4,17 @@ from random import Random
 import numpy as np
 import pytest
 
-from pokerbot.boards import board_table, combo_index
-from pokerbot.cards import COMBOS
-from pokerbot.match import play_hand
-from pokerbot.opponents import OPPONENTS
-from pokerbot.player_types import (
+from pokerbot.adapting.player_types import (
     BET, BET_AGAIN, BLIND, FILE, INTO, KEEPS_ON, LEADS, LEAKS, LIMPED, NEAR_BASELINE, RAISED,
-    RERAISED, SAMPLES, SPOTS, SPREAD, STABS, STEPS, TASTES, PlayerTypes, hand_steps, kind_of, player_types,
-    size_bin, spot_of, steps_of, taste_chances)
-from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
-from pokerbot.table import CALL, CHECK, Hand, PlayerActed
+    RERAISED, SAMPLES, SPOTS, SPREAD, STABS, STEPS, TASTES, PlayerTypes, hand_steps, kind_of,
+    player_types, size_bin, spot_of, steps_of, taste_chances,
+)
+from pokerbot.game.boards import board_table, combo_index
+from pokerbot.game.cards import COMBOS
+from pokerbot.game.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
+from pokerbot.game.table import CALL, CHECK, Hand, PlayerActed
+from pokerbot.measuring.match import play_hand
+from pokerbot.opponents.scripted import OPPONENTS
 from test_opponent_model import make_prior, play, raise_to as bet, state_after
 
 

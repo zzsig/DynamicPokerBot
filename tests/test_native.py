@@ -6,17 +6,19 @@ import ctypes.util
 import numpy as np
 import pytest
 
-from pokerbot import all_hands, exact, flop, native, solver
+from pokerbot.shared import native
+from pokerbot.solving import flop, solver
+from pokerbot.training import all_hands, exact
 
-PARTS = [(all_hands, "_all_hands", "_Job"), (exact, "_exact", "_Job"),
-         (flop, "_flop", "_Problem"), (solver, "_solver", "_Problem")]
+PARTS = [(all_hands, "training._all_hands", "_Job"), (exact, "training._exact", "_Job"),
+         (flop, "solving._flop", "_Problem"), (solver, "solving._solver", "_Problem")]
 
 
 @pytest.mark.parametrize("module, name, job", PARTS)
 def test_a_missing_or_outdated_part_is_not_used(monkeypatch, module, name, job):
     path = native.find_part(name)
     assert module.load_library(path)
-    assert module.load_library(native.find_part("_no_such_part")) is None
+    assert module.load_library(native.find_part("solving._no_such_part")) is None
     assert module.load_library(ctypes.util.find_library("c")) is None  # without our functions
 
     class Changed(ctypes.Structure):

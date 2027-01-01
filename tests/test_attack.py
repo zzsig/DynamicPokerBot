@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot.attack import Attacker, attack_hand, average_outcomes, measure, view_after
-from pokerbot.cards import COMBOS, DECK
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.game.cards import COMBOS, DECK
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.measuring.attack import Attacker, attack_hand, average_outcomes, measure, view_after
 
 
 def prepared(strategy, deck, actions, button=0, **options):
@@ -141,7 +141,7 @@ def test_same_seed_same_result(stub_strategy):
 
 def test_attacks_the_real_format(toy):
     from conftest import toy_bucket
-    from pokerbot.strategy import GtoStrategy
+    from pokerbot.strategies.strategy import GtoStrategy
 
     strategy = GtoStrategy(toy[0], bucket=toy_bucket)
     for index in range(6):

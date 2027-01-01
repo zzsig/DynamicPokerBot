@@ -8,15 +8,16 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import aivat
-from pokerbot.adaptive import AdaptiveBot
-from pokerbot.aivat import PARTS, as_played_by, chances, outcomes, score
-from pokerbot.boards import HOLDS, combo_index
-from pokerbot.cards import COMBOS, DECK, compare
-from pokerbot.opponents import OPPONENTS, GtoBot
-from pokerbot.search import SearchStrategy, views
-from pokerbot.strategy import Decision
-from pokerbot.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
+from pokerbot.adapting.adaptive import AdaptiveBot
+from pokerbot.game.boards import HOLDS, combo_index
+from pokerbot.game.cards import COMBOS, DECK, compare
+from pokerbot.game.table import CALL, CHECK, FOLD, Action, BoardDealt, Hand
+from pokerbot.measuring import aivat
+from pokerbot.measuring.aivat import PARTS, as_played_by, chances, outcomes, score
+from pokerbot.opponents.scripted import OPPONENTS
+from pokerbot.solving.search import SearchStrategy, views
+from pokerbot.strategies.bot import GtoBot
+from pokerbot.strategies.strategy import Decision
 from test_search import QUICK
 
 CARDS = ("Ac", "Kc", "7d", "7s", "Ah", "9c", "4d", "2h", "Js")

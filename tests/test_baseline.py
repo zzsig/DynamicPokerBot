@@ -15,8 +15,9 @@ from urllib.error import URLError
 
 import pytest
 
+import pokerbot
 from conftest import write_model
-from pokerbot import baseline
+from pokerbot.strategies import baseline
 
 NAMES = ["check", "min"]
 # A made-up certificate that no server uses. Its key was thrown away.
@@ -48,7 +49,7 @@ def convert(tmp_path, rows, expected=None):
 
 
 def test_rows_survive_conversion(tmp_path):
-    from pokerbot.strategy import Rows
+    from pokerbot.strategies.strategy import Rows
 
     # A key that ends in zero bytes and two keys that differ only in the last byte.
     rows = [row(5 << 64, [0.25, 0.75]), row(7, [0.5, 0.5]), row(8, [0.5, 0.5], total=0.0)]
@@ -64,7 +65,7 @@ def test_rows_survive_conversion(tmp_path):
 
 
 def test_every_row_survives_across_blocks(tmp_path, monkeypatch):
-    from pokerbot.strategy import Rows
+    from pokerbot.strategies.strategy import Rows
 
     monkeypatch.setattr(baseline, "_BLOCK_BYTES", 500)
     rows = [row(n * 977, [n / 1000, 1 - n / 1000]) for n in range(1, 400)]
@@ -208,7 +209,7 @@ def test_one_missing_library_is_enough_to_stop(monkeypatch, missing):
     monkeypatch.setattr(importlib.util, "find_spec",
                         lambda name: None if name == missing else find(name))
     with pytest.raises(SystemExit, match="libraries are missing"):
-        runpy.run_path(baseline.__file__.replace("baseline.py", "__init__.py"))
+        runpy.run_path(pokerbot.__file__)
 
 
 def test_calibrating_before_the_download_is_explained(tmp_path):
@@ -271,7 +272,7 @@ def test_preflop_strengths_are_sensible(monkeypatch):
 
 @pytest.mark.parametrize("street, size", [("flop", 3), ("turn", 4), ("river", 5)])
 def test_later_street_strengths_use_that_streets_board(monkeypatch, street, size):
-    from pokerbot.cards import hand_value
+    from pokerbot.game.cards import hand_value
 
     def pair_or_better(hole, board):
         assert len(board) == size
@@ -299,7 +300,7 @@ def test_card_tables_are_read_by_street(project_code, tmp_path):
 
 
 def test_prepare_builds_a_strategy_that_loads(project_code, tmp_path, monkeypatch, capsys):
-    from pokerbot.strategy import GtoStrategy
+    from pokerbot.strategies.strategy import GtoStrategy
 
     fetched = []
     monkeypatch.setattr(baseline, "fetch_source", lambda data: fetched.append("code"))

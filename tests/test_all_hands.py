@@ -13,15 +13,20 @@ import eval7
 import numpy as np
 import pytest
 
-from pokerbot import all_hands, exact, trained
-from pokerbot.all_hands import (
+from pokerbot.game.boards import margins
+from pokerbot.game.cards import DECK, EVAL7
+from pokerbot.game.suits import different_boards, different_flops, find_board, hand_number, rename
+from pokerbot.game.table import STREETS
+from pokerbot.strategies import trained
+from pokerbot.strategies.betting_tree import read_tree
+from pokerbot.strategies.trained import TrainedStrategy
+from pokerbot.training import all_hands, exact
+from pokerbot.training.all_hands import (
     ALL_IN, BINS, ENDED, ENDS, FIRST_BOARDS, FIRST_FLOPS, FLOP_HANDS, FOLDS, GOES_ON, HANDS, KEPT,
     LANES, NEXT_STREET, ROUND, SHOWS, STATE, Training,
 )
-from pokerbot.cards import DECK, EVAL7
-from pokerbot.exact import ACTS, FOLDED, HIGH, LOW, SHOWDOWN
-from pokerbot.table import STREETS
-from pokerbot.trained import TrainedStrategy, _flops, margins
+from pokerbot.training.exact import ACTS, FOLDED, HIGH, LOW, SHOWDOWN
+
 from test_exact import (  # noqa: F401
     MONOTONE, PAIRED, RAINBOW, few_cards, flop_number, make_symmetric,
 )
@@ -89,7 +94,7 @@ def sizes_that_differ(level):
 
 @pytest.mark.parametrize("trainer", [Trainer(1), Trainer(2, sizes_that_differ)])
 def test_every_action_has_one_place_and_leads_where_it_should(trainer):
-    root, _ = trained.read_tree(b"".join(trainer.records))
+    root, _ = read_tree(b"".join(trainer.records))
     layout = all_hands.Layout(all_hands.nodes_of(exact.Tree(root)))
     nodes = layout.nodes
     seen = {0}  # situations with a choice
@@ -171,7 +176,7 @@ def test_trees_with_too_many_actions_are_refused():
     """Fold, call and up to six raises are fine."""
     def nodes_with(raises):
         trainer = Trainer(1, lambda level: set(range(4, 4 + raises)) if level == 2 else {200})
-        return all_hands.nodes_of(exact.Tree(trained.read_tree(b"".join(trainer.records))[0]))
+        return all_hands.nodes_of(exact.Tree(read_tree(b"".join(trainer.records))[0]))
 
     assert nodes_with(6)["count"].max() == all_hands.MOST_ACTIONS
     with pytest.raises(ValueError, match="9 actions"):
@@ -191,7 +196,7 @@ class SlowTraining:
 
     def learn(self, flop, turn, river, learner, weights):
         self.flop, self.learner, self.weights = flop, learner, weights
-        cards = [*_flops()[flop][0], turn, river]
+        cards = [*different_flops()[flop][0], turn, river]
         names = [DECK[card] for card in cards]
         on = [np.isin(HIGH, cards[:size]) | np.isin(LOW, cards[:size]) for size in (0, 3, 5)]
         self.there = [~off for off in on]  # hands that avoid nothing, the flop and all five cards
@@ -308,15 +313,15 @@ def test_training_follows_the_rules(tmp_path):
                                        (PAIRED, 48, 2, 0), (MONOTONE, 7, 41, 1),
                                        (MONOTONE, 45, 12, 0)):
         number = flop_number(name)
-        flop, same = _flops()[number]
+        flop, same = different_flops()[number]
         deck = [card for card in range(52) if card not in flop]
         boards.append((number, deck[turn], deck[river], learner))
         # Hands that differ only by the names of suits have the same groups in real training.
         make_symmetric(flops, flop, number, same)
-        there = trained._find_board(tuple(DECK[card] for card in (*flop, deck[turn])))[0]
-        board = next(islice(trained.different_boards("turn"), there, None))
+        there = find_board(tuple(DECK[card] for card in (*flop, deck[turn])))[0]
+        board = next(islice(different_boards("turn"), there, None))
         make_symmetric(turns, board, there, [
-            suits for suits in same if trained._rename(board[3], suits) == board[3]])
+            suits for suits in same if rename(board[3], suits) == board[3]])
         assert board[:3] == flop
     # The first group of the last flop gets a single hand, with that board's turn card.
     here = flops[FLOP_HANDS * number:][:FLOP_HANDS]
@@ -353,7 +358,7 @@ def test_training_follows_the_rules(tmp_path):
 def ends_of(number):
     """The real table for one flop."""
     ends = np.zeros((FLOP_HANDS, BINS), dtype=np.uint16)
-    flop = np.array(_flops()[number][0], dtype=np.uint8)
+    flop = np.array(different_flops()[number][0], dtype=np.uint8)
     all_hands._library.all_hands_ends(flop, ends.ctypes.data)
     return ends
 
@@ -361,7 +366,7 @@ def ends_of(number):
 def test_the_ends_of_a_hand_are_counted_right():
     """One hand by hand, over all turns and rivers."""
     number = flop_number(PAIRED)
-    flop = [DECK[card] for card in _flops()[number][0]]
+    flop = [DECK[card] for card in different_flops()[number][0]]
     ends = ends_of(number)
     assert (ends.sum(axis=1) == HANDS).all()
     hand = [name for name in ("Jh", "Js", "Jc", "Jd") if name not in flop][:2]
@@ -376,13 +381,13 @@ def test_the_ends_of_a_hand_are_counted_right():
             value = eval7.evaluate([*board, *theirs])
             margin += (mine > value) - (mine < value)
         expected[(margin + 990) * BINS // 1981] += 1
-    place = trained.hand_number([DECK.index(name) for name in hand], _flops()[number][0])
+    place = hand_number([DECK.index(name) for name in hand], different_flops()[number][0])
     assert ends[place].tolist() == expected.tolist()
 
 
 def test_the_folder_keeps_the_ends(tmp_path, monkeypatch):
-    some = _flops()[:2]
-    monkeypatch.setattr(all_hands, "_flops", lambda: some)
+    some = different_flops()[:2]
+    monkeypatch.setattr(all_hands, "different_flops", lambda: some)
     ends = all_hands.flop_ends(tmp_path)
     assert (ends == [ends_of(0), ends_of(1)]).all()
     monkeypatch.setattr(all_hands, "_library", None)
@@ -401,11 +406,11 @@ def test_steps_on_the_flop_are_equally_common(folder):
     ace_king = [(high, low) for high, low in zip(HIGH, LOW)
                 if high // 4 == 12 and low // 4 == 11 and high % 4 == low % 4]
     count = np.zeros(BINS)
-    for number, (flop, _) in enumerate(_flops()):
+    for number, (flop, _) in enumerate(different_flops()):
         for hand in ace_king:
             if not set(hand) & set(flop):
-                count[steps[number, trained.hand_number(hand, flop)]] += exact.flop_weight(number)
-    group = training._arrays["preflop_groups"][trained.hand_number(ace_king[0])]
+                count[steps[number, hand_number(hand, flop)]] += exact.flop_weight(number)
+    group = training._arrays["preflop_groups"][hand_number(ace_king[0])]
     assert chances[group] == pytest.approx(count / count.sum())
 
 
@@ -421,7 +426,7 @@ def test_taking_out_luck_changes_nothing_on_average(tmp_path):
     for table in training.regrets:
         # So large that these boards change nothing in them.
         table[:] = rng.exponential(1e20, 1 << 16)[np.arange(len(table)) % 65_521]
-    left = [card for card in range(52) if card not in _flops()[number][0]]
+    left = [card for card in range(52) if card not in different_flops()[number][0]]
     boards = [(number, turn, river, 0) for turn, river in combinations(left, 2)]
     won = []
     for size in (0, 1e4):
@@ -447,7 +452,7 @@ def test_boards_are_drawn_evenly(folder):
     assert len(set(training.first_flops)) == FIRST_FLOPS
     assert np.bincount(first[:98 * FIRST_FLOPS, 0]).max() == their_visits.max()
     boards, visits = training.draw(FIRST_BOARDS, 13 * ROUND)
-    flops = np.array([flop for flop, _ in _flops()])[boards[:, 0]]
+    flops = np.array([flop for flop, _ in different_flops()])[boards[:, 0]]
     cards = np.sort(np.concatenate([flops, boards[:, 1:3]], axis=1))
     assert (cards[:, 1:] > cards[:, :-1]).all()  # five different ones
     weights = [exact.flop_weight(number) for number in range(1755)]
@@ -460,7 +465,7 @@ def test_boards_are_drawn_evenly(folder):
             assert len(set(here[start:start + 49, 1])) == 49  # each turn card once
         assert (here[1:, 3] == 1 - here[:-1, 3]).all()  # the players learn in turns
     expected = np.zeros(52)
-    for weight, (flop, _) in zip(weights, _flops()):
+    for weight, (flop, _) in zip(weights, different_flops()):
         expected[[card for card in range(52) if card not in flop]] += 13 * weight / 49
     for place in (1, 2):
         assert np.bincount(boards[:, place]) == pytest.approx(expected, rel=0.06)
@@ -478,7 +483,7 @@ def test_each_flop_is_like_a_similar_one(folder):
     first = Training(folder).first_flops
     similar = all_hands.similar_flops(first)
     assert (similar[first] == first).all() and set(similar) == set(first)
-    flops = np.array([flop for flop, _ in _flops()])
+    flops = np.array([flop for flop, _ in different_flops()])
 
     def shape(number):
         return len(set(flops[number] % 4)), len(set(flops[number] // 4))
@@ -601,7 +606,7 @@ def test_the_bot_plays_what_was_trained(copy):
     training = Training(copy)
     training.run(20)
     training.save()
-    _, widths = trained.read_tree((copy / trained.TREE).read_bytes())
+    _, widths = read_tree((copy / trained.TREE).read_bytes())
     for street, name in enumerate(STREETS):
         for player in range(2):
             path = copy / trained.SUMS.format(street=street, stage=0, player=player)
@@ -676,9 +681,9 @@ def test_river_groups_have_the_numbers_that_slumbot2019_gives_them(tmp_path):
 
     # The same by hand for the first few boards.
     first = {}
-    for board in islice(trained.different_boards("river"), 20):
+    for board in islice(different_boards("river"), 20):
         found = margins(tuple(sorted(DECK[card] for card in board)))
-        for hand in sorted(found, key=lambda hand: trained.hand_number(hand, board)):
+        for hand in sorted(found, key=lambda hand: hand_number(hand, board)):
             first.setdefault(found[hand], len(first))
     assert len(first) > 30
     assert {margin: saved[margin + 990] for margin in first} == first

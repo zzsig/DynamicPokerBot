@@ -13,7 +13,7 @@ stop() {
 
 # Whether the parts in C are built, and as new as the rest.
 ready() {
-    .venv/bin/python -c "from pokerbot import flop, solver; solver.check_library(); flop.check_library()" 2>/dev/null
+    .venv/bin/python -c "from pokerbot.solving import flop, solver; solver.check_library(); flop.check_library()" 2>/dev/null
 }
 
 cd "$(dirname "$0")" || exit 1

@@ -6,15 +6,16 @@ from dataclasses import asdict, replace
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import __main__ as cli
-from pokerbot import baseline, calibrate, download
-from pokerbot import cli as shared
-from pokerbot.adaptive import AdaptSettings
-from pokerbot.attack import Attacker, measure
-from pokerbot.match import Result
-from pokerbot.mislead import HABITS
-from pokerbot.search import SearchStrategy, Settings
-from pokerbot.stacks import AnyStack
+from pokerbot.adapting import calibrate
+from pokerbot.adapting.adaptive import AdaptSettings
+from pokerbot.measuring import commands as cli
+from pokerbot.measuring.attack import Attacker, measure
+from pokerbot.measuring.match import Result
+from pokerbot.measuring.mislead import HABITS
+from pokerbot.shared import cli as shared
+from pokerbot.solving.search import SearchStrategy, Settings
+from pokerbot.strategies import baseline, download
+from pokerbot.strategies.stacks import AnyStack
 
 
 # The published strategies that a test made, and the folders of our own.
@@ -82,7 +83,7 @@ def test_playing_itself_uses_the_same_strategy(monkeypatch):
 
 
 def test_saved_results_can_be_recomputed(run, tmp_path):
-    from pokerbot.match import summarize
+    from pokerbot.measuring.match import summarize
 
     common = ["--hands", "8", "--seed", "5", "--workers", "1", "--save", str(tmp_path)]
     run("match", "--opponent", "maniac", *common)

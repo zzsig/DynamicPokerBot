@@ -3,10 +3,10 @@ from random import Random
 import numpy as np
 import pytest
 
-from pokerbot import pushfold
-from pokerbot.cards import DECK, compare
-from pokerbot.pushfold import CLASS_INDEX, make_table, solve
-from pokerbot.table import BIG_BLIND, SMALL_BLIND
+from pokerbot.game.cards import DECK, compare
+from pokerbot.game.table import BIG_BLIND, SMALL_BLIND
+from pokerbot.strategies import pushfold
+from pokerbot.strategies.pushfold import CLASS_INDEX, make_table, solve
 
 
 def chance(rows, name):

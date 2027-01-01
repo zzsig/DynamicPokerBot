@@ -6,13 +6,13 @@ from random import Random
 import numpy as np
 import pytest
 
-from pokerbot.boards import board_table, combo_index
-from pokerbot.cards import COMBOS, DECK, compare
-from pokerbot.solver import (
-    ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, BotSizes, Habits, Sizes, Solution,
+from pokerbot.game.boards import board_table, combo_index
+from pokerbot.game.cards import COMBOS, DECK, compare
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.solving.solver import (
+    ACTS, CALL_MOVE, FOLDED, FOLD_MOVE, RIVER_COMES, SHOWDOWN, BotSizes, Habits, Sizes, Solution,
     build,
 )
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
 
 RIVER = ("As", "Kd", "7c", "7h", "2s")
 TURN = RIVER[:4]

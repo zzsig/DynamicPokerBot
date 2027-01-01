@@ -3,8 +3,8 @@ from dataclasses import fields
 
 import pytest
 
-from pokerbot.weak import AVERAGE, PRACTICE, SHARE
-from pokerbot.weak_extreme import EXTREME
+from pokerbot.opponents.weak import AVERAGE, PRACTICE, SHARE
+from pokerbot.opponents.weak_extreme import EXTREME
 from test_weak import check_every_choice
 
 

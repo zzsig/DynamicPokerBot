@@ -8,15 +8,22 @@ from random import Random
 import numpy as np
 import pytest
 
-from pokerbot import calibrate, cli, depths, games, pushfold, trained
-from pokerbot.adaptive import AdaptiveBot
-from pokerbot.cards import COMBOS, DECK, preflop_class
-from pokerbot.depths import DepthStrategy, nearest_stack, pack
-from pokerbot.search import SearchStrategy, Settings
-from pokerbot.sessions import record_hand
-from pokerbot.stacks import AnyStack
-from pokerbot.table import CALL, FOLD, Action, Hand
-from pokerbot.trained import TrainedStrategy, read_raise, stack_in_play
+from pokerbot.adapting import calibrate
+from pokerbot.adapting.adaptive import AdaptiveBot
+from pokerbot.game.cards import COMBOS, DECK, preflop_class
+from pokerbot.game.public import record_hand
+from pokerbot.game.table import CALL, FOLD, Action, Hand
+from pokerbot.measuring import games
+from pokerbot.shared import cli
+from pokerbot.solving.search import SearchStrategy, Settings
+from pokerbot.strategies import depths, pushfold, trained
+from pokerbot.strategies.betting_tree import read_raise, situations
+from pokerbot.strategies.depths import DepthStrategy, nearest_stack, pack
+from pokerbot.strategies.stacks import AnyStack
+from pokerbot.strategies.trained import TrainedStrategy, stack_in_play
+
+
+
 from test_trained import Trainer, write_training
 
 SIZES = (10, 20, 100)  # in big blinds
@@ -70,8 +77,8 @@ def test_the_stack_in_play_stays_the_same_during_a_hand():
 def test_packing_keeps_every_chance(strategy, trainings):
     for size, training in trainings.items():
         original, packed = TrainedStrategy(training), strategy.sizes[size * 100]
-        for node in trained.situations(original.root):
-            twin = next(n for n in trained.situations(packed.root)
+        for node in situations(original.root):
+            twin = next(n for n in situations(packed.root)
                         if (n.street, n.player, n.start) == (node.street, node.player, node.start))
             assert original._training(node) == packed._training(twin)
             for group in range(5):

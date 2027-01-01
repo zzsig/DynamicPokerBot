@@ -1,6 +1,6 @@
 import pytest
 
-from pokerbot.cards import DECK, compare, hand_value, preflop_class
+from pokerbot.game.cards import DECK, compare, hand_value, preflop_class
 
 
 def test_deck():

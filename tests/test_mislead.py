@@ -2,14 +2,14 @@ import numpy as np
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import mislead
-from pokerbot.adaptive import AdaptiveBot
-from pokerbot.attack import Attacker
-from pokerbot.mislead import HABITS, Attack, KnownBot
-from pokerbot.opponents import GtoBot
-from pokerbot.practice import LeakyBot
-from pokerbot.search import SearchStrategy, Settings
-from pokerbot.table import CALL, CHECK, FOLD, Hand
+from pokerbot.adapting.adaptive import AdaptiveBot
+from pokerbot.game.table import CALL, CHECK, FOLD, Hand
+from pokerbot.measuring import mislead
+from pokerbot.measuring.attack import Attacker
+from pokerbot.measuring.mislead import HABITS, Attack, KnownBot
+from pokerbot.opponents.practice import LeakyBot
+from pokerbot.solving.search import SearchStrategy, Settings
+from pokerbot.strategies.bot import GtoBot
 from test_adaptive import play_against
 from test_opponent_model import Fixed, make_prior
 

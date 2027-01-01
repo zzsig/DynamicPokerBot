@@ -5,12 +5,14 @@ from dataclasses import asdict
 import pytest
 
 from conftest import StubStrategy
-from pokerbot import cli, games
-from pokerbot.adaptive import AdaptSettings
-from pokerbot.games import Game, play_game, play_session, summarize
-from pokerbot.opponents import AllInBot, GtoBot, StyleBot
-from pokerbot.search import SearchStrategy, Settings
-from pokerbot.table import STACK
+from pokerbot.adapting.adaptive import AdaptSettings
+from pokerbot.game.table import STACK
+from pokerbot.measuring import games
+from pokerbot.measuring.games import Game, play_game, play_session, summarize
+from pokerbot.opponents.scripted import AllInBot, StyleBot
+from pokerbot.shared import cli
+from pokerbot.solving.search import SearchStrategy, Settings
+from pokerbot.strategies.bot import GtoBot
 from test_match import Folder
 from test_opponent_model import make_prior
 

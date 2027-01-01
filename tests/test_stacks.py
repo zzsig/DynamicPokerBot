@@ -4,13 +4,13 @@ from random import Random
 import pytest
 
 from conftest import PREFLOP_GROUPS, StubStrategy, representative, toy_bucket
-from pokerbot import pushfold
-from pokerbot.attack import Attacker, attack_hand
-from pokerbot.cards import COMBOS, DECK, preflop_class
-from pokerbot.opponents import RandomBot
-from pokerbot.stacks import AnyStack, Settings, at_full_stack
-from pokerbot.strategy import GtoStrategy
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.game.cards import COMBOS, DECK, preflop_class
+from pokerbot.game.table import CALL, CHECK, FOLD, STACK, Action, Hand
+from pokerbot.measuring.attack import Attacker, attack_hand
+from pokerbot.opponents.scripted import RandomBot
+from pokerbot.strategies import pushfold
+from pokerbot.strategies.stacks import AnyStack, Settings, at_full_stack
+from pokerbot.strategies.strategy import GtoStrategy
 
 
 def raise_to(amount):
