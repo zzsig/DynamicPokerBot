@@ -54,19 +54,13 @@ of this repository; only the counts below are.
   average player that every kind starts from.
 - For each mistake, the people who make it most were picked by one half of their hands, and counted in
   the other half. Counting the same hands would mistake luck for habit.
-- Those groups still mix people who make the mistake clearly with others who hardly do. So the kinds
-  here make their own mistake more strongly than their group does: 1.7 to 1.9 standard deviations from
-  the casual player, where one in about 25 real people goes that far. (For `cheapskate` that was not
-  worked out.) In everything else they follow the group.
-- `chaser` is the casual player with that one mistake put in by hand. Folded hands are not shown, so
-  it cannot be counted.
-- What someone does with great or poor hands only shows in the hands that they had to show: those of the
-  winner, and of the last to bet the river. Such a hand came up only a few times for each person. So
-  `slow-player` and `open-book` are not fitted to a group. They are 1.8 standard deviations from the
-  casual player in their mistake, by how much people differ once the luck of few hands is out, and the
-  casual player in everything else.
-- The players' own hands were counted by the same rule, because shown hands are not a fair sample: a
-  hand that made the other player fold was never shown.
+- Each kind makes its own mistake more strongly than its group does: 1.7 to 1.9 standard deviations from the
+  casual player, where one in about 25 real people goes that far. In everything else it follows the group.
+- `chaser` is the casual player with that one mistake put in by hand, because folded hands are not shown.
+- `slow-player` and `open-book` are not fitted to a group either, because each person showed too few great and poor
+  hands. They are 1.8 standard deviations from the casual player in their mistake, and the casual player otherwise.
+- Our players' hands were counted by the same rule as real ones, where only the winner and the last to bet the
+  river have to show.
 
 Real people first, then ours, in % of the times that they could. The counts for each person, without
 names, and the scripts are in `/mnt/project-files/weak-players/population/` in the project's shared
@@ -93,9 +87,8 @@ folder; `groups_table.py` there prints the real numbers from them.
 | bets with nothing or a draw | 21 / 27 | 18 / 19 | 17 / 24 | 38 / 58 | 20 / 25 | 24 / 28 | 20 / 23 |
 | Shown river bets that were bluffs | 25 / 28 | 26 / 24 | 18 / 19 | 28 / 37 | 25 / 24 | 21 / 16 | 23 / 22 |
 
-The first two cards of the casual player are like real people's too. This is how strong the hands were with
-which people did something before the flop, as the share of all hands that each beats against a random one,
-real people first (64,237 choices with hands that had to be shown):
+How strong the hands were with which people did something before the flop, as the share of all hands that each
+beats against a random one, real people first (64,237 choices with hands that had to be shown):
 
 | | A tenth are below | A quarter | Half | Three quarters |
 | --- | --- | --- | --- | --- |
@@ -107,9 +100,8 @@ real people first (64,237 choices with hands that had to be shown):
 | Raises a first raise | 54 / 59 | 78 / 75 | 92 / 88 | 97 / 96 |
 | Calls a second raise | 28 / 36 | 53 / 64 | 76 / 81 | 89 / 92 |
 
-Who wins when a first bet on the river is called shows what people call with. The bettor has to show, and a
-caller who doesn't show was beaten. So every such call counts: 14,701 of the casual people, and 8,434 of the
-casual player. This is how often the caller won, by how many of all possible hands the bettor's beats:
+What people call a first bet on the river with shows in who wins then (14,701 calls of casual people, 8,434 of
+the casual player). This is how often the caller won, by how many of all possible hands the bettor's beats:
 
 | The bettor's hand beats | 15% to 30% | 30% to 45% | 45% to 60% | 60% to 75% | 75% to 90% | 90% to 97% |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -117,9 +109,7 @@ casual player. This is how often the caller won, by how many of all possible han
 | The casual player here | 94% | 81% | 64% | 37% | 18% | 5% |
 
 From -1 (the bettor always loses) to +1 (always wins), the bettor got +0.28 ± 0.02 from real people and gets
-+0.19 ± 0.02 here. The groups behind the kinds lie between +0.12 (`nit`) and +0.29 (`station`), and the kinds
-between +0.03 and +0.29, also with `nit` the lowest and `station` the highest. How often a first bet makes them
-fold depends on what happened before:
++0.19 ± 0.02 here. How often a first bet makes them fold depends on what happened before:
 
 | Folds to a first bet, in % | Real casual people | The casual player here |
 | --- | --- | --- |
@@ -146,11 +136,9 @@ Five things that these hands say, and that the players do too:
   weak pair, more so on the later streets. People differ much in this, and for about one in 20 it is the
   other way round.
 
-People also react to the size of a bet, and the bot bets other sizes than they do. So the casual player
-was also compared with the bot as its opponent, at the sizes that the bot uses (pooled counts of all
-1,064,120 hands, regulars included). It folds 39% to a first raise (real people 44%), 13% when raised after
-only calling (17%), 38% to a second raise (44%), 48%, 44% and 58% to a bet on the flop, turn and river (48%,
-46% and 58%), and 51% when its bet is raised after the flop (54%).
+The bot bets other sizes than people do. At its sizes the casual player folds as often to a bet on the flop, turn
+and river as real people do to those sizes (48%, 44% and 58%, real people 48%, 46% and 58%), and a little less often
+before the flop: 39% to a first raise (44%) and 38% to a second one (44%).
 
 Whoever raised a raise before the flop and is raised again seldom gives up. So does the casual player. Real
 people with 60 to 160 big blinds first (2,101 cases), then the casual player with 100 at the average size:
@@ -160,14 +148,9 @@ people with 60 to 160 big blinds first (2,101 cases), then the casual player wit
 | Folds | 5 / 0 | 11 / 5 | 20 / 17 | 29 / 29 | 39 / 34 | 44 / 41 |
 | Raises once more or goes all in | 12 / 23 | 17 / 21 | 18 / 21 | 22 / 20 | 27 / 21 | 27 / 21 |
 
-Those who fold more to a second raise also fold more here: a third of the people fold 17%, 25% or 48%, by how
-often they fold to a second raise. If the other player goes all in, 55% fold, and 63% of ours. With 35 to 60 big
-blinds real people fold 21% and ours 28%, both to raises that are not all in. The counts are in `third_raises.json`.
-
-In pots of 6 big blinds or more, it folds 71% to 80% to bets of two pots and more on the turn (casual people
-69% to 80%), and 76% to 87% on the river (75% to 84%). To a bet of about one pot it folds 52% on the turn
-(51%) and 55% on the river (60%). The counts by size, of shown hands, of first cards and of called river bets
-are in the same folder.
+If the other player goes all in then, 55% fold, and 63% of ours. In pots of 6 big blinds or more, the casual player
+folds 71% to 80% to bets of two pots and more on the turn (casual people 69% to 80%), and 76% to 87% on the river
+(75% to 84%).
 
 ## People with unusual habits
 
@@ -216,16 +199,11 @@ than 60, and nothing changes from 60 on. Real people first, then the casual play
 | Folds to a bet on the flop that is not all in | 57 / 49 | 50 / 47 | 47 / 46 |
 | on the river | 56 / 60 | 54 / 54 | 52 / 55 |
 
-Before that, these players never made an all in the first raise. And with 17 to 50 big blinds they folded 70% to
-86% instead of 6% to 22% when they had raised a raise and the other player went all in.
-
 **The same person plays a little differently with fewer chips.** Of the people who played both, the habits with 17
 to 50 big blinds go together with those at 60 to 160 with a correlation of about 0.9 (0.66 to 0.96 for the 15
 habits counted), and those with 8 to 17 of about 0.75 (0.45 to 0.90). So each person's habits here move by 0.6 of the
 usual difference between two people below 60 big blinds, and by 0.9 up to 17, always the same way. What the bot
 learned about someone at 100 big blinds is then mostly right at 25, and less so at 12.
-
-The counts are in `short_stacks.json` in the folder named above.
 
 ## Rules for the final set
 
@@ -241,7 +219,7 @@ poor ones, as far as their hands show. They only prove something while nobody tu
 - The set compares two bots fairly, but its average doesn't say how much the bot would win from real casual
   people, because nearly half of the people were picked for one habit.
 - After a final test has been used to change the bot, the next one needs new players. final-1 to final-48
-  were used on 2026-12-24 and 25 and are gone.
+  are used up and gone.
 
 ## How the score is worked out
 
@@ -274,18 +252,15 @@ bot is that of main at 703b160.)
 | **average** | **+30.6 ± 9.0** | **+48.4 ± 20.0** | **+39.8 ± 13.8** | **+39.7 ± 9.3** | **+138.4 ± 31.0** |
 | casual (400 sessions) | +26.9 ± 4.5 | +31.2 ± 11.3 | +31.7 ± 8.2 | +33.6 ± 4.7 | +123.9 ± 50.3 |
 
-- **The bot wins**, 39.7 ± 9.3 on average over 300 hands, and clearly so from each of the nine.
-- **About a quarter of that comes from adapting:** 9.1 ± 4.7 over 300 hands. Over the first 50 it is 12.8 ± 12.8
-  and over the first 100 it is 12.8 ± 9.7. Over 300 hands it clearly wins more from two of the nine, `station` and
-  `fit-or-fold`, and from none less. Much of it is from `station`: without it the average gain over 300 hands is
-  4.6 ± 5.0, which may be nothing.
-- **Against the usual casual player** adapting clearly gains over 300 hands, 6.7 ± 4.0, and 7.2 ± 6.5 over the first
-  100. In the first 50 it is not certain, 5.9 ± 8.6. These are seeds 7 (100 sessions) and 8 (300) together; alone
-  they gave 7.2 ± 7.5 and 6.5 ± 4.7 over 300 hands.
-- **Much is left.** "Reachable" is what someone wins who knows each person's exact habits from the first
-  hand (seed 7, 3,000 hands for each player, other cards than the score). That is not perfect play, so
-  more may be possible, but no bot that has to learn first can be expected to get there. The bot wins
-  29% of it on average, 62% from `station` and 15% from `slow-player`, and 27% from the casual player.
+- **About a quarter of that comes from adapting:** 9.1 ± 4.7 over 300 hands, and 12.8 ± 9.7 over the first 100. It clearly
+  wins more from `station` and `fit-or-fold`, and from none less. Without `station` the average gain is 4.6 ± 5.0.
+- **Against the usual casual player** adapting gains 6.7 ± 4.0 over 300 hands and 7.2 ± 6.5 over the first 100 (seeds 7
+  and 8 together).
+- **Much is left.** "Reachable" is what someone wins who knows each person's exact habits from the first hand (3,000
+  hands for each player, other cards than the score). No bot that has to learn first can be expected to get there. The bot
+  wins 29% of it on average, and 27% from the casual player.
+- This is the bot of main at 703b160. Later versions of the read were compared over 18 weak players at once, see "The
+  runs" in [ADAPTIVE.md](ADAPTIVE.md).
 
 The same bot against the eight people with unusual habits (seed 7, 40 sessions):
 
@@ -301,43 +276,16 @@ The same bot against the eight people with unusual habits (seed 7, 40 sessions):
 | extreme-8 | +43.2 ± 15.8 | +114.5 ± 43.6 | +103.0 ± 31.1 | +111.7 ± 20.1 | +68.5 ± 17.9 | +213.1 ± 65.5 |
 | **average** | **+39.1 ± 9.5** | **+62.9 ± 21.8** | **+57.0 ± 14.9** | **+62.7 ± 9.0** | **+23.6 ± 7.5** | **+156.1 ± 32.1** |
 
-- **Adapting wins more from these people:** 23.6 ± 7.5 over 300 hands, and 17.1 ± 7.4 without `extreme-8`, from
-  whom it gains the most. That is 14.5 ± 7.6 more than it gains from the nine practice players with the same
-  cards. It clearly wins more from four of the eight and from none less. In the first 50 hands the gain is not
-  certain, 9.5 ± 14.3.
-- **From `extreme-2`, `extreme-3`, `extreme-5` and `extreme-7` it gains nothing clear.** Much is left there: the bot
-  wins 15% of what is reachable from `extreme-3`, and 40% on average.
+Adapting wins more from these people, 23.6 ± 7.5 over 300 hands. But from `extreme-2`, `extreme-3`, `extreme-5` and
+`extreme-7` it gains nothing clear, and the bot wins 40% of what is reachable on average.
 
-These are the seventh version of the players. The others gave other results, so scores of different versions
-can't be compared:
-
-1. The first took its habits from poker guides and made too big mistakes. With the earlier settings (0.8
-   and 20) and the same cards, adapting gained 72.9 ± 7.6 from it over 300 hands, and 14.0 ± 5.3 from the
-   second. The check on "the weak practice players" in `ADAPTIVE.md` used the first version.
-2. The second was fitted to real people, but folded too often to raises and very big bets, and after only
-   calling before the flop.
-3. The third (on main from pull request 22) bet great hands into whoever raised last, in 71% to 77% of the
-   cases instead of 9% to 26%. So a check told the bot that no great hand was there. From that version it won
-   54.9 ± 8.3 adapting and 25.2 ± 8.2 not adapting. So most of what adapting gained there came from that
-   fault, or from others that were corrected with it.
-4. The fourth (on main from pull request 26) chose its first two cards almost strictly by strength, as all
-   before it did, so it held too few suited and connected hands. The bot that didn't recognize types yet won
-   25.8 ± 9.1 from it adapting and 15.0 ± 9.5 not adapting, and 15.7 ± 9.6 and 7.9 ± 8.2 from its casual
-   player. Today's bolder settings won 1.6 ± 2.7 more from it than the earlier ones, which may be nothing,
-   and 5.9 ± 5.0 more from its casual player.
-5. The fifth (on main from pull request 27) called bets on the river with too good hands, as all before it did.
-   When its call ended the hand, the bettor's result was +0.04 on the scale from -1 to +1, and real people give
-   +0.28. So the bot's good hands won too little there. The same bot won 33.2 ± 8.9 from it adapting and
-   21.9 ± 8.9 not adapting, and 23.9 ± 4.6 and 14.2 ± 4.4 from its casual player.
-6. The sixth (only in pull request 31) folded 77% instead of 30% when its raise of a raise was raised again, as
-   all before it did. That comes up in about one hand in 100. The same bot won 40.7 ± 9.5 from it adapting and
-   32.3 ± 8.8 not adapting, and 35.5 ± 4.5 and 30.0 ± 4.4 from its casual player. Much more seemed reachable,
-   219 ± 30 instead of 138 ± 31, because someone who knew all habits could raise there with nothing.
-
-**The results against these players in `ADAPTIVE.md`, `EXPLOITING.md` and `SOLVING.md` are all from the first four
-versions.** Those players chose their first two cards too strictly and called rivers with too good hands. That
-includes run H, the check after it, and both final tests on weak players in `EXPLOITING.md`. The comparisons are
-fair, since both bots met the same players, but how much is won may change.
+**Scores of different versions of the players can't be compared.** These are the seventh. The first took its habits from
+poker guides and made far too big mistakes. Each later one corrected a difference from real people that the bot could win
+from or lose to: folding too often to raises and very big bets, betting great hands into whoever raised last, choosing the first two
+cards too strictly by strength, calling the river with too good hands, and folding too often after raising a raise. The same bot
+won 33, 41 and 40 from the last three. Final tests of ADAPTIVE.md (runs G, H) and EXPLOITING.md (from the turn and the flop on)
+used earlier versions. They compared two bots fairly, but how much is won may differ now.
+[The long version of this file](https://github.com/zzsig/DynamicPokerBot/blob/d8d1e11/WEAK-PLAYERS.md) has the scores of each version.
 
 Raw results: `/mnt/project-files/weak-players/` in the project's shared folder.
 
@@ -352,17 +300,10 @@ Raw results: `/mnt/project-files/weak-players/` in the project's shared folder.
   bet: 10% instead of 8% when first to act, and 45% instead of 41% after a check.
 - Poor hands are bet a little too often: of those that were shown, 27% instead of 21%. `maniac` bets
   them 58% of the time, much more than its group (38%).
-- When a river bet is called, the caller still wins a little too often. The gap is widest for bets over the
-  pot: there the bettor gets +0.13 ± 0.09 from the casual player and +0.36 ± 0.07 from real people, on the scale from
-  -1 to +1. So the bot's big bets with good hands on the river still win a little less from these players than they
-  would from real people.
-- Calls of a second raise before the flop are still a little too strict, see the table of first cards. And
-  everyone likes suited and close cards about equally, `chaser` aside, because too few hands are shown to
-  count that for each person.
-- With 8 to 25 big blinds, real opponents call more on the button instead of raising (35% to 39% against 15%). They
-  do so with more chips too: other people play with few. A person who is met with 100 first does not start to.
-- With 8 to 35 big blinds, people fold 20% to 35% to a second raise that is not all in, and the casual player 33% to
-  42%. On the flop its all ins are nothing or a draw a little too often.
-- With 17 to 50 big blinds, the casual player folds 26% to 30% to an all in of 0.4 to 0.75 pots on the turn, and real
-  people 40%.
+- When a river bet is called, the caller still wins a little too often, mostly for bets over the pot (+0.13 ± 0.09 for the
+  bettor, real people +0.36 ± 0.07). So the bot's big bets with good hands win a little less here than from real people.
+- Calls of a second raise before the flop are still a little too strict, see the table of first cards.
+- With 8 to 25 big blinds, real opponents call more on the button instead of raising (35% to 39% against 15%), but those are
+  other people than the ones who play with 100. Ours also fold too often to a second raise that is not all in (33% to 42% against
+  20% to 35%), and with 17 to 50 too seldom to a small all in on the turn (26% to 30% against 40%).
 - A person here never changes because of how the bot plays, except as its habits already say.

@@ -422,7 +422,7 @@ def test_near_gto_players_can_be_met_too(prior, monkeypatch, person, solves):
 
     class Quick:
         def __init__(self, hand, bot, known, rng):
-            met.append(known.base)
+            met.append(known)
             played.append(hand)
 
         def value(self, decide):
@@ -445,7 +445,7 @@ def test_near_gto_players_can_play_another_strategy(prior, monkeypatch, person):
 
     class Quick:
         def __init__(self, hand, bot, known, rng):
-            met.append(known.base)
+            met.append(known)
 
         def value(self, decide):
             return 1.0
