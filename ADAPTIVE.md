@@ -119,8 +119,7 @@ python -m pokerbot.sessions --trained FOLDER --opponents-from published
 
 A session is many hands in a row against one opponent. Each session is played twice with the cards swapped, by two
 separate copies of the bot. All versions of the bot get the same cards, and the ranges are worked out over sessions.
-"Adapting wins" or "costs" always means against the same bot without adapting. `average-model` is a bot that does not
-learn and uses one model of all tuning opponents: a gain over it shows that reading the right player matters.
+"Adapting wins" or "costs" always means against the same bot without adapting.
 
 Settings and pass marks are written down before a run, and a run needs opponents and seeds that nobody has used.
 All sets in `practice.py` and all strong strategies named here are used up, so a new setting needs new ones.
