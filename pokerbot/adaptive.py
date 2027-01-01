@@ -6,15 +6,14 @@ the difference between the two, so faults of the rough value estimate partly can
 nothing learned the bot plays the baseline exactly. How far it moves grows with the evidence, up to a cap.
 """
 
-from collections import Counter
 from dataclasses import dataclass
-from random import Random
 
 import numpy as np
 
 from pokerbot.boards import board_table
 from pokerbot.opponent_model import Beliefs, LearningSettings, OpponentModel, Prior
-from pokerbot.public import FOLD_, PASSIVE_, RAISE_, HandRecord, PublicState
+from pokerbot.opponents import GtoBot
+from pokerbot.public import FOLD_, PASSIVE_, RAISE_, HandRecord
 from pokerbot.strategy import Decision
 from pokerbot.table import BIG_BLIND, Action, View
 
@@ -57,12 +56,8 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
     taken to fold or to call a pot-sized raise, whichever is better.
     """
     seat, other = view.seat, 1 - view.seat
-    state = PublicState(view.button, view.stack)
-    for event in view.history:
-        state.apply(event)
     reader = beliefs.read(view.history, view.button, seat, view.hole, view.stack)
     past = [before.situation(other) for before, *_ in reader.decisions]
-    table = board_table(view.board)
 
     def played_on(result, total):
         """An average showdown result, allowing for the betting still to come.
@@ -73,7 +68,7 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
             return result
         return max(-1.0, result * (1 + settings.behind_costs))
 
-    outcomes = table.outcomes(view.hole)
+    outcomes = board_table(view.board).outcomes(view.hole)
     ahead = float(reader.weights @ outcomes)
     mine, theirs = view.contributed[seat], view.contributed[other]
     chips, situations, pots = [], [], []
@@ -82,11 +77,11 @@ def action_values(view: View, actions: tuple[Action, ...], beliefs: Beliefs,
         if action.kind == "fold":
             value, consulted = -mine, []
         elif action.kind == "raise":
-            after = state.after_raise(seat, action.raise_to)
+            after = reader.state.after_raise(seat, action.raise_to)
             reply = after.situation(other)
             consulted.append(reply)
             pot = after.pot(other)
-            answers = reader.answers(after, table)
+            answers = reader.answers(after)
             total = after.paid[seat]
             called = float(answers[:, PASSIVE_].sum())
             reraised = float(answers[:, RAISE_].sum())
@@ -133,7 +128,7 @@ def shift(baseline: np.ndarray, learned: np.ndarray, usual: np.ndarray, evidence
     return (1 - move) * baseline + move * target
 
 
-class AdaptiveBot:
+class AdaptiveBot(GtoBot):
     """Plays `strategy`, and learns from each finished hand how to do better against this player.
 
     Make a new one for each opponent. With `learning=False` the model stays as it is given.
@@ -141,22 +136,16 @@ class AdaptiveBot:
 
     def __init__(self, strategy, model: OpponentModel, settings: AdaptSettings = AdaptSettings(),
                  learning: bool = True):
-        self.strategy = strategy
-        self.model = model
-        self.settings = settings
-        self.learning = learning
-        self.sources = Counter()
+        super().__init__(strategy)
+        self.model, self.settings, self.learning = model, settings, learning
 
     @classmethod
     def fresh(cls, strategy, prior: Prior, settings=AdaptSettings(),
-              learning_settings=LearningSettings()) -> "AdaptiveBot":
-        return cls(strategy, OpponentModel(prior, learning_settings), settings)
-
-    def new_hand(self):
-        pass
+              learning_settings=LearningSettings(), **options) -> "AdaptiveBot":
+        return cls(strategy, OpponentModel(prior, learning_settings), settings, **options)
 
     def decide(self, view: View) -> Decision:
-        return self.adjust(view, self.strategy.decide(view))
+        return self.adjust(view, super().decide(view))
 
     def adjust(self, view: View, base: Decision) -> Decision:
         """The baseline's decision, shifted as far as the evidence about the opponent allows."""
@@ -171,10 +160,9 @@ class AdaptiveBot:
             for names in learned.situations])
         # Folding depends on what the other actions are worth, so it needs the same evidence.
         evidence[evidence == 0] = evidence.max()
-        # A raise over a bet starts a big pot, and one step of looking ahead overrates it by far. So
-        # the bot may raise over bets less often than the baseline, but never more often. This also
-        # covers the button's first raise, because the small blind still has chips to call. Letting
-        # the button open more hands was tested and won nothing (run D in ADAPTIVE.md).
+        # A raise over a bet starts a big pot, and one step of looking ahead overrates it by far. So the
+        # bot never raises over bets more often than the baseline. This covers the button's first raise
+        # too, because the small blind still has chips to call (see run D in ADAPTIVE.md).
         allowed = np.array([action.kind != "raise" or not view.to_call for action in base.actions])
         # The opponent answers a bet in a larger pot, where they may not have the habit. So the bot moves
         # toward the bet less, and counts on what it usually wins as far as the habit is in doubt.
@@ -183,11 +171,6 @@ class AdaptiveBot:
         probabilities = shift(np.array(base.probabilities), expected, usual.chips, evidence, trust,
                               self.settings, allowed)
         return Decision(base.actions, tuple(probabilities.tolist()), base.source)
-
-    def act(self, view: View, rng: Random) -> Action:
-        decision = self.decide(view)
-        self.sources[view.street, decision.source] += 1
-        return decision.pick(rng)
 
     def hand_over(self, record: HandRecord) -> None:
         if self.learning and record.stack >= self.settings.smallest_stack:

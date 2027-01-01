@@ -12,8 +12,8 @@ from pokerbot.opponents import OPPONENTS, GtoBot
 from pokerbot.public import HandRecord, PublicState
 from pokerbot.sessions import record_hand
 from pokerbot.strategy import Decision
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
-from test_opponent_model import Caller, Fixed, OnlyInSmallPots, learned, make_prior
+from pokerbot.table import CALL, CHECK, FOLD, STACK, Hand
+from test_opponent_model import Caller, Fixed, OnlyInSmallPots, learned, make_prior, play, raise_to
 
 SETTINGS = AdaptSettings()
 MIX = np.array([0.3, 0.5, 0.2])
@@ -27,20 +27,19 @@ class Rates(Beliefs):
     def __init__(self, fold, call, up):
         self.row = np.array([fold, call, up], dtype=float)
 
-    def chances(self, state, seat, weights, table):
+    def chances(self, state, seat, weights):
         row = (self.row + 1e-9) * [state.to_call(seat) > 0, 1, state.can_raise(seat)]
         return np.tile(row / row.sum(), (len(weights), 1))
 
 
-def river_view(mine="7s 2h"):
-    """Seat 0 is first to act on the river, with 600 in the pot."""
-    hand = Hand(f"{mine} Ks Kh As Qd 9h Js 3c".split(), 1)
-    hand.act(Action("raise", 300))
-    hand.act(CALL)
-    for _ in range(2):
-        hand.act(CHECK)
-        hand.act(CHECK)
-    return hand.view()
+SEVEN_TWO = "7s 2h Ks Kh As Qd 9h Js 3c"
+ACES = "As Ah Ks Kh 2c 7d 9h Js 3c"
+QUADS = "Ac Ah Ks Kh Ad As 9h 9s 3c"  # four aces cannot lose
+
+
+def river_view(cards=SEVEN_TWO, bet=300):
+    """Seat 0 is first to act on the river, with twice `bet` in the pot."""
+    return play(raise_to(bet), CALL, *[CHECK, CHECK] * 2, cards=cards).view()
 
 
 def trained(strategy, opponent, hands=120):
@@ -66,7 +65,7 @@ def play_against(bot, opponent, hands, seed="train"):
 
 def test_a_bluff_earns_what_the_folds_are_worth():
     view = river_view()
-    bluff = Action("raise", 600)
+    bluff = raise_to(600)
     values = action_values(view, (CHECK, bluff), Rates(0.6, 0.4, 0)).chips
     ahead = values[0] / 300  # checking plays for the 300 that each player has put in
     assert -1 < ahead < -0.7
@@ -75,30 +74,26 @@ def test_a_bluff_earns_what_the_folds_are_worth():
 
 
 def test_folding_costs_what_was_put_in():
-    hand = Hand("7s 2h Ks Kh As Qd 9h Js 3c".split(), 1)
-    hand.act(Action("raise", 300))
+    hand = play(raise_to(300), cards=SEVEN_TWO)
     values = action_values(hand.view(), (FOLD, CALL), Rates(0.3, 0.3, 0.4))
     assert values.chips[0] == -100 and values.situations[0] == ()
     assert values.situations[1] == ("preflop blind",)
 
 
 def test_calling_all_in_is_worth_its_equity():
-    hand = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 1)
-    hand.act(Action("raise", STACK))
+    hand = play(raise_to(STACK), cards=ACES)
     values = action_values(hand.view(), (FOLD, CALL), Rates(0, 0, 1)).chips
     assert values[1] == pytest.approx(0.70 * STACK, abs=0.05 * STACK)  # aces win about 85%
 
 
 def test_a_short_stack_is_all_that_can_be_lost():
-    hand = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 1, 1500)
-    hand.act(Action("raise", 400))
-    raises = (Action("raise", 1499), Action("raise", 1500))
+    hand = play(raise_to(400), cards=ACES, stack=1500)
+    raises = (raise_to(1499), raise_to(1500))
     # Raised again, the first one plays for the stack, and nobody can raise the second again.
     values = action_values(hand.view(), raises, Rates(0, 0.001, 1)).chips
     assert values[0] == pytest.approx(values[1], rel=0.01)
     assert values[1] == pytest.approx(0.70 * 1500, abs=0.05 * 1500)
-    shoved = Hand("7s 2h Ks Kh As Qd 9h Js 3c".split(), 1, 1500)
-    shoved.act(Action("raise", 1500))
+    shoved = play(raise_to(1500), cards=SEVEN_TWO, stack=1500)
     called = action_values(shoved.view(), (FOLD, CALL), Rates(0, 0, 1))
     # Everything is in, so nothing more is taken off for the betting still to come.
     even = action_values(shoved.view(), (FOLD, CALL), Rates(0, 0, 1),
@@ -109,7 +104,7 @@ def test_a_short_stack_is_all_that_can_be_lost():
 def test_a_raise_is_valued_by_the_answers_of_the_reader():
     """Types differ in the hands they hold, which only the reader's answers know."""
     class Folds(HandReader):
-        def answers(self, state, table):
+        def answers(self, state):
             return self.weights[:, None] * np.array([1.0, 0, 0])
 
     class Calls(Rates):
@@ -123,20 +118,17 @@ def test_a_raise_is_valued_by_the_answers_of_the_reader():
 
 
 def test_strong_hands_prefer_callers_and_weak_hands_prefer_folders():
-    bet = (CHECK, Action("raise", 600))
+    bet = (CHECK, raise_to(600))
     gain = {}
-    for hand in ("Ac Ah", "7s 2h"):
-        view = river_view(hand)
-        gain[hand] = [np.diff(action_values(view, bet, Rates(f, 1 - f, 0)).chips)[0]
-                      for f in (0.1, 0.9)]
-    assert gain["Ac Ah"][0] > gain["Ac Ah"][1] > 0
-    assert gain["7s 2h"][0] < 0 < gain["7s 2h"][1]
+    for cards in (QUADS, SEVEN_TWO):
+        gain[cards] = [np.diff(action_values(river_view(cards), bet, Rates(f, 1 - f, 0)).chips)[0]
+                       for f in (0.1, 0.9)]
+    assert gain[QUADS][0] > gain[QUADS][1] > 0
+    assert gain[SEVEN_TWO][0] < 0 < gain[SEVEN_TWO][1]
 
 
 def test_a_hand_that_is_behind_is_worth_less_before_the_river():
-    hand = Hand("7s 2h Ks Kh As Qd 9h Js 3c".split(), 1)
-    hand.act(CALL)
-    hand.act(CHECK)
+    hand = play(CALL, CHECK, cards=SEVEN_TWO)
     even = AdaptSettings(behind_costs=0)
     harsh = AdaptSettings(behind_costs=100)
     values = [action_values(hand.view(), (CHECK,), Rates(0, 1, 0), s).chips[0]
@@ -149,7 +141,7 @@ def test_a_hand_that_is_behind_is_worth_less_before_the_river():
 
 def test_a_reraise_never_costs_more_than_giving_up():
     view = river_view()
-    values = action_values(view, (CHECK, Action("raise", 600)), Rates(0, 0, 1)).chips
+    values = action_values(view, (CHECK, raise_to(600)), Rates(0, 0, 1)).chips
     assert values[1] == pytest.approx(-900, abs=0.01)
 
 
@@ -208,25 +200,13 @@ def test_an_action_that_only_got_less_bad_is_not_enough():
 
 
 def test_a_reraise_is_never_called_for_more_than_the_stack():
-    hand = Hand("Ac Ah Ks Kh Ad As 9h 9s 3c".split(), 1)  # four aces cannot lose
-    hand.act(Action("raise", 4000))
-    hand.act(CALL)
-    for _ in range(2):
-        hand.act(CHECK)
-        hand.act(CHECK)
-    values = action_values(hand.view(), (Action("raise", 5000),), Rates(0, 0, 1)).chips
+    values = action_values(river_view(QUADS, 4000), (raise_to(5000),), Rates(0, 0, 1)).chips
     assert values[0] == pytest.approx(STACK, rel=1e-3)
 
 
 def test_a_reraise_is_expected_to_triple_the_pot():
-    hand = Hand("Ac Ah Ks Kh Ad As 9h 9s 3c".split(), 1)  # four aces cannot lose
-    hand.act(Action("raise", 300))
-    hand.act(CALL)
-    for _ in range(2):
-        hand.act(CHECK)
-        hand.act(CHECK)
     # After a bet of 600 the bot has 900 in, so it plays for 2,700.
-    values = action_values(hand.view(), (Action("raise", 600),), Rates(0, 0, 1)).chips
+    values = action_values(river_view(QUADS), (raise_to(600),), Rates(0, 0, 1)).chips
     assert values[0] == pytest.approx(2700, rel=1e-3)
 
 
@@ -251,7 +231,7 @@ def test_a_new_bot_plays_exactly_like_the_baseline(stub_strategy):
 
 
 def test_bluffs_more_against_a_folder_and_less_against_a_caller(stub_strategy):
-    view = river_view("7s 2h")
+    view = river_view()
     base = stub_strategy.decide(view)
     raises = [i for i, a in enumerate(base.actions) if a.kind == "raise"]
     chance = {}
@@ -281,7 +261,7 @@ def test_a_strong_player_without_a_leak_is_no_reason_to_move(stub_strategy, monk
         logs[:, logs.shape[1] // 2] = 1000.0  # the leaks are in order, with none in the middle
     monkeypatch.setattr(OpponentModel, "best", "leaks")
     monkeypatch.setattr(OpponentModel, "trust", 1.0)
-    bot, view = AdaptiveBot(stub_strategy, model, learning=False), river_view("7s 2h")
+    bot, view = AdaptiveBot(stub_strategy, model, learning=False), river_view()
     base = stub_strategy.decide(view)
     assert bot.adjust(view, base).probabilities == pytest.approx(base.probabilities)
     # Compared with the baseline's own habits, the same player would seem to have a leak.
@@ -290,22 +270,20 @@ def test_a_strong_player_without_a_leak_is_no_reason_to_move(stub_strategy, monk
 
 
 def test_each_action_is_answered_in_the_pot_with_the_call():
-    view, actions = river_view(), (CHECK, Action("raise", 600), Action("raise", 9700))
+    view, actions = river_view(), (CHECK, raise_to(600), raise_to(9700))
     assert action_values(view, actions, Rates(0.4, 0.5, 0.1)).pots == (600, 1800, 20000)
-    hand = Hand("Ks Kh 7s 2h As Qd 9h Js 3c".split(), 1)
-    hand.act(Action("raise", 300))  # to a big blind of 100, so 400 before the call and 600 with it
-    actions = (FOLD, CALL, Action("raise", 1000))
+    hand = play(raise_to(300))  # to a big blind of 100, so 400 before the call and 600 with it
+    actions = (FOLD, CALL, raise_to(1000))
     assert action_values(hand.view(), actions, Rates(0.4, 0.5, 0.1)).pots == (600, 600, 2000)
 
 
 def test_no_move_without_trust_in_the_pot_with_the_bet_to_call(stub_strategy):
-    bot, view = trained(stub_strategy, Fixed(0.9, 0.0), 60), river_view("7s 2h")
+    bot, view = trained(stub_strategy, Fixed(0.9, 0.0), 60), river_view()
     base = stub_strategy.decide(view)
     assert bot.adjust(view, base).probabilities != pytest.approx(base.probabilities)
     bot.model.trust_in_pot = lambda pot: 1.0 if pot < 600 else 0.0
     assert bot.adjust(view, base) is base
-    hand = Hand("Ks Kh 7s 2h As Qd 9h Js 3c".split(), 1)
-    hand.act(Action("raise", 300))
+    hand = play(raise_to(300))
     base = stub_strategy.decide(hand.view())
     assert bot.adjust(hand.view(), base) is base
 
@@ -318,8 +296,8 @@ def test_a_bet_counts_on_a_habit_only_as_far_as_it_holds_in_the_pot_of_the_answe
     monkeypatch.setattr(OpponentModel, "usual", Rates(0.6, 0.4, 0))
     monkeypatch.setattr(OpponentModel, "read", lambda model, *hand: Rates(0.1, 0.9, 0).read(*hand))
     monkeypatch.setattr(OpponentModel, "evidence", lambda model, situation: 1e6)
-    base = Decision((CHECK, Action("raise", 600), Action("raise", 9700)), (0.8, 0.15, 0.05), "stub")
-    bot, view = AdaptiveBot(stub_strategy, model, learning=False), river_view("Ac Ad")
+    base = Decision((CHECK, raise_to(600), raise_to(9700)), (0.8, 0.15, 0.05), "stub")
+    bot, view = AdaptiveBot(stub_strategy, model, learning=False), river_view("Ac Ad Ks Kh As Qd 9h Js 3c")
 
     def moves(in_big_pots, in_front=1.0):
         model.trust_in_pot = lambda pot: in_front if pot <= 2000 else in_big_pots
@@ -340,8 +318,8 @@ def test_a_bet_counts_on_a_habit_only_as_far_as_it_holds_in_the_pot_of_the_answe
 def test_who_calls_too_much_only_in_small_pots_is_not_put_all_in_from_them(stub_strategy):
     def all_in(limit):
         """How often the bot bets 97 big blinds into 6 with top pair, after 200 hands."""
-        view = river_view("Ac 7d")
-        base = Decision((CHECK, Action("raise", 600), Action("raise", 9700)), (0.6, 0.4, 0.0), "stub")
+        view = river_view("Ac 7d Ks Kh As Qd 9h Js 3c")
+        base = Decision((CHECK, raise_to(600), raise_to(9700)), (0.6, 0.4, 0.0), "stub")
         return np.mean([AdaptiveBot(stub_strategy, learned(OnlyInSmallPots(Caller, limit, seed), 200, seed),
                                     learning=False).adjust(view, base).probabilities[2] for seed in range(2)])
 
@@ -354,9 +332,7 @@ def test_folding_counts_the_evidence_of_the_other_actions(stub_strategy, monkeyp
     monkeypatch.setattr(adaptive, "shift", lambda *args: given.append(args[3]) or real(*args))
     bot = trained(stub_strategy, Fixed(0.0, 0.6), 60)
     given.clear()
-    hand = Hand("7s 2h Ks Kh As Qd 9h Js 3c".split(), 1)
-    hand.act(Action("raise", 300))
-    decision = bot.decide(hand.view())
+    decision = bot.decide(play(raise_to(300), cards=SEVEN_TWO).view())
     fold = decision.actions.index(FOLD)
     assert given[0][fold] == given[0].max() > 0
 
@@ -407,20 +383,17 @@ def test_a_fixed_model_does_not_learn(stub_strategy):
     assert model.hands == 40 and all((before[k] == after[k]).all() for k in before)
 
 
-
-
 @pytest.mark.parametrize("stack, uses", [(4999, False), (5000, True)])
 def test_short_stacks_are_played_and_remembered_as_the_baseline_would(stub_strategy, stack, uses):
     bot = AdaptiveBot.fresh(stub_strategy, make_prior())
-    hand = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 0, stack)
-    hand.act(CALL)
+    hand = play(CALL, button=0, stack=stack)
     record = HandRecord(0, 0, hand.holes[0], tuple(hand.history), None, stack)
     bot.hand_over(record)
     assert bot.model.hands == int(uses)
     bot.model.gains["leaks"] = bot.model.over_strong["leaks"] = 100.0  # full trust
     for _ in range(200):
         bot.model.models["leaks"].learn(record, [(PublicState(1), None, 0, 1.0)])
-    view = Hand("As Ah Ks Kh 2c 7d 9h Js 3c".split(), 0, stack).view()
+    view = play(button=0, stack=stack).view()
     asked = []
     bot.model.read = lambda *args: asked.append(1) or bot.model.prior.read(*args)
     bot.adjust(view, stub_strategy.decide(view))

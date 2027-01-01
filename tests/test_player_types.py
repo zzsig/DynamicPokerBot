@@ -13,17 +13,13 @@ from pokerbot.player_types import (
     RERAISED, SAMPLES, SPOTS, SPREAD, STABS, STEPS, TASTES, PlayerTypes, hand_steps, kind_of, player_types,
     size_bin, spot_of, steps_of, taste_chances)
 from pokerbot.public import FOLD_, PASSIVE_, RAISE_, PublicState, walk
-from pokerbot.table import CALL, CHECK, Action, Hand, PlayerActed
-from test_opponent_model import make_prior
+from pokerbot.table import CALL, CHECK, Hand, PlayerActed
+from test_opponent_model import make_prior, play, raise_to as bet, state_after
 
 
 @pytest.fixture(scope="module")
 def types():
     return PlayerTypes(make_prior())
-
-
-def bet(amount):
-    return Action("raise", amount)
 
 
 @pytest.mark.parametrize("actions, kind, size", [
@@ -45,13 +41,8 @@ def bet(amount):
     ([CALL, CHECK, CHECK, CHECK], "turn free nobody first", 0),
     ([bet(300), CALL, CHECK, bet(300), CALL, CHECK, CHECK, CHECK], "river free self second quiet", 0)])
 def test_the_kind_of_a_decision(actions, kind, size):
-    hand = Hand("As Ah 7s 2h Kc 8d 9h Js 3c".split(), 1)
-    for action in actions:
-        hand.act(action)
-    state = PublicState(1)
-    for event in hand.history:
-        state.apply(event)
-    name, step = kind_of(state, hand.view().seat)
+    hand = play(*actions)
+    name, step = kind_of(state_after(hand), hand.view().seat)
     assert name == kind and step == pytest.approx(size, abs=0.13)
 
 
