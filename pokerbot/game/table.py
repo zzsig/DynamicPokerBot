@@ -135,25 +135,7 @@ class Hand:
     def act(self, action: Action) -> None:
         if self.finished:
             raise ValueError("The hand is over")
-        seat, to_call = self.actor, self._to_call()
-        paid = 0
-        if action.kind == "fold":
-            pass
-        elif action.kind == "check":
-            if to_call:
-                raise ValueError("Cannot check when facing a bet")
-        elif action.kind == "call":
-            if not to_call:
-                raise ValueError("There is nothing to call")
-            paid = to_call
-        elif action.kind == "raise":
-            low, high = self._raise_bounds()
-            if type(action.raise_to) is not int or low is None or not low <= action.raise_to <= high:
-                raise ValueError(f"Illegal raise to {action.raise_to}; allowed: {low} to {high}")
-            paid = action.raise_to - self.street_bets[seat]
-        else:
-            raise ValueError(f"Unknown action {action.kind!r}")
-
+        seat, paid = self.actor, self._price(action)
         self.history.append(PlayerActed(seat, self.street, action, paid))
         if action.kind == "fold":
             self.folded, self.finished = seat, True
@@ -169,6 +151,26 @@ class Hand:
             self.actor = other
         else:
             self._end_street()
+
+    def _price(self, action: Action) -> int:
+        """The chips that the player to act has to put in for this, if it is allowed."""
+        to_call = self._to_call()
+        if action.kind == "fold":
+            return 0
+        if action.kind == "check":
+            if to_call:
+                raise ValueError("Cannot check when facing a bet")
+            return 0
+        if action.kind == "call":
+            if not to_call:
+                raise ValueError("There is nothing to call")
+            return to_call
+        if action.kind != "raise":
+            raise ValueError(f"Unknown action {action.kind!r}")
+        low, high = self._raise_bounds()
+        if type(action.raise_to) is not int or low is None or not low <= action.raise_to <= high:
+            raise ValueError(f"Illegal raise to {action.raise_to}; allowed: {low} to {high}")
+        return action.raise_to - self.street_bets[self.actor]
 
     def winnings(self) -> tuple[int, int]:
         """Each seat's net chips at the end of the hand."""

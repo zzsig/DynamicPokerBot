@@ -111,6 +111,7 @@ def read_raise(node: Node, level: int, raised_to: int,
     if raised_to in targets:
         return [(node.raises[targets.index(raised_to)], 1.0, False)]
     above = next(i for i, target in enumerate(targets) if target > raised_to)
+    # The pseudo-harmonic mapping, with every raise as a share of the pot after calling.
     size, high = ((amount - level) / (2 * level) for amount in (raised_to, targets[above]))
     low = (targets[above - 1] - level) / (2 * level) if above else 0.0
     share_of_low = (high - size) * (1 + low) / ((high - low) * (1 + size))

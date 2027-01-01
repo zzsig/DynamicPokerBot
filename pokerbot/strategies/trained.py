@@ -200,39 +200,46 @@ class TrainedStrategy(Strategy):
         contributed = [0, 0]
         contributed[view.button] = SMALL_BLIND
         contributed[1 - view.button] = BIG_BLIND
-        readings = starts = [Reading(self.root)]
-        start_level = max(contributed)
-        source = 0
+        readings = [Reading(self.root)]
+        starts, start_level = readings, BIG_BLIND  # of this street
+        sources = {"exact"}
         for event in view.history:
             level = max(contributed)
             if not isinstance(event, PlayerActed):
-                # Drop the readings where the trained players are already all in, or have put in
-                # far more or less than the real ones.
-                readings = [r for r in readings if len(r.node.branches) > 1
-                            and distance(r.node, level) <= math.log(MAX_DRIFT)]
-                if not readings:
-                    readings = [Reading(self._similar_start(event.street, level))]
-                    source = max(source, SOURCES.index("jumped"))
-                starts, start_level = readings, level
+                kept = self._close_enough(readings, level)
+                if not kept:
+                    kept = [Reading(self._similar_start(event.street, level))]
+                    sources.add("jumped")
+                readings = starts = kept
+                start_level = level
+            elif event.action.kind != "raise":
+                contributed[event.seat] += event.paid
+                readings = [_passive(reading) for reading in readings]
+                continue
             else:
                 contributed[event.seat] += event.paid
-                if event.action.kind != "raise":
-                    readings = [Reading(r.node.branches[0], r.share) for r in readings]
-                    continue
                 able = [reading for reading in readings if reading.node.raises]
-                if not able:
-                    source = max(source, SOURCES.index("shortened"))
-                    level = start_level
+                if not able:  # read it as the first raise of the street
                     is_button = event.seat == view.button
-                    able = [r if r.node.player == is_button
-                            else Reading(r.node.branches[0], r.share) for r in starts]
+                    able = [reading if reading.node.player == is_button else _passive(reading)
+                            for reading in starts]
+                    level = start_level
+                    sources.add("shortened")
                 readings = [Reading(node, reading.share * share, never_folds) for reading in able
                             for node, share, never_folds in read_raise(
                                 reading.node, level, contributed[event.seat], stack)]
             if any(r.node.level * SMALL_BLIND != max(contributed) for r in readings):
-                source = max(source, SOURCES.index("translated"))
+                sources.add("translated")
         whole = sum(reading.share for reading in readings)
-        return [Reading(r.node, r.share / whole, r.never_folds) for r in readings], SOURCES[source]
+        return ([Reading(r.node, r.share / whole, r.never_folds) for r in readings],
+                max(sources, key=SOURCES.index))
+
+    @staticmethod
+    def _close_enough(readings: list[Reading], level: int) -> list[Reading]:
+        """At the start of a street: leave out the readings where the trained players are already
+        all in, or have put in far more or less than the real ones."""
+        return [reading for reading in readings if len(reading.node.branches) > 1
+                and distance(reading.node, level) <= math.log(MAX_DRIFT)]
 
     def _similar_start(self, street: str, level: int) -> Node:
         """The best trained start of a street with about this much put in by each player."""
@@ -245,6 +252,11 @@ class TrainedStrategy(Strategy):
         first = node.start * self._hands[node.street]
         size = len(node.branches) * self._hands[node.street]
         return int(self._sums[node.street, node.player][first:first + size].sum(dtype=np.int64))
+
+
+def _passive(reading: Reading) -> Reading:
+    """What a check or call leads to."""
+    return Reading(reading.node.branches[0], reading.share)
 
 
 def latest_stage(folder: Path) -> int:

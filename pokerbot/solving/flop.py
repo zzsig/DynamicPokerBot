@@ -46,15 +46,21 @@ class _Layout:
     river_amounts: np.ndarray
     slots: tuple[int, int, int]  # how many rows of regrets each street has
 
-    @property
-    def most_moves(self) -> int:
-        """In any situation."""
-        return max(int(rows[:, 3].max(initial=1)) for rows in (self.flop, self.turn, self.river))
+    def arrays(self) -> dict[str, np.ndarray]:
+        """What the C part gets to know, by its names there."""
+        return {"flop": self.flop, "turn": self.turn, "turn_starts": self.turn_starts,
+                "river": self.river, "river_starts": self.river_starts,
+                "river_amounts": self.river_amounts}
 
-    @property
-    def most_rows(self) -> int:
-        """In the river betting of any block."""
-        return int(np.diff(self.river_starts).max(initial=1))
+    def sizes(self) -> dict[str, int]:
+        """The same for the numbers."""
+        flop_slots, turn_slots, river_slots = self.slots
+        tables = self.flop, self.turn, self.river
+        return {"flop_rows": len(self.flop), "flop_slots": flop_slots,
+                "turns": len(self.turn_starts) - 1, "turn_slots": turn_slots,
+                "blocks": len(self.river_starts) - 1, "river_slots": river_slots,
+                "most_moves": max(int(rows[:, 3].max(initial=1)) for rows in tables),
+                "most_rows": int(np.diff(self.river_starts).max(initial=1))}
 
 
 def _lay_out(root: Node, lanes: int) -> _Layout:
@@ -89,9 +95,9 @@ def _lay_out(root: Node, lanes: int) -> _Layout:
 def _lay_out_rivers(endings: list[Node], lanes: int):
     """Put the river bettings after these endings of the turn into blocks.
 
-    A block has up to `lanes` bettings of the same shape, which differ only by the amounts. This returns the
-    place of each ending (block times `lanes`, plus lane), the rows of all blocks, the first row of each
-    block, the amounts in each lane by row, and the number of slots.
+    A block has up to `lanes` bettings of the same shape, which differ only by the amounts. This
+    returns the place of each ending (block times `lanes`, plus lane), the rows of all blocks, the
+    first row of each block, the amounts in each lane by row, and the number of slots.
     """
     shapes = {}
     for node in endings:
@@ -175,6 +181,11 @@ class FlopHabits:
     turn_shares: np.ndarray
     turn_table: np.ndarray
 
+    def arrays(self) -> dict[str, np.ndarray]:
+        """What the C part gets to know, by its names there."""
+        return {"habit_shares": self.shares, "habits": self.table,
+                "turn_habit_shares": self.turn_shares, "turn_habits": self.turn_table}
+
 
 def _prepare(board: tuple[str, ...], cards: np.ndarray,
              weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -194,9 +205,7 @@ def _prepare(board: tuple[str, ...], cards: np.ndarray,
 def _river_kinds(groups: np.ndarray, weights: np.ndarray, count: int) -> np.ndarray:
     """For each turn and river card, one of `count` kinds.
 
-    River cards are alike if the hands end up in similar groups. This starts with river cards that
-    are far apart, puts every other one with the closest of them, and then moves cards between the
-    kinds a few times (k-means).
+    River cards are alike if the hands end up in similar groups.
     """
     cards = len(groups)
     kinds = np.zeros((cards, cards), np.uint8)
@@ -207,21 +216,32 @@ def _river_kinds(groups: np.ndarray, weights: np.ndarray, count: int) -> np.ndar
         usual = (places * possible).sum(axis=0) / np.maximum(possible.sum(axis=0), 1)
         # A hand that is not possible with a river card says nothing about it.
         change = np.where(possible, places - usual, 0) * np.sqrt(weights)
-        products = change @ change.T
-        sizes = np.diag(products)
-        apart = sizes[:, None] + sizes[None, :] - 2 * products
-        chosen = [int(apart.sum(axis=1).argmin())]
-        while len(chosen) < count:
-            chosen.append(int(apart[:, chosen].min(axis=1).argmax()))
-        kind = apart[:, chosen].argmin(axis=1)
-        for _ in range(5):
-            members = np.eye(count, dtype=np.float32)[kind]
-            members /= np.maximum(members.sum(axis=0), 1)
-            to_center = apart @ members
-            spread = (members * to_center).sum(axis=0) / 2
-            kind = np.where(members.any(axis=0), to_center - spread, np.inf).argmin(axis=1)
-        kinds[turn, rivers] = kind
+        kinds[turn, rivers] = _put_together(change, count)
     return kinds
+
+
+def _put_together(points: np.ndarray, count: int) -> np.ndarray:
+    """Sort points, one in each row, into `count` kinds (k-means).
+
+    This starts with points that are far apart, puts every other one with the closest of them, and
+    then moves points between the kinds a few times.
+    """
+    products = points @ points.T
+    sizes = np.diag(products)
+    apart = sizes[:, None] + sizes[None, :] - 2 * products  # the squared distance of each pair
+    chosen = [int(apart.sum(axis=1).argmin())]
+    while len(chosen) < count:
+        chosen.append(int(apart[:, chosen].min(axis=1).argmax()))
+    kind = apart[:, chosen].argmin(axis=1)
+    for _ in range(5):
+        members = np.eye(count, dtype=np.float32)[kind]  # a column for each kind
+        members /= np.maximum(members.sum(axis=0), 1)
+        # The squared distance to the center of a kind is the average one to its members, less half
+        # the average one between its members.
+        to_members = apart @ members
+        between = (members * to_members).sum(axis=0) / 2
+        kind = np.where(members.any(axis=0), to_members - between, np.inf).argmin(axis=1)
+    return kind
 
 
 class FlopSolution(Solution):
@@ -250,30 +270,21 @@ class FlopSolution(Solution):
         self._board, self._layout = tuple(board), _lay_out(root, _library.flop_lanes())
         layout, count = self._layout, len(alive)
         slots, turn_slots, river_slots = layout.slots
-        turn_shape = count, turn_slots, len(combos)
+        shape, turn_shape = (slots, len(combos)), (count, turn_slots, len(combos))
         river_shape = count, river_kinds, river_slots, GROUPS, _library.flop_lanes()
-        self._sums = np.zeros((slots, len(combos)), np.float32)
-        if habits and ((len(habits.shares), habits.table.shape, len(habits.turn_shares),
-                        habits.turn_table.shape) !=
-                       (len(layout.flop), self._sums.shape, len(layout.turn), turn_shape)):
+        self._sums = np.zeros(shape, np.float32)
+        if habits and [table.shape for table in habits.arrays().values()] != [
+                (len(layout.flop),), shape, (len(layout.turn),), turn_shape]:
             raise ValueError("The habits belong to another situation")
         arrays = {
-            "alive": alive, "groups": groups, "kinds": kinds, "flop": layout.flop,
-            **self._fixed(layout.nodes, locks),
-            "turn": layout.turn, "turn_starts": layout.turn_starts, "river": layout.river,
-            "river_starts": layout.river_starts, "river_amounts": layout.river_amounts,
-            "habit_shares": habits and habits.shares, "habits": habits and habits.table,
-            "turn_habit_shares": habits and habits.turn_shares,
-            "turn_habits": habits and habits.turn_table,
+            "alive": alive, "groups": groups, "kinds": kinds, **layout.arrays(),
+            **self._fixed(layout.nodes, locks), **(habits.arrays() if habits else {}),
             "turn_regrets": np.zeros(turn_shape, np.float32),
             "turn_sums": np.zeros(turn_shape, np.float32) if keep_later else None,
             "river_regrets": np.zeros(river_shape, np.float32),
             "river_sums": np.zeros(river_shape, np.float32) if keep_later else None}
-        problem = _Problem(
-            threads=threads or usable_threads(), kind_count=river_kinds,
-            flop_rows=len(layout.flop), flop_slots=slots, turns=len(layout.turn_starts) - 1,
-            turn_slots=turn_slots, blocks=len(layout.river_starts) - 1, river_slots=river_slots,
-            most_moves=layout.most_moves, most_rows=layout.most_rows)
+        problem = _Problem(threads=threads or usable_threads(), kind_count=river_kinds,
+                           **layout.sizes())
         rng = np.random.default_rng(1)
         self._orders = rng.permutation(count), np.array(
             [rng.permutation(np.delete(np.arange(count), turn)) for turn in range(count)])

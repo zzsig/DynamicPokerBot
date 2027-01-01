@@ -111,6 +111,11 @@ class _Cards:
     river_ends: np.ndarray | None = None
     river_end_counts: np.ndarray | None = None
 
+    def arrays(self) -> dict[str, np.ndarray | None]:
+        """What the C part gets to know besides `cards`, by its names there."""
+        return {"ends": self.ends, "equity": self.equity, "river_index": self.river_index,
+                "river_ends": self.river_ends, "river_end_counts": self.river_end_counts}
+
     @cached_property
     def strength(self) -> np.ndarray:
         """The share of possible hands that each one beats, counting ties as half."""
@@ -164,6 +169,10 @@ class Habits:
     shares: np.ndarray
     table: np.ndarray
     river: np.ndarray | None
+
+    def arrays(self) -> dict[str, np.ndarray | None]:
+        """What the C part gets to know, by its names there."""
+        return {"habit_shares": self.shares, "habits": self.table, "river_habits": self.river}
 
 
 def _chances(weights: np.ndarray) -> np.ndarray:
@@ -220,12 +229,8 @@ class Solution:
                        (river_slots and habits.river.shape != river_shape)):
             raise ValueError("The habits belong to another situation")
         arrays = {
-            "table": table, "starts": starts, "ends": cards.ends, "equity": cards.equity,
-            **self._fixed(nodes, locks),
-            "habit_shares": habits and habits.shares, "habits": habits and habits.table,
-            "river_habits": habits and habits.river,
-            "river_index": cards.river_index, "river_ends": cards.river_ends,
-            "river_end_counts": cards.river_end_counts,
+            "table": table, "starts": starts, **cards.arrays(), **self._fixed(nodes, locks),
+            **(habits.arrays() if habits else {}),
             "river_regrets": np.zeros(river_shape, np.float32),
             "river_sums": np.zeros(river_shape, np.float32) if keep_rivers else None}
         sizes = {
@@ -264,7 +269,8 @@ class Solution:
     def _learn(self, learn, how, problem: ctypes.Structure, arrays: dict, keep: bool) -> None:
         """Let the C function `learn` fill in the sums, and `keep` what measuring needs.
 
-        `problem` has the sizes so far. `arrays` are the tables that the C part needs besides the usual ones.
+        `problem` has the sizes so far. `arrays` are the tables that the C part needs besides the
+        usual ones.
         """
         self._arrays = {  # kept here so that the memory stays valid
             "ranges": self._ranges, "cards": self._cards.cards, "sums": self._sums,

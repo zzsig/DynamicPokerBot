@@ -1,9 +1,9 @@
 """Play strategies trained for different stack sizes, each hand with the one that fits best.
 
 Only the smaller of the two stacks can be won or lost, so that is the size that counts. Each
-trained size is a game of its own (see `pokerbot.trained`). A hand between two sizes uses the
-nearest one: its bets keep their share of the pot, and all in stays all in. With very few chips it
-goes all in or folds before the flop, as solved exactly in `pokerbot.pushfold`.
+trained size is a game of its own (see `trained.py`). A hand between two sizes uses the nearest one:
+its bets keep their share of the pot, and all in stays all in. With very few chips it goes all in or
+folds before the flop, as solved exactly in `pushfold.py`.
 
 The folder holds one `groups` folder with the card groups, which every size shares, and a folder
 such as `20bb` per size. Chances are stored in steps of 1/255, a quarter of the trainer's file
@@ -107,13 +107,7 @@ def nearest_stack(stacks: tuple[int, ...], stack: int) -> int:
 def pack(training: Path, folder: Path) -> Path:
     """Add the folder of a training, replacing the same size."""
     source = TrainedStrategy(training)
-    shared = folder / SHARED
-    shared.mkdir(parents=True, exist_ok=True)
-    for name in (*GROUPS, RIVER_GROUPS):
-        if not (shared / name).exists():
-            shutil.copyfile(training / name, shared / name)
-        elif file_sha256(shared / name) != file_sha256(training / name):
-            raise ValueError(f"{training / name} differs from the one the other sizes use")
+    _share_groups(training, folder / SHARED)
     target, partial = folder / f"{source.stack // BIG_BLIND}bb", folder / "partial"
     if partial.exists():
         shutil.rmtree(partial)
@@ -127,18 +121,7 @@ def pack(training: Path, folder: Path) -> Path:
                 partial / CHANCES.format(street=street, player=player), "wb")
         for node in situations(source.root):
             key = node.street, node.player
-            width, hands = len(node.branches), source._hands[node.street]
-            start, total = node.start * hands, 0
-            for first in range(0, hands, BLOCK):
-                last = min(first + BLOCK, hands)
-                rows = np.asarray(source._sums[key][start + first * width:start + last * width])
-                rows = rows.reshape(-1, width)
-                if rows.min() < 0:
-                    raise ValueError("A training total is too large for the trainer's file format")
-                total += int(rows.sum(dtype=np.int64))
-                sums = np.maximum(rows.sum(axis=1, dtype=np.int64, keepdims=True), 1)
-                np.rint(rows / sums * STEPS).astype("u1").tofile(files[key])
-            visits[key][node.start] = total
+            visits[key][node.start] = _pack_situation(source, node, files[key])
     finally:
         for file in files.values():
             file.close()
@@ -147,6 +130,32 @@ def pack(training: Path, folder: Path) -> Path:
     if target.exists():
         shutil.rmtree(target)
     return partial.rename(target)
+
+
+def _share_groups(training: Path, shared: Path) -> None:
+    """Copy the card groups, or make sure that they are the ones of the other sizes."""
+    shared.mkdir(parents=True, exist_ok=True)
+    for name in (*GROUPS, RIVER_GROUPS):
+        if not (shared / name).exists():
+            shutil.copyfile(training / name, shared / name)
+        elif file_sha256(shared / name) != file_sha256(training / name):
+            raise ValueError(f"{training / name} differs from the one the other sizes use")
+
+
+def _pack_situation(source: TrainedStrategy, node: Node, file) -> int:
+    """Write the chances of each action for each group of cards. Returns the sum of the training
+    totals."""
+    sums, hands = source._sums[node.street, node.player], source._hands[node.street]
+    width, total = len(node.branches), 0
+    table = sums[node.start * hands:(node.start + width) * hands].reshape(hands, width)
+    for first in range(0, hands, BLOCK):
+        rows = np.asarray(table[first:first + BLOCK])
+        if rows.min() < 0:
+            raise ValueError("A training total is too large for the trainer's file format")
+        by_group = rows.sum(axis=1, dtype=np.int64, keepdims=True)
+        np.rint(rows / np.maximum(by_group, 1) * STEPS).astype("u1").tofile(file)
+        total += int(by_group.sum())
+    return total
 
 
 def main():
