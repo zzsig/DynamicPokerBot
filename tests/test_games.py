@@ -10,16 +10,9 @@ from pokerbot.adaptive import AdaptSettings
 from pokerbot.games import Game, play_game, play_session, summarize
 from pokerbot.opponents import AllInBot, GtoBot, StyleBot
 from pokerbot.search import SearchStrategy, Settings
-from pokerbot.table import CHECK, FOLD, STACK
+from pokerbot.table import STACK
+from test_match import Folder
 from test_opponent_model import make_prior
-
-
-class Folder:
-    def new_hand(self):
-        pass
-
-    def act(self, view, rng):
-        return FOLD if view.to_call else CHECK
 
 
 def test_a_game_ends_when_one_player_has_all_the_chips():
