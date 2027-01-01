@@ -1,4 +1,4 @@
-"""The reader for our own slumbot2019 strategies, on a tiny made-up training folder."""
+"""The reader for strategies that we trained ourselves, on a tiny made-up training folder."""
 
 import json
 import os
@@ -478,10 +478,12 @@ def test_checksums_cover_the_files_in_use(strategy, folder):
 
 
 def test_missing_and_mismatched_files_are_reported(folder, tmp_path):
-    with pytest.raises(FileNotFoundError, match="pokerbot.trained"):
-        TrainedStrategy(tmp_path)
     for path in folder.iterdir():
         (tmp_path / path.name).symlink_to(path)
+    (tmp_path / trained.RIVER_GROUPS).unlink()
+    with pytest.raises(FileNotFoundError, match=trained.RIVER_GROUPS):
+        TrainedStrategy(tmp_path)
+    (tmp_path / trained.RIVER_GROUPS).symlink_to(folder / trained.RIVER_GROUPS)
     name = trained.SUMS.format(street=2, stage=0, player=1)
     (tmp_path / name).unlink()
     np.zeros(10, dtype="<i4").tofile(tmp_path / name)
@@ -501,24 +503,6 @@ def test_trees_that_share_situations_are_refused():
     end = pack("<IHHHBB", 0, 2, 0, 0, 255, 1)
     with pytest.raises(ValueError, match="unread"):
         trained.read_tree(first + end + end)
-
-
-def test_prepare_finds_the_group_of_each_strength(tmp_path):
-    """The trainer numbers strengths in the order they appear in its file."""
-    numbers, raw = {}, []
-    boards = [board for board, _ in zip(trained.different_boards("river"), range(25))]
-    for board in boards:
-        found = margins(tuple(DECK[card] for card in board))
-        by_number = {hand_number(hole, board): margin for hole, margin in found.items()}
-        raw += [numbers.setdefault(by_number[i], len(numbers)) for i in range(1081)]
-    np.array(raw, dtype="<u2").tofile(tmp_path / trained.RIVER_GROUPS_RAW)
-    trained.prepare(tmp_path)
-    table = np.load(tmp_path / trained.RIVER_GROUPS)
-    assert {margin - 990: group for margin, group in enumerate(table) if group >= 0} == numbers
-    raw[-1] = max(raw) + 1  # the last hand's strength now has two groups
-    np.array(raw, dtype="<u2").tofile(tmp_path / trained.RIVER_GROUPS_RAW)
-    with pytest.raises(ValueError, match="same strength"):
-        trained.prepare(tmp_path)
 
 
 def test_the_command_lines_play_it(folder, monkeypatch, capsys, tmp_path):

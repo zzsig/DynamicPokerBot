@@ -1,6 +1,7 @@
 """Builds the parts written in C. Everything else about the package is in pyproject.toml."""
 
 import platform
+from glob import glob
 
 from setuptools import Extension, setup
 
@@ -11,7 +12,7 @@ if platform.machine() in ("x86_64", "AMD64"):
     FLAGS.append("-march=native")
 
 setup(ext_modules=[Extension(f"pokerbot.{name}", [f"pokerbot/{name}.c"],
-                             depends=["pokerbot/_hand_value.h"],
+                             depends=glob("pokerbot/_*.h"),
                              extra_compile_args=FLAGS,
                              optional=True)  # without a compiler, the rest still works
-                   for name in ("_all_hands", "_exact", "_flop", "_solver", "_train")])
+                   for name in ("_all_hands", "_exact", "_flop", "_solver")])

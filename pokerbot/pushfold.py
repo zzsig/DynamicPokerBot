@@ -84,23 +84,6 @@ def _match(regrets: np.ndarray) -> np.ndarray:
     return np.where(total > 0, regrets[0] / np.where(total > 0, total, 1), 0.5)
 
 
-def shortfall(stack: int) -> float:
-    """How much more both players together could win per hand, in chips, if each played perfectly
-    against the solution. Zero would be an exact solution."""
-    ways, result = _tables()
-    push, call = solve(stack)
-    small, big = min(SMALL_BLIND, stack), min(BIG_BLIND, stack)
-    showdown = ways * result * stack
-    stay = ways @ (1 - call) * big + showdown @ call
-    button = np.maximum(stay, -small * ways.sum(axis=1)).sum()
-    folded = small * float((ways @ (1 - push)).sum())
-    if stack > BIG_BLIND:
-        blind = np.maximum(showdown @ push, -big * (ways @ push)).sum() + folded
-    else:
-        blind = (showdown @ push).sum() + folded
-    return float(button + blind) / ways.sum()
-
-
 def make_table(boards: int, seed: int, workers: int) -> np.ndarray:
     """Deal out `boards` random boards and count the wins of every hand against every other."""
     parts = 64

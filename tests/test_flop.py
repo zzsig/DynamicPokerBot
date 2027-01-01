@@ -1,7 +1,5 @@
 """The solver for the betting on one exact flop."""
 
-import ctypes
-import importlib.util
 import tracemalloc
 from collections import Counter, defaultdict
 from itertools import combinations
@@ -16,33 +14,15 @@ from pokerbot.boards import board_table
 from pokerbot.cards import COMBOS, DECK, EVAL7, compare
 from pokerbot.flop import GROUPS, FlopSolution, build_flop
 from pokerbot.solver import (
-    ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, BotSizes, Sizes)
-from pokerbot.table import CALL, CHECK, FOLD, STACK, Action, Hand
+    ACTS, CALL_MOVE, COMBO_CARDS, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, BotSizes, Sizes,
+    in_order, possible_hands)
+from pokerbot.table import CALL, CHECK, STACK, Action, Hand
+from test_solver import always, number, only, some_ranges
 
 FLOP = ("Jc", "Th", "8h")
 NEVER = Sizes((), (), 0, all_in_until=0)
 ONE_BET = Sizes((1.0,), (), 1, all_in_until=0)
 MANY = Sizes((0.33, 0.75), (1.0,), 2, all_in_until=4)
-
-
-def number(cards):
-    return COMBOS.index(tuple(sorted((cards[:2], cards[2:]), key=DECK.index)))
-
-
-def only(*hands):
-    """A range of exactly these hands, given as (cards, weight)."""
-    result = np.zeros(len(COMBOS))
-    for cards, weight in hands:
-        result[number(cards)] = weight
-    return result
-
-
-def some_ranges(seed=1):
-    return np.random.default_rng(seed).random((2, len(COMBOS)))
-
-
-def always(column, moves):
-    return np.eye(moves)[[column] * len(COMBOS)]
 
 
 def average_result(mine, theirs, board):
@@ -156,28 +136,34 @@ def test_the_arrays_describe_the_whole_betting(lanes):
 
 # The cards.
 
+def prepare(board, weights):
+    """The possible hands, and what `_prepare` works out if all hands count by these weights."""
+    combos = possible_hands(board)
+    return combos, *flop._prepare(board, COMBO_CARDS[combos], weights[combos])
+
+
 @pytest.mark.parametrize("board", [FLOP, ("7c", "7d", "2h"), ("Qs", "9s", "4s")])
 def test_river_groups_follow_the_strength_of_the_hands(board):
     weights = np.random.default_rng(1).random(len(COMBOS)) + 0.1
-    cards = flop._prepare(board, weights)
+    combos, alive, groups_on = prepare(board, weights)
     left = [card for card in DECK if card not in board]
-    assert [COMBOS[i] for i in cards.combos] == [c for c in COMBOS if not set(c) & set(board)]
+    assert [COMBOS[i] for i in combos] == [c for c in COMBOS if not set(c) & set(board)]
     for turn, river in ((0, 5), (5, 0), (48, 20), (13, 14)):
-        groups = cards.groups[turn, river]
+        groups = groups_on[turn, river]
         shared = [EVAL7[card] for card in (*board, left[turn], left[river])]
         found = {}
-        for group, combo in zip(groups, cards.combos):
+        for group, combo in zip(groups, combos):
             hole = COMBOS[combo]
             possible = left[turn] not in hole and left[river] not in hole
             assert possible == (group != GROUPS - 1)
             if possible:
                 value = eval7.evaluate([*shared, EVAL7[hole[0]], EVAL7[hole[1]]])
                 assert found.setdefault(value, group) == group  # equal hands stay together
-        in_order = [found[value] for value in sorted(found)]
-        assert in_order == sorted(in_order)
+        rising = [found[value] for value in sorted(found)]
+        assert rising == sorted(rising)
         # Each group covers an equal part of the hands' total weight, and equal hands go where
         # the middle of them belongs.
-        possible = cards.combos[groups < GROUPS - 1]
+        possible = combos[groups < GROUPS - 1]
         values = np.array([eval7.evaluate([*shared, *(EVAL7[card] for card in COMBOS[i])])
                            for i in possible])
         weight = weights[possible] / weights[possible].sum()
@@ -185,16 +171,16 @@ def test_river_groups_follow_the_strength_of_the_hands(board):
             middle = weight[values < value].sum() + weight[values == value].sum() / 2
             assert group == min(int(middle * (GROUPS - 1)), GROUPS - 2)
     for turn in (0, 48):
-        assert cards.alive[turn].tolist() == [left[turn] not in COMBOS[i] for i in cards.combos]
+        assert alive[turn].tolist() == [left[turn] not in COMBOS[i] for i in combos]
 
 
 def test_river_cards_that_do_the_same_are_of_one_kind():
     board, turn = ("Ks", "8s", "3d"), "2c"
     # Players who like high and suited cards, so that flushes matter.
     weights = np.array([DECK.index(a) + DECK.index(b) + 100 * (a[1] == b[1]) for a, b in COMBOS])
-    cards = flop._prepare(board, weights)
+    combos, _, groups = prepare(board, weights)
     left = [card for card in DECK if card not in board]
-    kinds = flop._river_kinds(cards.groups, weights[cards.combos], 6)
+    kinds = flop._river_kinds(groups, weights[combos], 6)
     kind = dict(zip(left, kinds[left.index(turn)].tolist()))
     assert set(kind.values()) == set(range(6))
     for rank in "4567JQA":  # without a third spade the suit does not matter
@@ -202,18 +188,18 @@ def test_river_cards_that_do_the_same_are_of_one_kind():
     spades = {kind[card] for card in left if card[1] == "s"}
     others = {kind[card] for card in left if card[1] != "s" and card != turn}
     assert not spades & others
-    assert not flop._river_kinds(cards.groups, weights[cards.combos], 1).any()
+    assert not flop._river_kinds(groups, weights[combos], 1).any()
 
 
 def test_river_cards_are_with_the_kind_they_are_closest_to():
     weights = np.random.default_rng(1).random(len(COMBOS)) + 0.1
-    cards = flop._prepare(FLOP, weights)
-    weights = weights[cards.combos]
-    kinds = flop._river_kinds(cards.groups, weights, 6)
+    combos, _, groups = prepare(FLOP, weights)
+    weights = weights[combos]
+    kinds = flop._river_kinds(groups, weights, 6)
     fitting = []
     for turn in range(49):
         rivers = np.delete(np.arange(49), turn)
-        places = np.ma.masked_equal(cards.groups[turn, rivers].astype(float), GROUPS - 1)
+        places = np.ma.masked_equal(groups[turn, rivers].astype(float), GROUPS - 1)
         change = (places - places.mean(axis=0)).filled(0) * np.sqrt(weights)
         mine = kinds[turn, rivers]
         centers = np.array([change[mine == kind].mean(axis=0) for kind in range(6)])
@@ -235,10 +221,12 @@ class Plain:
     def __init__(self, solution, root, rounds, turn_cards, river_cards, habits=None):
         self.habits = habits or {}
         self.root, self.cards = root, solution._cards
-        self.kinds, self.ranges = solution._arrays["kinds"], solution._ranges.astype(float)
+        self.alive, self.groups, self.kinds = (
+            solution._arrays[name] for name in ("alive", "groups", "kinds"))
+        self.ranges = solution._ranges.astype(float)
         self.locks = {path: table[self.cards.combos].T for path, table in solution._locks.items()}
         self.regrets, self.sums, self.visits = defaultdict(dict), defaultdict(dict), Counter()
-        turns, rivers = solution._turn_order, [list(order) for order in solution._river_order]
+        turns, rivers = solution._orders[0], [list(order) for order in solution._orders[1]]
         self.dealt = list(turns), list(map(list, rivers))
         position = 0
         for _ in range(rounds):
@@ -314,7 +302,7 @@ class Plain:
         for turn, rivers in self.plan:
             def after_turn(node, before, reach, mode):
                 return self.after_turn(turn, rivers, node, before, reach, mode)
-            alive = self.cards.alive[turn]
+            alive = self.alive[turn]
             total += alive * self.walk(node.river or node, (*before, node.path), turn,
                                        reach * alive, mode, after_turn)
         return total / len(self.plan) * 49 / 45
@@ -328,7 +316,7 @@ class Plain:
             return fitting
         total = 0
         for river in rivers:
-            groups = self.cards.groups[turn, river]
+            groups = self.groups[turn, river]
             grouped = np.bincount(groups, reach, GROUPS)
             grouped[-1] = 0  # these hands are impossible now
             values = self.walk(node.river or node, (*before, node.path),
@@ -429,6 +417,7 @@ def test_hands_outside_the_ranges_are_played_sensibly():
     # They also have their own places among the groups, instead of one above and one below.
     assert len(np.unique(solution._arrays["groups"][3, 20])) > 20
 
+
 @pytest.mark.parametrize("mine, theirs", [("AsAd", "KsQs"), ("7h6h", "JhJd"), ("AcKc", "AdKd")])
 def test_checking_to_the_end_matches_dealing_every_card(mine, theirs):
     root = build_flop(500, 0, NEVER, NEVER, NEVER)
@@ -498,7 +487,7 @@ def test_many_bet_sizes_fit():
     many = tuple(np.arange(1, 13) / 10)
     root = build_flop(300, 0, Sizes(many, many, 2), Sizes(many, (), 1, 0.67, 0), ONE_BET)
     solution = FlopSolution(FLOP, root, some_ranges(), 1, threads=2)
-    assert len(root.moves) == 14 and len(flop._in_order(root)) > 500
+    assert len(root.moves) == 14 and len(in_order(root)) > 500
     assert solution.strategy(())[number("AsAd")].sum() == pytest.approx(1)
 
 
@@ -607,25 +596,6 @@ def test_what_cannot_be_solved_is_refused():
         FlopSolution(FLOP, root, some_ranges(), 1, locks={(): np.zeros((5, 2))})
     with pytest.raises(ValueError, match="keep"):
         FlopSolution(FLOP, root, some_ranges(), 1).gain()
-
-
-def test_a_missing_or_outdated_c_part_is_not_loaded(monkeypatch):
-    path = importlib.util.find_spec("pokerbot._flop").origin
-    assert flop.load_library(path) is not None
-    assert flop.load_library(None) is None
-    assert flop.load_library(importlib.util.find_spec("pokerbot._solver").origin) is None
-
-    class Changed(ctypes.Structure):
-        _fields_ = [*flop._Problem._fields_, ("new", ctypes.c_int64)]
-
-    monkeypatch.setattr(flop, "_Problem", Changed)
-    assert flop.load_library(path) is None
-
-
-def test_a_missing_c_part_is_explained(monkeypatch):
-    monkeypatch.setattr("pokerbot.flop._library", None)
-    with pytest.raises(RuntimeError, match="pip install"):
-        FlopSolution(FLOP, build_flop(1000, 0, ONE_BET, NEVER, NEVER), some_ranges(), 1)
 
 
 def test_workers_use_one_thread_each(monkeypatch):

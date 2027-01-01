@@ -24,13 +24,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from pokerbot import flop, solver
 from pokerbot.boards import HOLDS, combo_index
 from pokerbot.cards import COMBOS, DECK
 from pokerbot.flop import FlopSolution, build_flop
-from pokerbot.flop import check_library as check_flop_library
-from pokerbot.solver import (
-    CALL_MOVE, FOLD_MOVE, BotSizes, Node, Sizes, Solution, build, check_library)
-from pokerbot.strategy import Decision
+from pokerbot.solver import CALL_MOVE, FOLD_MOVE, BotSizes, Node, Sizes, Solution, build
+from pokerbot.strategy import Decision, Strategy
 from pokerbot.table import (
     BOARD_SIZE, FOLD, STREETS, Action, BoardDealt, Hand, PlayerActed, View)
 
@@ -104,16 +103,16 @@ def _split(history) -> tuple[tuple, tuple[tuple[int, int], ...]]:
         (event.seat, _move(event.action)) for event in history[start:])
 
 
-class SearchStrategy:
+class SearchStrategy(Strategy):
     """Can be used wherever `base` can. `base` decides before the first solved street.
 
     Solving works for every stack that `base` can play.
     """
 
     def __init__(self, base, settings: Settings = Settings()):
-        check_library()  # now, and not in the middle of a hand
+        solver.check_library()  # now, and not in the middle of a hand
         if settings.first_street == "flop":
-            check_flop_library()
+            flop.check_library()
         self.base, self.settings = base, settings
         self.solved_streets = STREETS[STREETS.index(settings.first_street):]
         self._ranges, self._solutions = _Cache(64), _Cache(64)
@@ -121,10 +120,6 @@ class SearchStrategy:
 
     def checksums(self) -> dict[str, str]:
         return self.base.checksums()
-
-    def decide(self, view: View) -> Decision:
-        """The strategy's action probabilities for the player to act."""
-        return self.decide_for(self.spot(view), self.card_group(view.hole, view.board))
 
     def card_group(self, hole, board):
         """On a solved street every hand is its own group."""

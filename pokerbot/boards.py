@@ -80,6 +80,13 @@ def _ranks(values: np.ndarray, included: np.ndarray) -> np.ndarray:
     return result
 
 
+def against(high: np.ndarray, low: np.ndarray, reach: np.ndarray) -> np.ndarray:
+    """The total `reach` of the hands that share no card with each hand. `high` and `low` have the
+    numbers of each hand's cards."""
+    by_card = np.bincount(high, reach, 52) + np.bincount(low, reach, 52)
+    return reach.sum() - by_card[high] - by_card[low] + reach
+
+
 def hand_values(board, indexes) -> np.ndarray:
     """The values on a full board of the hands with these places in COMBOS."""
     shared = [EVAL7[card] for card in board]

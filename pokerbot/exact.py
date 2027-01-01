@@ -21,7 +21,6 @@ strategies that never change, so not for the adapting bot or for solving during 
 
 import argparse
 import ctypes
-import importlib.util
 import json
 import math
 import os
@@ -36,8 +35,10 @@ from random import Random
 
 import numpy as np
 
+from pokerbot.boards import against
 from pokerbot.cards import DECK
 from pokerbot.cli import check_folder, commit
+from pokerbot.native import array, check, find_part, open_library, point_to, pointer, whole
 from pokerbot.opponents import strength
 from pokerbot.strategy import CALL_MARGIN, RAISE_STRENGTH
 from pokerbot.table import BIG_BLIND, SMALL_BLIND, STREETS
@@ -64,59 +65,38 @@ ROW = np.dtype([(name, "<i8") for name in (
     "kind", "street", "player", "child", "count", "slot", "amount", "raise")]
     + [("call_from", "<f8")])
 
-_pointer, _whole = ctypes.c_void_p, ctypes.c_int64
-
 
 class _Job(ctypes.Structure):
     """Must match `Job` in _exact.c."""
 
     _fields_ = [
-        ("rows", _pointer), ("row_count", _whole), ("me", _whole), ("best_from", _whole),
-        ("raise_from", ctypes.c_double), ("shares", _pointer * 4 * 2), ("groups", _whole * 4),
-        ("starts", _pointer), ("start_count", _whole), ("flop", _pointer),
-        ("flop_suits", _pointer), ("flop_suit_count", _whole), ("turn_count", _whole),
-        ("turns", _pointer), ("turn_groups", _pointer), ("turn_suits", _pointer),
-        ("turn_suit_starts", _pointer), ("turn_weights", _pointer), ("rivers", _pointer),
-        ("river_starts", _pointer), ("river_weights", _pointer), ("river_groups", _pointer),
+        ("rows", pointer), ("row_count", whole), ("me", whole), ("best_from", whole),
+        ("raise_from", ctypes.c_double), ("shares", pointer * 4 * 2), ("groups", whole * 4),
+        ("starts", pointer), ("start_count", whole), ("flop", pointer),
+        ("flop_suits", pointer), ("flop_suit_count", whole), ("turn_count", whole),
+        ("turns", pointer), ("turn_groups", pointer), ("turn_suits", pointer),
+        ("turn_suit_starts", pointer), ("turn_weights", pointer), ("rivers", pointer),
+        ("river_starts", pointer), ("river_weights", pointer), ("river_groups", pointer),
     ]
-
-
-def open_library(path: str | None, size: str, job) -> ctypes.CDLL | None:
-    """A compiled C part, or None if it is missing or its function `size` tells that it was built
-    for another layout of `job`."""
-    if path is None:
-        return None
-    library = ctypes.CDLL(path)
-    function = getattr(library, size, None)
-    if function is None:
-        return None
-    function.restype = _whole
-    return library if function() == ctypes.sizeof(job) else None
-
-
-def find_part(name: str) -> str | None:
-    found = importlib.util.find_spec(name)
-    return found.origin if found else None
 
 
 def load_library(path: str | None) -> ctypes.CDLL | None:
     library = open_library(path, "exact_job_size", _Job)
     if library is None:
         return None
-    table = np.ctypeslib.ndpointer(np.float32, ndim=2, flags="C_CONTIGUOUS")
-    numbers = np.ctypeslib.ndpointer(np.int64, flags="C_CONTIGUOUS")
-    library.exact_spots.argtypes = [np.ctypeslib.ndpointer(ROW), _whole, numbers, _whole, numbers]
-    library.exact_spots.restype = _whole
-    library.exact_space.argtypes = [_whole]
-    library.exact_space.restype = _whole
-    library.exact_flop.argtypes = [ctypes.POINTER(_Job), table, table, _whole, _pointer]
-    library.exact_shares.argtypes = [np.ctypeslib.ndpointer("<i4"), _whole, numbers, numbers,
-                                     _whole, numbers, _whole, table]
-    library.exact_hand_value.argtypes = [numbers, _whole]
+    table, numbers = array(np.float32), array(np.int64)
+    library.exact_spots.argtypes = [array(ROW), whole, numbers, whole, numbers]
+    library.exact_spots.restype = whole
+    library.exact_space.argtypes = [whole]
+    library.exact_space.restype = whole
+    library.exact_flop.argtypes = [ctypes.POINTER(_Job), table, table, whole, pointer]
+    library.exact_shares.argtypes = [array("<i4"), whole, numbers, numbers, whole, numbers, whole,
+                                     table]
+    library.exact_hand_value.argtypes = [numbers, whole]
     return library
 
 
-_library = load_library(find_part("pokerbot._exact"))
+_library = load_library(find_part("_exact"))
 _kept = threading.local()
 
 
@@ -169,9 +149,7 @@ class Tree:
     """The trained betting situations as a table, with the actions of each one side by side."""
 
     def __init__(self, root):
-        if _library is None:
-            raise RuntimeError("The C part of pokerbot is missing. Install a C compiler, then run "
-                               "`pip install -e .` again")
+        check(_library)
         nodes, put_in, folder = [root], [(BIG_BLIND // SMALL_BLIND, 1)], [None]
         rows = []
         for i, node in enumerate(nodes):  # `nodes` grows on the way
@@ -292,18 +270,15 @@ class Board:
             row[possible] = strategy._groups[2][board * math.comb(48, 2) + numbers]
         every_river = [river for after in rivers for river in after]
 
-        def whole(values):
-            return np.array(values, dtype=np.int64)
-
         self.arrays = {
-            "flop": whole(cards), "flop_suits": whole(same), "turn_groups": groups,
-            "turns": whole([turn.card for turn in turns]),
+            "flop": np.array(cards), "flop_suits": np.array(same), "turn_groups": groups,
+            "turns": np.array([turn.card for turn in turns]),
             # A hand that ends early counts once, so later ones must be averages over the cards.
             "turn_weights": np.array([turn.weight for turn in turns]) / TURNS_LEFT,
-            "turn_suits": whole([suits for turn in turns for suits in turn.same]),
-            "turn_suit_starts": np.cumsum(whole([0] + [len(turn.same) for turn in turns])),
-            "rivers": whole([river.card for river in every_river]),
-            "river_starts": np.cumsum(whole([0] + [len(after) for after in rivers])),
+            "turn_suits": np.array([suits for turn in turns for suits in turn.same]),
+            "turn_suit_starts": np.cumsum([0] + [len(turn.same) for turn in turns]),
+            "rivers": np.array([river.card for river in every_river]),
+            "river_starts": np.cumsum([0] + [len(after) for after in rivers]),
             "river_weights": np.array([river.weight for river in every_river]) / RIVERS_LEFT,
             "river_groups": strategy._river_groups.astype(np.int64),
         }
@@ -320,7 +295,7 @@ def value_flop(tree: Tree, board: Board, me: int, best_from: int, tables, reach)
     arrays = {"rows": tree.rows, "starts": tree.starts, **board.arrays}
     job = _Job(me=me, best_from=best_from, raise_from=RAISE_STRENGTH,
                row_count=len(tree.rows), start_count=len(tree.starts), **board.counts,
-               **{name: array.ctypes.data for name, array in arrays.items()})
+               **point_to(arrays))
     for player in range(2):
         for street, table in tables[player].items():
             job.shares[player][street] = table.ctypes.data
@@ -354,12 +329,6 @@ def average_all_suits(values: np.ndarray) -> np.ndarray:
     return values[..., _suit_changes()].mean(axis=-2)
 
 
-def _against(reach: np.ndarray) -> np.ndarray:
-    """The total `reach` of the hands that share no card with each hand."""
-    by_card = np.bincount(HIGH, reach, 52) + np.bincount(LOW, reach, 52)
-    return reach.sum() - by_card[HIGH] - by_card[LOW] + reach
-
-
 def _chance(tree: Tree, row, action: int, shares) -> np.ndarray:
     """How often each hand takes this action before the flop."""
     if row["count"] == 1:
@@ -385,7 +354,7 @@ def before_flop(tree: Tree, me: int, mine, theirs) -> tuple[np.ndarray, np.ndarr
         number, my_chance, their_chance = waiting.pop()
         row = tree.rows[number]
         if row["kind"] == FOLDED:
-            folds += _fold_amount(row, me) * float(my_chance @ _against(their_chance))
+            folds += _fold_amount(row, me) * float(my_chance @ against(HIGH, LOW, their_chance))
         elif number in place:
             own[place[number]], reach[place[number]] = my_chance, their_chance
         else:
@@ -408,7 +377,7 @@ def best_before_flop(tree: Tree, me: int, theirs, later: np.ndarray) -> float:
     def value(number: int, reach: np.ndarray) -> np.ndarray:
         row = tree.rows[number]
         if row["kind"] == FOLDED:
-            return _fold_amount(row, me) * _against(reach)
+            return _fold_amount(row, me) * against(HIGH, LOW, reach)
         if number in place:
             return later[place[number]]
         mine = row["player"] == me
@@ -565,7 +534,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog="pokerbot.exact", description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("folder", type=Path, help="a strategy prepared with pokerbot.trained")
+    parser.add_argument("folder", type=Path, help="a strategy from pokerbot.all_hands")
     question = parser.add_mutually_exclusive_group(required=True)
     question.add_argument("--against", metavar="FOLDER",
                           help=f"what it wins against another strategy, or {ALWAYS_CALLS}")

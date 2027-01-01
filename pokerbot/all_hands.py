@@ -1,15 +1,15 @@
-"""Train a strategy with every hand at once, which gets strong several times sooner.
+"""Train a strategy with the files of slumbot2019, but with every hand at once.
 
     python -m pokerbot.all_hands FOLDER --boards 25 --stages 2
 
-The folder, the betting tree, the card groups and the strategy files are the ones of
-`pokerbot.train`, and `--trained FOLDER` plays the result. Only the way of learning differs:
+The folder needs four files that slumbot2019 prepares: the betting tree and the card groups up to
+the turn, with groups for each flop that no other flop uses. `--trained FOLDER` plays the result.
 
-- `pokerbot.train` deals one hand to each player and follows a few lines of betting. Here each round
-  draws one board, and all 1,081 hands of one player learn in every betting situation. That is
-  far less work than the same number of separate deals, because the sums over the opponent's hands
-  are shared, 16 situations are worked on side by side, and on the turn and river many hands are
-  of the same kind.
+Each round draws one board, and all 1,081 hands of one player learn in every betting situation. That
+is far less work than the same number of separate deals, because the sums over the opponent's hands
+are shared, 16 situations are worked on side by side, and on the turn and river many hands are of
+the same kind. What else makes it fast:
+
 - The players learn in turns, so each one answers what the other has just learned.
 - A regret below zero fades, so an action that turns out well is soon used again.
 - How a hand ends on this turn and river is luck. Rounds before show how much a strong or weak end
@@ -20,31 +20,35 @@ The folder, the betting tree, the card groups and the strategy files are the one
 - The first boards all have one of 175 flops. So the play before the flop and on the turn and river
   is good early, and then each of the other 1,580 flops begins with what a similar one has learned.
 
-Each flop needs its own card groups. Threads share the tables without waiting for each other, so
-the result differs a little from run to run. Below 15,000 boards, the other flops play at random.
+Threads share the tables without waiting for each other, so the result differs a little from run to
+run. Below 15,000 boards, the other flops play at random.
 """
 
 import argparse
 import ctypes
+import mmap
 import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
 from numpy.random import default_rng  # otherwise it loads on first use, and a Ctrl-C then is lost
 
-from pokerbot.exact import ACTS, FOLDED, SHOWDOWN, Tree, find_part, flop_weight, open_library
+from pokerbot.exact import ACTS, FOLDED, SHOWDOWN, Tree, flop_weight
+from pokerbot.native import array, check, find_part, open_library, point_to, pointer, whole
 from pokerbot.table import STREETS
-from pokerbot.train import _memory, nodes_of, river_table, turn_table
 from pokerbot.trained import (
-    GROUPS, RIVER_GROUPS, SUIT_ORDERS, SUMS, TREE, _flops, latest_stage, read_tree,
+    GROUPS, MAX_MARGIN, RIVER_GROUPS, SUIT_ORDERS, SUMS, TREE, _board_numbers, _flops, _rename,
+    different_boards, latest_stage, read_tree,
 )
 
 # These must match _all_hands.c.
 LANES = 16
+MOST_ACTIONS = 8
 CLASSES = 169
 FLOP_HANDS = 1176
 HANDS = 1081
@@ -74,20 +78,18 @@ FADE = 0.99
 LEAST = 0.05
 BELOW = 0.9
 
-_pointer, _whole = ctypes.c_void_p, ctypes.c_int64
-
 
 class _Street(ctypes.Structure):
-    _fields_ = [(name, _pointer) for name in ("spots", "acts", "batches", "links", "act_links",
+    _fields_ = [(name, pointer) for name in ("spots", "acts", "batches", "links", "act_links",
                                               "regrets", "played")]
-    _fields_ += [(name, _whole) for name in ("width", "groups", "spot_count", "batch_count")]
+    _fields_ += [(name, whole) for name in ("width", "groups", "spot_count", "batch_count")]
 
 
 class _Job(ctypes.Structure):
     """Must match `Job` in _all_hands.c."""
 
-    _fields_ = [("street", _Street * 4), ("early", _pointer), ("early_count", _whole)]
-    _fields_ += [(name, _pointer) for name in (
+    _fields_ = [("street", _Street * 4), ("early", pointer), ("early_count", whole)]
+    _fields_ += [(name, pointer) for name in (
         "preflop_groups", "flop_groups", "flop_starts", "turn_groups", "river_groups", "turns",
         "suits", "flops", "ends", "flop_chances", "flop_steps")]
     _fields_ += [(name, ctypes.c_double) for name in ("fade", "least", "below")]
@@ -95,27 +97,40 @@ class _Job(ctypes.Structure):
 
 def load_library(path: str | None) -> ctypes.CDLL | None:
     library = open_library(path, "all_hands_job_size", _Job)
-    if library is None:
+    # Parts built before 2027 have the same `_Job`, but not this function.
+    if not hasattr(library, "all_hands_number"):
         return None
     job = ctypes.POINTER(_Job)
-    numbers = np.ctypeslib.ndpointer(np.int32, flags="C")
-    weights = np.ctypeslib.ndpointer(np.float32, flags="C")
     library.all_hands_room.argtypes = [job]
-    library.all_hands_room.restype = _whole
-    library.all_hands_run.argtypes = [job, numbers, weights, _whole, ctypes.POINTER(_whole),
-                                      _pointer, _pointer, np.ctypeslib.ndpointer(np.float64)]
+    library.all_hands_room.restype = whole
+    library.all_hands_run.argtypes = [job, array(np.int32), array(np.float32), whole,
+                                      ctypes.POINTER(whole), pointer, pointer, array(np.float64)]
     library.all_hands_run.restype = None
-    library.all_hands_ends.argtypes = [np.ctypeslib.ndpointer(np.uint8), _pointer]
+    library.all_hands_ends.argtypes = [array(np.uint8), pointer]
     library.all_hands_ends.restype = None
     library.all_hands_copy.argtypes = [job, ctypes.c_int32, ctypes.c_int32, ctypes.c_float]
     library.all_hands_copy.restype = None
+    library.all_hands_number.argtypes = [array(np.uint8), whole, whole, array(np.int32)]
+    library.all_hands_number.restype = whole
     return library
 
 
-_library = load_library(find_part("pokerbot._all_hands"))
+_library = load_library(find_part("_all_hands"))
 
 
 # The betting tree, with similar situations side by side.
+
+def nodes_of(tree: Tree) -> np.ndarray:
+    """The betting situations, where those that leave no choice have become what follows them."""
+    nodes = tree.rows.copy()
+    for i in reversed(range(len(nodes))):  # children come after their parents
+        if nodes[i]["kind"] == ACTS and nodes[i]["count"] == 1:
+            nodes[i] = nodes[nodes[i]["child"]]
+    if nodes["count"].max() > MOST_ACTIONS:
+        raise ValueError(f"The betting tree has a situation with {nodes['count'].max()} actions. "
+                         f"Training can only handle {MOST_ACTIONS}")
+    return nodes
+
 
 class Way(NamedTuple):
     """A way to a street's first situation, or to the end of the hand."""
@@ -298,6 +313,19 @@ class Layout:
         return me
 
 
+# Tables.
+
+def _memory(count: int, dtype: str) -> np.ndarray:
+    """An empty table, in large memory pages if the system has them."""
+    size = count * np.dtype(dtype).itemsize
+    if not hasattr(mmap, "MADV_HUGEPAGE"):
+        return np.zeros(count, dtype=dtype)
+    # Linux gives large pages only to memory that is not shared with other processes.
+    pages = mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+    pages.madvise(mmap.MADV_HUGEPAGE)
+    return np.frombuffer(pages, dtype=dtype)
+
+
 def _aligned(table: np.ndarray) -> np.ndarray:
     """A copy that begins where the processor's wide registers can read it."""
     raw = np.zeros(table.nbytes + 64, dtype=np.uint8)
@@ -307,11 +335,34 @@ def _aligned(table: np.ndarray) -> np.ndarray:
     return copy
 
 
+def turn_table() -> np.ndarray:
+    """For a flop's number and a turn card: 32 times the board's number, plus the suit change that
+    turns these cards into that board."""
+    numbers = _board_numbers("turn")
+    table = np.zeros((len(_flops()), 52), dtype=np.uint32)
+    for flop, (board, same) in enumerate(_flops()):
+        for card in set(range(52)) - set(board):
+            suits = min(same, key=lambda suits: _rename(card, suits))
+            number = numbers[*board, _rename(card, suits)]
+            table[flop, card] = number << 5 | SUIT_ORDERS.index(suits)
+    return table
+
+
 def river_groups(folder: Path) -> np.ndarray:
-    """The river group for each number of hands beaten minus hands lost to, plus MAX_MARGIN."""
-    if not (folder / RIVER_GROUPS).exists():
-        river_table(folder)  # writes it
-    groups = np.load(folder / RIVER_GROUPS)
+    """The river group for each number of hands beaten minus hands lost to, plus MAX_MARGIN.
+
+    A folder without them gets slumbot2019's, which are numbered as they first come up when going
+    through every board and hand in order. That takes about 20 seconds.
+    """
+    path = folder / RIVER_GROUPS
+    if not path.exists():
+        groups, known = np.full(2 * MAX_MARGIN + 1, -1, dtype=np.int32), 0
+        boards = different_boards("river")
+        while known < RIVER_MARGINS:
+            some = np.array(list(islice(boards, 20_000)), dtype=np.uint8)
+            known = _library.all_hands_number(some, len(some), known, groups)
+        np.save(path, groups)
+    groups = np.load(path)
     if (groups >= 0).sum() < RIVER_MARGINS:
         raise ValueError(f"{RIVER_GROUPS} has no group for some hands")
     return np.maximum(groups, 0).astype(np.uint16)
@@ -380,9 +431,7 @@ class Training:
     """A strategy in training, with everything from its folder in memory."""
 
     def __init__(self, folder: Path | str, workers: int = 1, seed: int = 1):
-        if _library is None:
-            raise RuntimeError("The C part of pokerbot is missing. Install a C compiler, then run "
-                               "`pip install -e .` again")
+        check(_library)
         self.folder, self.workers, self.seed = Path(folder), workers, seed
         root, self._widths = read_tree((self.folder / TREE).read_bytes())
         self.layout = Layout(nodes_of(Tree(root)))
@@ -412,7 +461,7 @@ class Training:
             "flop_steps": steps, "flop_chances": chances,
         }
         self.job = _Job(early_count=len(self.layout.early), fade=FADE, least=LEAST, below=BELOW,
-                        **{name: array.ctypes.data for name, array in self._arrays.items()})
+                        **point_to(self._arrays))
         self.regrets, self.played = [], []  # by street
         for number, (street, groups) in enumerate(zip(self.job.street, self.groups)):
             street.groups = groups
@@ -540,7 +589,7 @@ class Training:
             for node, early in zip(self.layout.early_nodes, self.layout.early):
                 if early["count"] and early["player"] == player:
                     rows = table[early["first"] * groups:][:early["count"] * groups]
-                    yield int(nodes[node]["first"]), rows.reshape(-1, groups).T
+                    yield int(nodes[node]["slot"]), rows.reshape(-1, groups).T
             return
         layout = self.layout.streets[street - 1]
         starts = self._arrays["flop_starts"] if street == 1 else [0, groups]
@@ -557,7 +606,7 @@ class Training:
                 acts.append(np.concatenate(parts).reshape(groups, act["width"]))
             for lane, (node, _) in enumerate(self.layout.lanes[street - 1][spot["act"]]):
                 count = nodes[node]["count"]
-                yield int(nodes[node]["first"]), np.stack([act[:, lane] for act in acts[:count]], 1)
+                yield int(nodes[node]["slot"]), np.stack([act[:, lane] for act in acts[:count]], 1)
 
     def averages(self, street: int, player: int) -> np.ndarray:
         """How often each group took each action, as in the strategy files: whole numbers, here

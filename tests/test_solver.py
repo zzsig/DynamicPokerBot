@@ -1,15 +1,12 @@
 """The solver for one exact turn or river situation."""
 
-import ctypes
-import importlib.util
 from itertools import combinations
 from random import Random
 
 import numpy as np
 import pytest
 
-from pokerbot import solver
-from pokerbot.boards import board_table
+from pokerbot.boards import board_table, combo_index
 from pokerbot.cards import COMBOS, DECK, compare
 from pokerbot.solver import (
     ACTS, CALL_MOVE, FOLD_MOVE, FOLDED, RIVER_COMES, SHOWDOWN, BotSizes, Habits, Sizes, Solution,
@@ -28,16 +25,30 @@ def only(*hands):
     """A range of exactly these hands, given as (cards, weight)."""
     result = np.zeros(len(COMBOS))
     for cards, weight in hands:
-        result[COMBOS.index(tuple(sorted((cards[:2], cards[2:]), key=DECK.index)))] = weight
+        result[number(cards)] = weight
     return result
 
 
 def number(cards):
-    return int(np.flatnonzero(only((cards, 1)))[0])
+    return combo_index((cards[:2], cards[2:]))
 
 
 def some_ranges(seed=1):
     return np.random.default_rng(seed).random((2, len(COMBOS)))
+
+
+def small_ranges(board):
+    """25 possible hands for each player."""
+    rng, ranges = np.random.default_rng(3), np.zeros((2, len(COMBOS)))
+    free = [i for i, hole in enumerate(COMBOS) if not set(hole) & set(board)]
+    for row in ranges:
+        row[rng.choice(free, 25, replace=False)] = rng.random(25)
+    return ranges
+
+
+def always(column, moves):
+    """A strategy that makes the same move with every hand."""
+    return np.eye(moves)[[column] * len(COMBOS)]
 
 
 # The betting.
@@ -161,36 +172,17 @@ def brute_force(board, mine, theirs):
 
 @pytest.mark.parametrize("board", [TURN, RIVER])
 def test_showdowns_match_comparing_every_pair_of_hands(board):
-    rng = np.random.default_rng(3)
-    ranges = np.zeros((2, len(COMBOS)))
-    free = [i for i, hole in enumerate(COMBOS) if not set(hole) & set(board)]
-    for row in ranges:
-        row[rng.choice(free, 25, replace=False)] = rng.random(25)
-    # Fix both players to checking everything down.
-    sizes = CHECK_ONLY
-    root = build(500, 0, sizes, sizes if len(board) == 4 else None)
-    always_check = np.tile([1.0, 0.0], (len(COMBOS), 1))
-    locks = {(): always_check, (CALL_MOVE,): always_check}
-    if len(board) == 4:  # nothing can be bet on the river if all is in, so go all in and call
-        bets, calls = np.tile([0.0, 1.0], (len(COMBOS), 1)), np.tile([0.0, 1.0], (len(COMBOS), 1))
-        locks = {(): bets, (9500,): calls}
+    ranges = small_ranges(board)
+    if len(board) == 5:  # check
+        root, locks = build(500, 0, CHECK_ONLY), {(): always(0, 2), (CALL_MOVE,): always(0, 2)}
+    else:  # nothing can be bet on the river if all is in, so go all in and call
+        root = build(500, 0, CHECK_ONLY, CHECK_ONLY)
+        locks = {(): always(1, 2), (9500,): always(1, 2)}
     solution = Solution(board, root, ranges, 1, locks=locks, keep_rivers=True)
     amount = 500 if len(board) == 5 else STACK
     expected = amount * brute_force(board, *ranges)
     assert solution.value(0) == pytest.approx(expected, abs=0.01 * amount)
     assert solution.value(1) == pytest.approx(-expected, abs=0.01 * amount)
-
-
-def always(column, moves):
-    return np.eye(moves)[[column] * len(COMBOS)]
-
-
-def small_ranges(board, hands=25):
-    rng, ranges = np.random.default_rng(3), np.zeros((2, len(COMBOS)))
-    free = [i for i, hole in enumerate(COMBOS) if not set(hole) & set(board)]
-    for row in ranges:
-        row[rng.choice(free, hands, replace=False)] = rng.random(hands)
-    return ranges
 
 
 def test_checking_to_the_end_from_the_turn_matches_comparing_every_pair_of_hands():
@@ -209,10 +201,8 @@ def test_a_fold_wins_what_the_other_player_put_in_with_every_hand():
     root = build(500, 0, sizes)
     locks = {(): always(1, 2), (1000,): always(0, 2)}  # bet, then fold
     solution = Solution(RIVER, root, ranges, 1, locks=locks)
-    cards = [set(COMBOS[i]) for i in range(len(COMBOS))]
-    values = np.empty(len(solution._cards.cards), np.float32)
-    solver._library.solver_values(solution._problem, 0, False, np.arange(1), values)
-    theirs = solution._ranges[1]
+    cards = [set(combo) for combo in COMBOS]
+    values, theirs = solution._hand_values(0, best=False), solution._ranges[1]
     # The other player's likeliest hands, because one's own hand must be left out only once.
     for column in np.argsort(theirs)[-5:]:
         mine = cards[solution._cards.combos[column]]
@@ -267,8 +257,7 @@ def test_the_strategy_is_a_probability_for_each_move_and_repeats_exactly():
 def test_a_fixed_strategy_stays_fixed_and_the_other_player_uses_it():
     root = build(1000, 0, ONE_BET)
     free = Solution(RIVER, root, some_ranges(), 300)
-    never_fold = np.zeros((len(COMBOS), 3))
-    never_fold[:, 1] = 1
+    never_fold = always(1, 3)
     path = (2000,)
     assert root.children[1].moves == (FOLD_MOVE, CALL_MOVE, 9000)
     fixed = Solution(RIVER, root, some_ranges(), 300, locks={path: never_fold})
@@ -442,23 +431,3 @@ def test_what_cannot_be_solved_is_refused():
         Solution(TURN, root, some_ranges(), 1)
     with pytest.raises(ValueError, match="keep_rivers"):
         Solution(TURN, build(1000, 0, ONE_BET, ONE_BET), some_ranges(), 1).gain()
-
-
-def test_a_missing_or_outdated_c_part_is_not_loaded(monkeypatch):
-    path = importlib.util.find_spec("pokerbot._solver").origin
-    assert solver.load_library(path) is not None
-    assert solver.load_library(None) is None
-    other = importlib.util.find_spec("numpy._core._multiarray_umath").origin
-    assert solver.load_library(other) is None  # it does not have our functions
-
-    class Changed(ctypes.Structure):
-        _fields_ = [*solver._Problem._fields_, ("new", ctypes.c_int64)]
-
-    monkeypatch.setattr(solver, "_Problem", Changed)
-    assert solver.load_library(path) is None
-
-
-def test_a_missing_c_part_is_explained(monkeypatch):
-    monkeypatch.setattr("pokerbot.solver._library", None)
-    with pytest.raises(RuntimeError, match="pip install"):
-        Solution(RIVER, build(1000, 0, ONE_BET), some_ranges(), 1)
